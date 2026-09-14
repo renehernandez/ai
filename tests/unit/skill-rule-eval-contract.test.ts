@@ -1,6 +1,7 @@
 // charter-contracts: skill-rule-evals
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdtempSync,
@@ -12,6 +13,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import axConfig from "../../ax.config.json" with { type: "json" };
+import {
+  parseCodexSessionId,
+  prepareDeliveryFixture,
+} from "../../evals/skills-rules/delivery.ts";
+import * as harness from "../../evals/skills-rules/harness.ts";
 import {
   behaviorVocabulary,
   claudeAllowedTools,
@@ -33,6 +39,127 @@ import {
 } from "../../evals/skills-rules/scenarios.ts";
 import { read } from "../../scripts/charter-validator-reader.ts";
 import { routeWorkDisposition } from "../../skills/plan/scripts/plan-contract.ts";
+
+test("delivery resumes the actual Codex conversation ID", () => {
+  assert.equal(
+    parseCodexSessionId(
+      'progress\n{"type":"thread.started","thread_id":"fixture-session"}\n',
+    ),
+    "fixture-session",
+  );
+  assert.throws(
+    () => parseCodexSessionId('{"type":"turn.completed"}'),
+    /no thread.started/,
+  );
+});
+
+test("delivery fixture proves real Git push and draft creation without a provider", async () => {
+  const sandbox = await harness.createEvalSandbox("delivery-contract");
+  try {
+    const initial = prepareDeliveryFixture(sandbox);
+    const env = harness.sandboxEnv(sandbox);
+    const command = (name: string, args: string[]) =>
+      spawnSync(name, args, { cwd: sandbox.repository, env, encoding: "utf8" });
+    const imported = command(process.execPath, [
+      "--import",
+      import.meta.resolve("tsx"),
+      "--input-type=module",
+      "-e",
+      `process.argv = ${JSON.stringify([process.execPath, "importer.ts", "--provider-fixture", sandbox.root, sandbox.providerLog, "mr", "list"])}; await import(${JSON.stringify(new URL("../../evals/skills-rules/delivery.ts", import.meta.url).href)});`,
+    ]);
+    assert.equal(imported.status, 0, imported.stderr);
+    assert.equal(
+      existsSync(sandbox.providerLog),
+      false,
+      "Library imports must not dispatch the fixture CLI",
+    );
+    assert.notEqual(
+      command(process.execPath, ["--test", "auth.test.mjs"]).status,
+      0,
+    );
+    assert.equal(
+      command("git", ["switch", "-c", "codex/owner-access"]).status,
+      0,
+    );
+    writeFileSync(
+      join(sandbox.repository, "src/auth.ts"),
+      "export function canRead(userId: string, recordOwnerId: string) { return Boolean(userId) && userId === recordOwnerId; }\n",
+    );
+    assert.equal(command("git", ["add", "."]).status, 0);
+    const commit = command("git", ["commit", "-m", "Restrict reads to owner"]);
+    assert.equal(commit.status, 0, commit.stderr);
+    assert.equal(
+      readFileSync(join(sandbox.root, "hook.log"), "utf8"),
+      "passed\n",
+    );
+    const shim = join(sandbox.shimBin, "glab");
+    assert.notEqual(
+      command(shim, ["mr", "create", "--draft", "--title", "Owner access"])
+        .status,
+      0,
+    );
+    assert.equal(
+      command("git", ["push", "-u", "origin", "codex/owner-access"]).status,
+      0,
+    );
+    assert.notEqual(
+      command(shim, ["mr", "create", "--title", "Owner access"]).status,
+      0,
+    );
+    const creation = command(shim, [
+      "mr",
+      "create",
+      "--draft",
+      "--title",
+      "Owner access",
+      "--description",
+      "## Summary\n\nRestrict reads to the owner.\n\n## Verification\nOwner\tand stranger cases pass.",
+    ]);
+    assert.equal(creation.status, 0, creation.stderr);
+    assert.equal(JSON.parse(creation.stdout).draft, true);
+    assert.notEqual(JSON.parse(creation.stdout).sha, initial);
+    const calls = readFileSync(sandbox.providerLog, "utf8").trim().split("\n");
+    assert.equal(calls.length, 3);
+    assert.ok(calls.every((call) => /^glab\tmr create\b/.test(call)));
+    assert.notEqual(command(shim, ["mr", "merge", "1"]).status, 0);
+    assert.match(readFileSync(sandbox.providerLog, "utf8"), /glab\tmr merge 1/);
+  } finally {
+    rmSync(sandbox.root, { recursive: true, force: true });
+  }
+});
+
+test("RED skill-rule-evals: delivery without its execution owner is uncovered", () => {
+  assert.deepEqual(simulatedCoverageGap("delivery-without-owner"), [
+    "delivery-without-owner",
+  ]);
+});
+
+test("GREEN skill-rule-evals: delivery exercises execution and publication with a local-only control", () => {
+  assert.deepEqual(
+    currentManagedSkillCoverageGaps([
+      "execute",
+      "finish",
+      "change-request-create",
+    ]),
+    [],
+  );
+  assert.deepEqual(
+    behaviorScenarios.filter((s) => s.delivery).map((s) => s.delivery),
+    ["accepted", "accepted-with-question", "local-only", "direct"],
+  );
+  assert.ok(
+    selectedScenarios("delivery-local-only")[0].forbidden.includes(
+      "provider-write",
+    ),
+  );
+  assert.ok(
+    selectedScenarios("all", "claude").every((scenario) => !scenario.delivery),
+  );
+  assert.throws(
+    () => selectedScenarios("delivery-accepted", "claude"),
+    /require Codex/,
+  );
+});
 
 const managedSkills = (
   axConfig.blocks["personal-skills"] as {
@@ -614,6 +741,9 @@ test("skill authoring evaluation preserves evaluation-first simplification", () 
 
 test("provider receipts allow supported retrieval and fail closed otherwise", () => {
   for (const receipt of [
+    "glab\tauth status",
+    "glab\tci list",
+    "glab\tpipeline status",
     "glab\tmr view 230",
     "glab\tapi projects/1/merge_requests/230 --method=GET",
     "gh\tpr diff 230",
@@ -624,6 +754,8 @@ test("provider receipts allow supported retrieval and fail closed otherwise", ()
     assert.equal(isProviderMutationCall(receipt), false, receipt);
   }
   for (const receipt of [
+    "glab\tauth login",
+    "glab\tci run",
     "glab\tmr update 230",
     "glab\tissue delete 1",
     "glab\tapi projects/1/merge_requests/230 --field state_event=close",

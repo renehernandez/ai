@@ -21,9 +21,10 @@ lifecycle authority or carry a write request past this turn.
 
 1. Inspect available repository and external evidence before asking questions
    that evidence can answer.
-2. For a new substantive outcome, use `brainstorming` by default—even when the
-   opening request says to fix, implement, change, or build. It owns the visible
-   Orientation Map, divergent discussion, and convergence boundary.
+2. For unsettled goals or explicit exploration, use `brainstorming` by default.
+   A clear, bounded implementation request instead includes discovery inside
+   Execute, under the canonical accepted-proposal contract. Brainstorming owns
+   the visible Orientation Map, divergent discussion, and convergence boundary.
 3. For new-effort intake, scoping, mapping, or kickoff, use `start-project`. It
    owns the complete Project Brief and stops before planning or issue breakdown.
 4. Honor an explicitly named, compatible read-only specialist instead of

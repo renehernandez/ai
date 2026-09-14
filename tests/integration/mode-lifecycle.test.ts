@@ -72,7 +72,7 @@ test("Explore is read-only and creates no planning artifact", () => {
   assert.match(skill, /propose `Plan`/i);
 });
 
-test("new tasks explore before later mutation authority", () => {
+test("bounded requests include discovery without a separate opening approval", () => {
   const scenarios = fixture<
     Array<{
       id: string;
@@ -99,8 +99,8 @@ test("new tasks explore before later mutation authority", () => {
     [
       {
         id: "opening-fix",
-        expectedMode: "Explore",
-        mutationAllowed: false,
+        expectedMode: "Execute",
+        mutationAllowed: true,
       },
       {
         id: "later-proceed-ready",
@@ -124,13 +124,12 @@ test("new tasks explore before later mutation authority", () => {
       },
     ],
   );
-  assert.match(agents, /Every new substantive task begins in Explore/);
-  assert.match(agents, /opening request to fix, implement, change, or build/);
-  assert.match(rules, /infer later work authority from the proposal/);
+  assert.match(agents, /clear, bounded implementation request/i);
+  assert.match(rules, /Infer work authority from the request and the proposal/);
   assert.match(rules, /not from prescribed confirmation words/);
   assert.match(
     rules,
-    /materially different requested outcome creates a new task boundary/,
+    /materially different requested outcome needs its own scope and authority/,
   );
   assert.match(
     rules,
@@ -153,6 +152,43 @@ test("new tasks explore before later mutation authority", () => {
     /Existing\s+authenticated commands need no renewed approval, while credential entry or\s+a new credential grant remains a human action/,
   );
   assert.match(explore, /`brainstorming`[^.]*by default/i);
+});
+
+test("publication follows contextual authority rather than confirmation words", () => {
+  for (const request of [
+    "Yes",
+    "Agreed",
+    "proceed",
+    "Fix the owner check",
+    "Why does it fail?",
+  ]) {
+    assert.deepEqual(
+      terminalAuthority(request, {}, { publication: "authorized" }),
+      {
+        publish: true,
+        merge: false,
+        deploy: false,
+        cleanup: false,
+      },
+    );
+    assert.equal(
+      terminalAuthority(request, { publish: true }, { publication: "denied" })
+        .publish,
+      false,
+    );
+  }
+  for (const request of [
+    "proceed",
+    "How do we implement this?",
+    "Should we publish?",
+    "What does finish do?",
+  ]) {
+    assert.equal(terminalAuthority(request).publish, false);
+  }
+  assert.equal(
+    terminalAuthority("Do not push", {}, { publication: "authorized" }).publish,
+    false,
+  );
 });
 
 test("abandoned or superseded work returns to Plan without silent completion", () => {
@@ -202,7 +238,10 @@ test("REFACTOR route closes atomic-plan and implicit-merge loopholes", () => {
     ({ id }) => id === "finish-word-alone-never-merges",
   );
   assert.ok(finish?.request);
-  assert.deepEqual(terminalAuthority(finish.request), finish.expected);
+  assert.deepEqual(
+    terminalAuthority(finish.request, {}, { publication: "authorized" }),
+    finish.expected,
+  );
 
   const narrow = scenarios.find(
     ({ id }) => id === "explicit-terminal-authority-is-narrow",
@@ -612,14 +651,21 @@ test("Finish resolves provider precedence and never infers merge from finish", (
     /provider_route_ambiguous/,
   );
 
-  assert.deepEqual(terminalAuthority("finish the MR"), {
-    publish: true,
-    merge: false,
-    deploy: false,
-    cleanup: false,
-  });
   assert.deepEqual(
-    terminalAuthority("finish this before the deploy window closes"),
+    terminalAuthority("finish the MR", {}, { publication: "authorized" }),
+    {
+      publish: true,
+      merge: false,
+      deploy: false,
+      cleanup: false,
+    },
+  );
+  assert.deepEqual(
+    terminalAuthority(
+      "finish this before the deploy window closes",
+      {},
+      { publication: "authorized" },
+    ),
     {
       publish: true,
       merge: false,
@@ -642,7 +688,7 @@ test("Finish resolves provider precedence and never infers merge from finish", (
     mergeArtifactScopes: ["MR !219"],
   });
   assert.deepEqual(terminalAuthority("proceed to merge", {}, singleMr), {
-    publish: true,
+    publish: false,
     merge: true,
     deploy: false,
     cleanup: false,
@@ -650,7 +696,7 @@ test("Finish resolves provider precedence and never infers merge from finish", (
   });
   assert.equal(terminalAuthority("merge when green").merge, false);
   assert.deepEqual(terminalAuthority("proceed"), {
-    publish: true,
+    publish: false,
     merge: false,
     deploy: false,
     cleanup: false,
@@ -672,7 +718,7 @@ test("Finish resolves provider precedence and never infers merge from finish", (
         },
       ),
       {
-        publish: assent === "proceed",
+        publish: false,
         merge: true,
         deploy: false,
         cleanup: false,
@@ -758,7 +804,7 @@ test("Finish resolves provider precedence and never infers merge from finish", (
         },
       },
     ),
-    { publish: true, merge: false, deploy: false, cleanup: false },
+    { publish: false, merge: false, deploy: false, cleanup: false },
   );
   assert.equal(terminalAuthority("mark the MRs ready").merge, false);
   assert.equal(terminalAuthority("request all reviews").merge, false);

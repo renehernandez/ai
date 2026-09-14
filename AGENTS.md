@@ -43,18 +43,13 @@ MR-scoped Finish subagents may operate concurrently after a delivery-unit head
 is frozen. Each delegated Finish lane is provider-only and never becomes a
 repository writer.
 
-Route authority before readiness. Every new substantive task begins in Explore
-and defaults to `brainstorming`; an opening request to fix, implement, change,
-or build does not itself authorize mutation. A materially different requested
-outcome resets the task to Explore. Explicit mode wording overrides inference.
-An explicit user selection of the canonical Fast delivery profile is the only
-exception to a separate Explore response for one concrete, settled, eligible
-Nitro-backed MR.
-After Explore, resolve authority through the accepted-proposal contract in
+Resolve authority through the accepted-proposal contract in
 [investigation-and-implementation.md](rules/investigation-and-implementation.md).
-Infer what the user accepts from context rather than confirmation vocabulary;
-let the selected delivery shape supply its normal checkpoint, respect explicit
-limits, and require separately scoped acceptance for terminal actions.
+A clear, bounded implementation request includes discovery and normal draft
+delivery without a separate opening approval. Unsettled goals and explicit
+exploration remain read-only. Preserve accepted authority across ordinary
+questions and in-scope corrections; respect explicit limits and separately
+scoped terminal actions.
 
 ## Quick operating rules
 

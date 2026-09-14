@@ -3,28 +3,27 @@
 These rules define semantic routing, planning artifacts, implementation
 ownership, and the mandatory OpenSpec rehearsal boundary.
 
-## Diagnose and explore before mutation
+## Inspect before editing
 
-- Every new substantive task begins in Explore before inferred mutation
-  authority can exist. `brainstorming` is the default Explore specialist for a
-  substantive change request; matching new-effort intake continues to use
-  `start-project`, and an explicitly named mode or bounded read-only specialist
-  overrides inference. An explicit user selection of the Fast delivery route
-  below is the only delivery-profile exception to a separate Explore response.
-- Opening imperatives such as "fix", "implement", "change", or "build",
-  specificity, urgency, an apparently obvious solution, and a clean owned
-  worktree do not independently authorize mutation. The first pass inspects
-  context, maps the problem and recommendation, and may report that the task is
-  ready for Execute, but it remains read-only.
-- A materially different requested outcome creates a new task boundary and
-  resets to Explore, including during Plan, Execute, or Finish. Answers to
+- A clear, bounded implementation request authorizes discovery, implementation,
+  and the selected delivery shape's normal checkpoint. Inspect repository
+  precedent and constraints first, inside Execute; do not require a separate
+  Explore response or another approval merely because the request is new.
+- Unsettled goals and requests to explore or brainstorm begin in read-only
+  Explore, using `brainstorming` by default. New-effort intake uses
+  `start-project`. Explicit read-only or planning-only limits remain binding;
+  an instruction to inspect files as part of implementation is not such a limit.
+- A materially different requested outcome needs its own scope and authority;
+  apply the same request-based routing rather than inheriting the old task's
+  permission. Answers to
   active exploration questions, refinements within the accepted outcome,
   review feedback, and CI failures inside an already authorized delivery do not
   reset the task by themselves.
-- Troubleshooting, investigation, debugging, research, project intake, and
-  divergent design begin in Explore and remain read-only.
-- Present findings before entering Execute. Do not edit, fix, commit, publish,
-  or mutate external state until the user requests implementation.
+- Standalone troubleshooting, investigation, debugging, research, project
+  intake, and divergent design begin in Explore and remain read-only.
+- When investigation is the requested outcome, present findings before fixing
+  anything. When implementation is already authorized, continue after discovery
+  unless a material decision or explicit limit blocks the next action.
 - When the symptom may come from local runtime, hooks, plugins, or automation,
   inspect the relevant local state before assuming the repository is at fault.
 - Every non-trivial design starts with a repository precedent scan. Reuse is
@@ -68,8 +67,8 @@ ownership, and the mandatory OpenSpec rehearsal boundary.
 
 ## Resolve authority from accepted proposals
 
-- After the initial Explore pass, infer later work authority from the proposal
-  the user accepts in context, not from prescribed confirmation words. An
+- Infer work authority from the request and the proposal the user accepts in
+  context, not from prescribed confirmation words. An
   accepted proposal is the outcome and bounded action path established across
   the conversation. It need not be a labeled form, repeat policy defaults, or
   appear in one message.
@@ -81,12 +80,16 @@ ownership, and the mandatory OpenSpec rehearsal boundary.
   technical readiness and personal acceptance; accepted POC work reaches final
   delivery-unit draft technical readiness. Explicit Plan-only, Execute-only,
   Review-only, local-only, or equivalent limits cap that route.
-- Use the narrowest coherent interpretation. Continue when every reasonable
-  reading authorizes the same next action, and apply already accepted low-risk
-  defaults. Ask one focused question when plausible readings cross design-only
-  and mutation authority, a material contract boundary, or terminal authority.
-  Do not ask merely because an affirmation is unfamiliar, abbreviated, or
-  misspelled.
+- Apply the accepted scope and low-risk defaults. Ask one focused question when
+  missing information materially changes the outcome or the next action exceeds
+  authority. Do not reopen settled decisions because an affirmation is
+  unfamiliar, abbreviated, or misspelled.
+- A restriction explicitly limited to initial inspection (for example, "first
+  propose the fix; do not implement or publish yet") ends when the user accepts
+  that implementation. A continuing local-only or no-push limit remains until
+  the user changes it. Preserve the accepted delivery endpoint across questions,
+  explanations, in-scope corrections, tests, and review repairs. A question
+  during implementation is not a cancellation or a new read-only task.
 - Reclassify each new user message against the accepted proposal before acting.
   A later observation, correction, question, or diagnostic fact supplies only
   that information; it does not authorize a broader inferred action. Pause and
@@ -102,8 +105,11 @@ ownership, and the mandatory OpenSpec rehearsal boundary.
   branch and PR/MR identities, target branch, local and remote heads, and the
   reason the rewrite must be performed by the user.
 - Planning, documenting, recommending, or accepting a plan that contains a live
-  mutation does not authorize executing it. First-person user ownership such as
-  `I will` or `I'll` perform the mutation reserves that action to the user and
+  infrastructure mutation does not authorize executing it. This restriction
+  does not apply to normal commit, push, draft publication, and hosted
+  follow-through within accepted implementation authority.
+  First-person user ownership such as `I will` or `I'll` perform the mutation
+  reserves that action to the user and
   excludes the agent. Agent execution requires a separately presented exact
   live mutation, its target environment or workspace, and the agent as
   executor. A user-owned action remains outside the agent path unless an exact
@@ -230,7 +236,7 @@ releases the unit.
 
 ## Route semantically
 
-After the initial Explore gate and later mutation authority, Direct Execute is
+With a clear request or accepted implementation proposal, Direct Execute is
 eligible only when the accepted request fits one coherent final MR and has no
 unresolved behavior, architecture, migration, safety, ownership, ordering,
 cross-component contract, or verification decision. File count and line count

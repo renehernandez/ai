@@ -29,6 +29,8 @@ export type TerminalAuthority = {
 };
 
 export type TerminalAuthorityContext = {
+  /** Resolved from the accepted task and its continuing limits, not the latest word. */
+  publication?: "authorized" | "denied";
   pendingMerge?: {
     artifactScopes: readonly string[];
     candidateArtifactScopes: readonly string[];
@@ -203,10 +205,8 @@ export function terminalAuthority(
   return {
     publish:
       !publishDenied &&
-      (projectPolicy.publish === true ||
-        /\bimplement\b|\bdeliver\b|\bproceed\b|\bpublish\b|\bfinish\b|\b(?:open|update)\b.*\b(?:pr|mr)\b/.test(
-          normalized,
-        )),
+      context.publication !== "denied" &&
+      (projectPolicy.publish === true || context.publication === "authorized"),
     merge,
     deploy:
       !deployDenied &&
