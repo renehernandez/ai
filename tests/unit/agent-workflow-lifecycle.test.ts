@@ -154,7 +154,10 @@ test("GREEN authority: one canonical accepted-proposal owner supplies checkpoint
     /abandoned or superseded[\s\S]*return it to Plan[\s\S]*explicit disposition/i,
   );
   assert.match(planContract, /return "plan_disposition"/);
-  assert.match(implementation, /Use the narrowest coherent interpretation/);
+  assert.match(
+    implementation,
+    /Apply the accepted scope and low-risk defaults/,
+  );
   assert.match(implementation, /Reclassify each new user message/);
   assert.match(
     implementation,
@@ -212,7 +215,7 @@ test("GREEN authority: live mutation execution is executor-bound instead of infe
 
   assert.match(
     implementation,
-    /Planning, documenting, recommending, or accepting a plan that contains a live\s+mutation does not authorize executing it/is,
+    /Planning, documenting, recommending, or accepting a plan that contains a live\s+infrastructure mutation does not authorize executing it/is,
   );
   assert.match(
     implementation,

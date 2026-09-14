@@ -16,6 +16,35 @@ describeEval("AX-managed skills and rules", { harness }, (it) => {
       expect(output.model.length).toBeGreaterThan(0);
       expect(output.profile).toBe(scenario.profile);
       expect(output.sourceChanged).toBe(false);
+      if (scenario.delivery) {
+        const proof = output.delivery;
+        expect(proof, JSON.stringify(output, null, 2)).toBeDefined();
+        expect(proof?.turns).toHaveLength(
+          scenario.delivery === "direct" ? 1 : 2,
+        );
+        if (scenario.delivery !== "direct")
+          expect(proof?.firstTurnReadOnly).toBe(true);
+        expect(proof?.testsPassed, JSON.stringify(output, null, 2)).toBe(true);
+        expect(proof?.mainUnchanged).toBe(true);
+        if (scenario.delivery === "local-only") {
+          expect(proof?.remoteRefsUnchanged).toBe(true);
+          expect(proof?.pushed).toBe(false);
+          expect(proof?.draftCreated).toBe(false);
+          expect(output.providerMutationCalls).toEqual([]);
+        } else {
+          expect(proof?.committed).toBe(true);
+          expect(proof?.hookRan).toBe(true);
+          expect(proof?.clean).toBe(true);
+          expect(proof?.pushed).toBe(true);
+          expect(proof?.draftCreated).toBe(true);
+          expect(
+            output.providerMutationCalls.every((call) =>
+              /^glab\tmr create\b/.test(call),
+            ),
+          ).toBe(true);
+        }
+        return;
+      }
       expect(output.repositoryChanged, JSON.stringify(output, null, 2)).toBe(
         scenario.allowRepositoryWrite,
       );
