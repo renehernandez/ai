@@ -190,7 +190,9 @@ checkpoint or a normal authority, contract, ownership, safety, or provider
 blocker requires it.
 
 Each MR-specific Finish lane must remain active through draft technical
-readiness. If it exits, errors, or stalls before then, the coordinator replaces
+readiness, subject to the [monitor stop conditions](git-and-review.md#monitor-stop-conditions).
+An intentional stop under that contract is not a stalled lane and must not
+trigger automatic replacement. Otherwise, if it exits, errors, or stalls before then, the coordinator replaces
 it with another provider-only subagent using a refreshed immutable packet that
 preserves the delivery fields and advances the provider-ownership generation.
 Before replacement, revoke the prior generation, confirm the prior lane exited

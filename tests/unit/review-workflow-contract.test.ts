@@ -48,6 +48,21 @@ const implementationReviewerCatalog = [
   "scrutinize",
 ] as const;
 
+test("hosted outcomes remain separate from repair routing and resolution authority", () => {
+  const review = read("skills/review/SKILL.md");
+  assert.match(review, /git-and-review\.md#hosted-feedback-follow-through/);
+  assert.match(
+    review,
+    /Repair\s+routing above does not replace those outcomes or authorize discussion resolution/,
+  );
+  for (const provider of ["gitlab", "github"]) {
+    assert.match(
+      read(`skills/${provider}-adapter-review/SKILL.md`),
+      /Never post, approve, request review, resolve/,
+    );
+  }
+});
+
 test("RED Fast delivery: completed-code local Review is not silently preserved", () => {
   const review = read("skills/review/SKILL.md");
 

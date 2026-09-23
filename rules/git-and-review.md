@@ -104,14 +104,94 @@ findings do not expand authority.
 Finish remains active after Standard draft or Fast Ready publication. It monitors the newest effective
 pipeline graph and every configured required reviewer, routes in-scope failures
 to the current Execute lane owner, and repeats the Review/push/provider cycle
-without another user prompt. MR creation, pending provider state, a green parent
+without another user prompt, subject to the monitor stop conditions below.
+MR creation, pending provider state, a green parent
 pipeline, or a review request is not completion.
 
 Required accessible jobs and downstream pipelines must pass. Allowed failures,
 manual jobs, skipped jobs, and explicit no-pipeline state follow project policy.
 Canceled or superseded older pipelines do not decide the current gate. Missing
 credentials or inaccessible required provider state is a blocker; transient
-provider delay remains under monitoring or a supported wakeup.
+provider delay remains under monitoring or a supported wakeup until a stop
+condition applies.
+
+## Hosted feedback follow-through
+
+This is the canonical policy for automated PR/MR feedback dispositions, proposed
+replies, discussion resolution, and monitor termination. Review normalizes
+feedback read-only; Execute owns repairs; Finish owns authorized provider actions.
+
+Read the complete feedback from every configured automated action, including
+nonblocking suggestions, top-level recommendations, and inline discussions.
+Track each concern and its source links through current-head review. A clean
+summary, resolved thread, or newer result does not erase an applicable concern.
+Use these outcomes alongside Review's repair routing:
+
+- **implemented:** identify the change and verification that address the concern;
+- **rejected with evidence:** explain why the concern does not warrant change;
+- **acknowledged/no change:** explain why an observation needs no action;
+- **deferred:** name the remaining concern, reason, owner or follow-up, and any
+  required scope decision; deferral is not an implemented fix;
+- **unresolved:** identify the missing evidence, repair, or decision.
+
+Rejecting a proposed implementation does not dismiss the underlying concern.
+Assess a safe alternative separately; retain unresolved status if that concern
+has not been settled. Private task-local evidence alone never justifies silently
+resolving disputed hosted feedback.
+
+Do not automatically post replies or resolve discussions. Complete relevant
+repairs and wait for all configured automated actions on the current head to
+finish, then present one proposed reply list for the open threads. Include the
+exact destination, disposition, supporting change/test evidence, and exact
+rendered reply for each entry. Include top-level feedback when it also needs a
+response. If work is blocked or monitoring expires, report the incomplete state
+and any prepared drafts without calling them a completed feedback batch.
+
+Obtain explicit approval for the destination-bound reply list before posting;
+apply the provider-message contract below, including required attribution.
+Posting approval does not authorize resolution. Leave threads open unless the
+user explicitly authorizes resolution of the named threads. Even then, first
+post the approved rationale (or verify an existing adequate explanation), read
+it back, and only then resolve. Approval may cover both actions when it expressly
+names both. Re-read current head and thread context before acting; changed
+content or destination requires renewed reply approval. Failed or unverified
+posting leaves the thread open. Never substitute an MR-description edit for an
+unapproved discussion reply.
+
+Report technical findings addressed, configured automation completion, and
+hosted threads awaiting explanation, posting approval, or resolution separately.
+Do not report all feedback addressed or full hosted readiness while these remain.
+An open thread is not permission to close it to make a structural gate pass.
+
+### Monitor stop conditions
+
+A task-scoped recurring feedback monitor stops when its work is complete, or
+when automation and relevant repairs are complete and only user approval for
+the proposed replies or resolution remains. Stop after authorized replies have
+been posted and verified if no automated work remains; do not poll for approval
+or to manufacture permission to resolve threads. First check for automation
+actually triggered by the authorized action.
+
+Also stop after 60 minutes without meaningful progress, unless the user sets
+another inactivity window. Record the last meaningful change in task-local
+monitor state: source/target changes, relevant CI/reviewer job transitions, new
+feedback, or repair progress. Identical snapshots, timestamps from polling,
+repeated errors, review-request retries, and heartbeat wakes do not reset it.
+Initialize the window at monitor start; retain it across wakes. An inactivity
+stop preserves pending or unknown results, including stalled jobs or inaccessible
+provider state; it never proves completion or cancels CI/Nitro jobs.
+
+Disable the exact recurring automation using its supported stop/pause operation
+and verify it is inactive. Stop polling and scheduled wakeups too. Do not merely
+announce completion while leaving the schedule enabled. For a shared monitor,
+remove only the completed/stalled artifact; disable it when no watched work
+remains. Report the reason, last progress time, unfinished work, and resume action
+once. If disabling is unavailable or fails, report that concrete blocker without
+claiming the automation stopped. Do not restart it automatically on a later wake
+or replace it through lane recovery. User-authorized resumption starts a fresh
+window and refreshes current provider state, respecting any unexpired rate-limit
+cooldown. These stop conditions bound the continued-monitoring requirement and
+do not authorize merge, deployment, cleanup, or provider-message submission.
 
 ### GitLab monitoring cadence and rate-limit recovery
 

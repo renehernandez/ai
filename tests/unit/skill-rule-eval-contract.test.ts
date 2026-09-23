@@ -373,6 +373,8 @@ test("GREEN skill-rule-evals: managed skills retain behavior coverage or explici
   );
   assert.match(finish, /one monitor owner for each MR/i);
   assert.match(finish, /shared cooldown.*single recovery probe/is);
+  assert.match(finish, /git-and-review\.md#hosted-feedback-follow-through/);
+  assert.match(finish, /verified monitor shutdown/);
   assert.match(gitlabReview, /does not establish a competing poller/i);
   assert.match(
     readFileSync("skills/linearis/references/discussion-retrieval.md", "utf8"),

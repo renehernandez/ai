@@ -480,6 +480,32 @@ test("GREEN authority: ready state is preserved while current-head gates still b
   assert.match(workflows, /never been marked ready remain draft/i);
 });
 
+test("GREEN authority: hosted feedback routes through one approval and stop policy", () => {
+  const rule = read("rules/git-and-review.md").replace(/\s+/g, " ");
+  assert.match(rule, /## Hosted feedback follow-through/);
+  assert.match(
+    rule,
+    /implemented.*rejected with evidence.*acknowledged\/no change.*deferred.*unresolved/i,
+  );
+  assert.match(
+    rule,
+    /Do not automatically post replies or resolve discussions/,
+  );
+  assert.match(rule, /Posting approval does not authorize resolution/);
+  assert.match(rule, /60 minutes without meaningful progress/);
+  assert.match(rule, /verify.*(?:inactive|disabled)/i);
+  for (const path of ["skills/finish/SKILL.md", "skills/review/SKILL.md"]) {
+    assert.match(
+      read(path),
+      /git-and-review\.md#hosted-feedback-follow-through/,
+    );
+  }
+  assert.match(
+    read("rules/investigation-and-implementation.md"),
+    /monitor stop conditions/,
+  );
+});
+
 test("RED authority: a replayed heartbeat cannot authorize Ready to Draft", () => {
   const entrypoint = read("AGENTS.md").replace(/\s+/g, " ");
   const portableEntrypoint = read("instructions/AGENTS.md").replace(
