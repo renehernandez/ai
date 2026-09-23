@@ -108,6 +108,9 @@ user only for a new contract decision or reserved authority.
 After Finish performs provider interaction, use `github-adapter-review` or
 `gitlab-adapter-review`; add `nitro-review-feedback` when policy selects Nitro.
 Read the complete response and every unresolved Nitro-authored discussion.
+Apply [hosted feedback follow-through](../../rules/git-and-review.md#hosted-feedback-follow-through)
+for complete feedback dispositions and separate technical/hosted status. Repair
+routing above does not replace those outcomes or authorize discussion resolution.
 Stale source/head/base evidence and reassuring summaries that hide actionable
 feedback do not pass. Codex-authored PR feedback remains retired.
 

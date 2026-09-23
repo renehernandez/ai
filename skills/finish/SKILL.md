@@ -72,9 +72,10 @@ Requests to monitor GitLab feedback use one monitor owner for each MR and the
 shared cooldown and single recovery probe in `rules/git-and-review.md`.
 Monitor prompts preserve live state; replayed heartbeats never authorize
 Ready-to-Draft.
+Use [hosted feedback follow-through](../../rules/git-and-review.md#hosted-feedback-follow-through)
+for dispositions, reply/resolution authority, readiness, and verified monitor shutdown.
 
-Reuse open artifacts and preserve human-owned body sections. Descriptions cover
-scope, decisions, dependencies, verification, and actionable gaps. Create each
+Reuse open artifacts and preserve human-owned body sections. Create each
 Standard final MR as draft; explicit eligible Fast creates or
 updates Ready. Verify live state. For Standard, Readiness never authorizes marking it ready.
 
