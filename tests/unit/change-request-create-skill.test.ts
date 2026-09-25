@@ -95,6 +95,27 @@ test("description policy is progressively loaded and reviewer-facing", () => {
   assert.match(policy, /Verification is reviewer-risk evidence/i);
 });
 
+test("GREEN change-request-owner: description acceptance owns structure and meaning", () => {
+  assert.match(
+    policy,
+    /`## Summary`[\s\S]*`## Relevant changes`[\s\S]*`## Review focus`/,
+  );
+  assert.match(
+    policy,
+    /required project template keeps its headings and order/,
+  );
+  assert.match(policy, /Correct headings alone do not pass/);
+  assert.match(policy, /Shorten repetition, not rationale/);
+  assert.match(
+    policy,
+    /read back the hosted title and body and apply the same criteria/,
+  );
+  assert.match(
+    policy,
+    /description acceptance blocks publication completion and readiness/,
+  );
+});
+
 test("templates and existing bodies preserve human ownership", () => {
   const template = read("tests/fixtures/change-request/nitro-poc-template.md");
   assert.match(template, /must be filled in by the MR owner/);

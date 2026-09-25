@@ -2,6 +2,55 @@
 
 Load this reference when composing or updating a PR/MR title or body. The main skill owns the approved content; provider references only retrieve and mutate the hosted artifact.
 
+## Structure and Meaning
+
+Without a required project template, use these headings in this order:
+
+- `## Summary`: explain the concrete problem and resulting behavior. Include
+  the reason for the change, not just a list of edits.
+- `## Relevant changes`: explain the material changes and why they matter.
+  Group related changes by behavior rather than listing every file or symbol.
+- `## Review focus`: name specific decisions, risks, or behavior worth inspecting.
+  For a small change, identify its main correctness condition; do not invent
+  risks or replace review focus with a generic request to review the code.
+
+A required project template keeps its headings and order. Meet the same content
+responsibilities within its editable sections; do not append duplicate default
+sections. Preserve human-owned content and required Tracking sections separately.
+Do not invent content merely to fill a heading.
+
+Write for a reviewer who has not followed the task. Apply the plain-English
+standard in `rules/communication.md`: name what changes and why, unpack dense
+phrases, and explain necessary unfamiliar terms while retaining exact technical
+identifiers. Shorten repetition, not rationale, behavior, or useful review
+context. There is no word-count target.
+
+## Description Acceptance
+
+Before creation or update, read the final effective diff and the current body.
+Evaluate the actual proposed title and body against all of these criteria:
+
+1. The default headings or required template are present, ordered, and useful.
+2. A reviewer can understand the problem, resulting behavior, and reason without
+   reading the conversation. Concrete statements replace compressed jargon.
+3. Material changes and review focus match the current diff. Remove superseded
+   plans, reverted approaches, unsupported claims, and unrelated observations.
+4. Evidence explains a changed behavior or relevant gap. Routine green checks
+   and private workflow narration do not stand in for review context.
+5. Protected content, links, and checklist state remain intact.
+
+Repair failures before publication. Correct headings alone do not pass this
+content review. Reconcile after repairs change behavior, scope, approach, or
+reviewer concerns, before requesting review and again before readiness.
+If the body remains accurate, no rewrite is needed.
+
+After mutation, read back the hosted title and body and apply the same criteria
+to the saved content. A successful command or byte comparison alone does not
+establish quality. Keep the acceptance result task-local; never add this
+checklist or a compliance claim to the description. A failed or unverified
+description acceptance blocks publication completion and readiness. Ownership
+ambiguity follows the preservation rules below, not permission to overwrite.
+
 ## Evidence Selection
 
 Start with reviewer focus, then include only evidence that proves changed behavior,

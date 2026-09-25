@@ -75,9 +75,10 @@ Ready-to-Draft.
 Use [hosted feedback follow-through](../../rules/git-and-review.md#hosted-feedback-follow-through)
 for dispositions, reply/resolution authority, readiness, and verified monitor shutdown.
 
-Reuse open artifacts and preserve human-owned body sections. Create each
-Standard final MR as draft; explicit eligible Fast creates or
-updates Ready. Verify live state. For Standard, Readiness never authorizes marking it ready.
+Reuse open artifacts. Create each Standard final MR as draft.
+Apply `change-request-create` description acceptance
+before review requests after behavior-changing repairs and before readiness.
+Verify live state. Readiness never authorizes marking it ready under Standard.
 
 For Nitro-selected Fullscript GitLab work, `rules/fullscript/nitro-review.md`
 owns request timing, size routing, duplicate suppression, and latest-head
