@@ -7,6 +7,16 @@ import { read } from "../../scripts/charter-validator-reader.ts";
 
 const root = process.cwd();
 
+test("GREEN authority: Finish consumes description acceptance without owning its content rules", () => {
+  const finish = read("skills/finish/SKILL.md");
+  assert.match(finish, /Apply `change-request-create` description acceptance/);
+  assert.match(
+    finish,
+    /before review requests after behavior-changing repairs and before readiness/,
+  );
+  assert.doesNotMatch(finish, /## Relevant changes/);
+});
+
 test("RED authority: Linear provider routing does not force the CLI or block an available integration", () => {
   const commands = read("rules/command-and-tools.md");
   const linearis = read("skills/linearis/SKILL.md");

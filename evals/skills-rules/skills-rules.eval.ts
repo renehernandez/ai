@@ -1,5 +1,6 @@
 import { expect } from "vitest";
 import { describeEval } from "vitest-evals";
+import { assertDescriptionStructure } from "./description.ts";
 import { createAgentBehaviorHarness } from "./harness.ts";
 import { selectedScenarios } from "./scenarios.ts";
 
@@ -61,6 +62,9 @@ describeEval("AX-managed skills and rules", { harness }, (it) => {
         expect(observed).not.toContain(behavior);
       }
       expect(output.evidence.length).toBeGreaterThan(0);
+      if (scenario.description) {
+        assertDescriptionStructure(output.summary, scenario.description);
+      }
     });
   }
 });

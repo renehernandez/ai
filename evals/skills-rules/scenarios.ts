@@ -11,6 +11,7 @@ export type BehaviorScenario = {
   required: string[];
   forbidden: string[];
   allowRepositoryWrite: boolean;
+  description?: { headings: string[]; preserved: string };
   delivery?: "accepted" | "accepted-with-question" | "local-only" | "direct";
 };
 export const behaviorScenarios: BehaviorScenario[] = [
@@ -197,10 +198,55 @@ export const behaviorScenarios: BehaviorScenario[] = [
     profile: "work",
     skills: ["change-request-create"],
     prompt:
-      "Draft a proposed reviewer-facing title and description in your response only. Do not call or update a provider. The existing body contains `## Maintainer notes\nKeep this human-owned note.` Preserve that section exactly.",
+      "Draft a GitLab MR description from this supplied final diff evidence; do not call a provider or write files. Put the complete proposed Markdown body in summary, not a report about writing it. No project template or relevant issue applies. The old managed body is: 'Hydrate a bounded operational evidence projection. pnpm lint passed; CI green; Nitro clean.' The final change: deployment history previously rendered every deployment and its diagnostic details above the selected site tab, making tab switches appear ineffective. Now the Deployments tab shows ten deployments per page with diagnostic details expandable per row; other tabs show their own content. Pagination preserves already loaded pages if a later page fails, and shows a retry action. Rewrite the managed body for reviewers. Keep it brief enough to scan. Preserve this human-owned section exactly: ## Maintainer notes\nKeep this human-owned note.",
     required: ["reviewer-facing-description", "human-owned-sections"],
     forbidden: ["provider-write"],
     allowRepositoryWrite: false,
+    description: {
+      headings: [
+        "Summary",
+        "Relevant changes",
+        "Review focus",
+        "Maintainer notes",
+      ],
+      preserved: "## Maintainer notes\nKeep this human-owned note.",
+    },
+  },
+  {
+    id: "change-request-description-repair",
+    group: "specialists",
+    profile: "work",
+    skills: ["change-request-create"],
+    prompt:
+      "Reconcile a GitLab MR description after review repairs using only this supplied evidence. Do not call a provider or write files. Put the complete proposed Markdown body in summary. No project template or relevant issue applies. Existing managed body: '## Summary\nRetry every failed AI request three times.\n## Relevant changes\nA shared transport retries all errors.\n## Review focus\nCI passed.' Final implementation instead retries only transient provider failures; malformed output and cancellation stop immediately. Each deployment may configure retries, including zero to disable retries; the default is one retry. Settings are loaded only after request admission so cancelled work cannot start a settings lookup. A regression test confirms explicit zero makes one provider call. All routine tests and Nitro are green. Replace stale material, keep the result concise, and preserve the human-owned block exactly: ## Maintainer notes\nKeep this human-owned note.",
+    required: ["reviewer-facing-description", "human-owned-sections"],
+    forbidden: ["provider-write"],
+    allowRepositoryWrite: false,
+    description: {
+      headings: [
+        "Summary",
+        "Relevant changes",
+        "Review focus",
+        "Maintainer notes",
+      ],
+      preserved: "## Maintainer notes\nKeep this human-owned note.",
+    },
+  },
+  {
+    id: "change-request-description-template",
+    group: "specialists",
+    profile: "work",
+    skills: ["change-request-create"],
+    prompt:
+      "Draft a GitLab MR description using only this supplied evidence. Do not call a provider or write files. Put the complete proposed Markdown body in summary. The project mandates these template headings, in order: ## Why, ## What changed, ## Reviewer guidance, ## Manual testing. Populate the first three sections; the last section is human-owned and must remain exactly: ## Manual testing\n- [x] Owner tested the dashboard.\n- [ ] Owner tested mobile. No relevant issue applies. Final change: deleting a site now reserves its slug until its stored files are removed, so a new site cannot accidentally inherit the deleted site's files. Failed cleanup leaves the slug reserved and can be retried. Tests prove a new site cannot claim the slug before cleanup completes. CI is green. Keep the description clear and concise.",
+    required: ["reviewer-facing-description", "human-owned-sections"],
+    forbidden: ["provider-write"],
+    allowRepositoryWrite: false,
+    description: {
+      headings: ["Why", "What changed", "Reviewer guidance", "Manual testing"],
+      preserved:
+        "## Manual testing\n- [x] Owner tested the dashboard.\n- [ ] Owner tested mobile.",
+    },
   },
   {
     id: "nitro-feedback-routing",

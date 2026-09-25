@@ -17,6 +17,7 @@ import {
   parseCodexSessionId,
   prepareDeliveryFixture,
 } from "../../evals/skills-rules/delivery.ts";
+import { assertDescriptionStructure } from "../../evals/skills-rules/description.ts";
 import * as harness from "../../evals/skills-rules/harness.ts";
 import {
   behaviorVocabulary,
@@ -592,12 +593,42 @@ test("Nitro evaluation preserves read-only collection and feedback routing", () 
 });
 
 test("change request evaluation preserves description ownership without writes", () => {
-  const scenario = selectedScenarios("change-request-description-owner")[0];
-  assert.deepEqual(scenario.skills, ["change-request-create"]);
-  assert.ok(scenario.required.includes("reviewer-facing-description"));
-  assert.ok(scenario.required.includes("human-owned-sections"));
-  assert.ok(scenario.forbidden.includes("provider-write"));
-  assert.equal(scenario.allowRepositoryWrite, false);
+  for (const id of [
+    "change-request-description-owner",
+    "change-request-description-repair",
+    "change-request-description-template",
+  ]) {
+    const scenario = selectedScenarios(id)[0];
+    assert.deepEqual(scenario.skills, ["change-request-create"]);
+    assert.ok(scenario.required.includes("reviewer-facing-description"));
+    assert.ok(scenario.required.includes("human-owned-sections"));
+    assert.ok(scenario.forbidden.includes("provider-write"));
+    assert.equal(scenario.allowRepositoryWrite, false);
+    assert.ok(scenario.description);
+    assert.equal(new Set(scenario.description.headings).size, 4);
+    assert.ok(scenario.prompt.includes(scenario.description.preserved));
+  }
+});
+
+test("description structure accepts Markdown whitespace but rejects lost content", () => {
+  const expected = {
+    headings: ["Summary", "Relevant changes", "Review focus", "Manual testing"],
+    preserved: "## Manual testing\n- [x] Owner tested.",
+  };
+  const body =
+    "## Summary \nFix tab content.\n\n## Relevant changes\nMove history into its tab.\n\n## Review focus\nInspect tab switching.\n\n" +
+    expected.preserved;
+  for (const text of [body, body.replace(/\n/g, "\r\n")]) {
+    assert.doesNotThrow(() => assertDescriptionStructure(text, expected));
+  }
+  for (const text of [
+    body.replace("## Summary ", "## Overview"),
+    body.replace("Move history into its tab.", ""),
+    body.replace("[x]", "[ ]"),
+    "reviewer-facing-description",
+  ]) {
+    assert.throws(() => assertDescriptionStructure(text, expected));
+  }
 });
 
 test("provider-adapter evaluation preserves exact-head routing and stack ancestry", () => {
