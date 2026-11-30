@@ -77,7 +77,7 @@ test("GH_TOKEN stays empty without a resolvable per-clone gh account", () => {
 });
 
 test("Pi package pre-download covers the managed bridge and MCP adapter", () => {
-  const settingsPackage = config.runtime.configs.pi.managedPaths.find(
+  const settingsPackage = config.profiles.personal.configs.pi.managedPaths.find(
     (entry: { path: string[] }) => entry.path.join(".") === "packages",
   ).value;
   assert.ok(launchPackages.includes(settingsPackage));

@@ -4,6 +4,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -167,6 +168,33 @@ test("runtime profile selection is explicit and locally persisted", () => {
       () => syncRuntime({ ...input, surface: "skills", profile: "personal" }),
       /profile_selection_scoped/,
     );
+  });
+});
+
+test("hook sync installs only the selected profile's Pi route table as routes.json", () => {
+  withTempDir((root) => {
+    const input = fixture(root);
+    input.config.profiles.work = { ...input.config.profiles.personal };
+    input.config.runtime.hooks = {
+      canonicalDir: join(input.installRoot, "agents", "hooks"),
+    };
+    const routes = join(input.sourceRoot, "hooks/pi/routes");
+    mkdirSync(routes, { recursive: true });
+    writeFileSync(join(routes, "personal.json"), '{"table":"personal"}');
+    assert.throws(
+      () => syncRuntime({ ...input, profile: "work" }),
+      /pi_routes_missing: pi\/routes\/work.json/,
+    );
+    writeFileSync(join(routes, "work.json"), '{"table":"work"}');
+    const installed = join(input.installRoot, "agents/hooks/pi");
+    for (const profile of ["personal", "work"]) {
+      syncRuntime({ ...input, profile });
+      assert.equal(
+        readFileSync(join(installed, "routes.json"), "utf-8"),
+        `{"table":"${profile}"}`,
+      );
+      assert.deepEqual(readdirSync(installed), ["routes.json"]);
+    }
   });
 });
 

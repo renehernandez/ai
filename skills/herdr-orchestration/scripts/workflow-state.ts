@@ -191,7 +191,7 @@ export type Input = Partial<Receipt> &
     id?: string;
     constraint?: string;
   };
-// The tracked `hooks/pi/routes.json` the launcher also reads; each worker role lists one route.
+// The installed profile route table the launcher also reads; each worker role lists one route.
 export type RouteTable = Record<string, { label?: string; routes?: string[] }>;
 export type Round = {
   fingerprint: string;

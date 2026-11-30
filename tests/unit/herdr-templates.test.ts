@@ -19,8 +19,8 @@ function frontmatter(content: string): Record<string, string> {
   );
 }
 
-test("herdr-core templates are generated from routes.json and launch on a listed route", () => {
-  const table = readRoutes(join(repository, "hooks/pi/routes.json"));
+test("herdr-core templates are generated from a profile's route table and launch on a listed route", () => {
+  const table = readRoutes(join(repository, "hooks/pi/routes/personal.json"));
   const templates = herdrTemplates(table);
   assert.deepEqual(
     templates.map((template) => template.file),

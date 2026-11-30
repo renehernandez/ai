@@ -116,7 +116,7 @@ test("a tick request the watcher writes is accepted and delivered once by the Pi
 });
 
 test("the runner reads every routes.json route as the launcher does, and the launcher accepts each worker launch argv", () => {
-  const table = readRoutes();
+  const table = readRoutes("hooks/pi/routes/personal.json");
   for (const [role, entry] of Object.entries(table))
     for (const spec of entry.routes)
       assert.doesNotThrow(() => parseRoute(spec), `${role}: ${spec}`);

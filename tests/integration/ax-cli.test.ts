@@ -324,16 +324,33 @@ test("CLI synchronizes an isolated runtime and reports offline local state", () 
   });
 });
 
-test("top-level sync installs JSON configs with the selected profile", () => {
+test("top-level sync applies the selected profile's configs and Pi route table", () => {
   withTempDir((root) => {
     const fixture = createRuntimeSource(root);
     const tracked = JSON.parse(readFileSync(fixture.configPath, "utf-8"));
     tracked.profiles.work = { ...tracked.profiles.personal };
-    tracked.runtime.configs = {
+    tracked.profiles.personal.configs = {
       pi: {
         target: "~/.pi/agent/settings.json",
         managedPaths: [{ path: ["defaultModel"], value: "gpt-6.1-sol" }],
       },
+    };
+    const personalRoutes = readFileSync(
+      join(repoRoot, "hooks/pi/routes/personal.json"),
+      "utf-8",
+    );
+    const tables = {
+      personal: personalRoutes,
+      work: personalRoutes.replaceAll("claude-bridge/", "work-gateway/"),
+    };
+    mkdirSync(join(fixture.sourceRoot, "hooks/pi/routes"), { recursive: true });
+    for (const [profile, table] of Object.entries(tables))
+      writeFileSync(
+        join(fixture.sourceRoot, "hooks/pi/routes", `${profile}.json`),
+        table,
+      );
+    tracked.runtime.configs = {
+      herdrTemplates: { target: "~/.config/herdr-core/templates" },
       piModels: {
         target: "~/.pi/agent/models.json",
         managedPaths: [
@@ -351,7 +368,11 @@ test("top-level sync installs JSON configs with the selected profile", () => {
     writeFileSync(fixture.configPath, JSON.stringify(tracked));
     const home = join(root, "home");
     const env = { HOME: home };
-    for (const profile of ["personal", "work"]) {
+    const settings = join(home, ".pi/agent/settings.json");
+    const installedPi = join(fixture.installRoot, "agents/hooks/pi");
+    for (const profile of ["personal", "work"] as const) {
+      if (profile === "work")
+        writeFileSync(settings, '{"defaultModel":"workstation"}');
       const result = runAx(
         [
           "--config",
@@ -379,9 +400,22 @@ test("top-level sync installs JSON configs with the selected profile", () => {
         profile,
       );
       assert.equal(
-        JSON.parse(readFileSync(join(home, ".pi/agent/settings.json"), "utf-8"))
-          .defaultModel,
-        "gpt-6.1-sol",
+        JSON.parse(readFileSync(settings, "utf-8")).defaultModel,
+        profile === "personal" ? "gpt-6.1-sol" : "workstation",
+      );
+      assert.equal(
+        readFileSync(join(installedPi, "routes.json"), "utf-8"),
+        tables[profile],
+      );
+      assert.equal(existsSync(join(installedPi, "routes")), false);
+      assert.match(
+        readFileSync(
+          join(home, ".config/herdr-core/templates/ax-planner-fable.md"),
+          "utf-8",
+        ),
+        profile === "personal"
+          ? / claude-bridge claude-fable-/
+          : / work-gateway claude-fable-/,
       );
       assert.equal(
         JSON.parse(readFileSync(join(home, ".pi/agent/models.json"), "utf-8"))

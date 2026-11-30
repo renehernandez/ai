@@ -837,6 +837,34 @@ test("legacy mixed-model workflow state remains inspectable but cannot continue"
   );
 });
 
+test("GREEN pi-workflow: init reads the installed route table of the selected profile and launches beside it", async () => {
+  const home = await mkdtemp(join(tmpdir(), "herdr-home-"));
+  const installed = join(home, ".agents/hooks/pi");
+  await mkdir(installed, { recursive: true });
+  await writeFile(
+    join(installed, "routes.json"),
+    JSON.stringify(fakeRouteTable()),
+  );
+  const previousHome = process.env.HOME;
+  process.env.HOME = home;
+  try {
+    const path = join(home, "state.json");
+    await initialize(path, { cwd: home });
+    const state = JSON.parse(await readFile(path, "utf8"));
+    assert.equal(state.launcher, join(installed, "launch.ts"));
+    assert.equal(state.routes["review-quality"].model, "model-review-quality");
+  } finally {
+    process.env.HOME = previousHome;
+  }
+  assert.match(
+    read("skills/herdr-orchestration/references/workflow.md").replace(
+      /\s+/g,
+      " ",
+    ),
+    /`~\/\.agents\/hooks\/pi\/routes\.json`, which AX installs from the selected profile's `hooks\/pi\/routes\/<profile>\.json`/,
+  );
+});
+
 test("GREEN pi-workflow: init records the five-reviewer roster and assigns both canonical catalogs to it", async () => {
   const f = await fixture();
   const state = await f.read();

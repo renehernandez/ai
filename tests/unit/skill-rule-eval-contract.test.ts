@@ -214,7 +214,7 @@ test("GREEN skill-rule-evals: Pi reuses the managed handoff and review skills", 
   assert.ok(
     axConfig.runtime.skillSymlinkTargets.includes("~/.pi/agent/skills"),
   );
-  const piPackage = axConfig.runtime.configs.pi.managedPaths.find(
+  const piPackage = axConfig.profiles.personal.configs.pi.managedPaths.find(
     (entry) => entry.path.join(".") === "packages",
   )?.value;
   assert.ok(
@@ -336,7 +336,7 @@ test("GREEN skill-rule-evals: consult planners advise without shell or edits, wi
     /\*\*Astra · Consult Planner\*\*[\s\S]*\*\*Fable · Consult Planner\*\*/,
   );
   const routes: Record<string, { routes: string[] }> = JSON.parse(
-    read("hooks/pi/routes.json"),
+    read("hooks/pi/routes/personal.json"),
   );
   const [, major, minor] =
     /^claude-bridge\/claude-fable-(\d+)-(\d+):/.exec(
@@ -368,7 +368,7 @@ test("GREEN skill-rule-evals: consult planners advise without shell or edits, wi
   ].sort();
   const bridge: { path: string[]; value: unknown }[] = JSON.parse(
     read("ax.config.json"),
-  ).runtime.configs.piClaudeBridge.managedPaths;
+  ).profiles.personal.configs.piClaudeBridge.managedPaths;
   const setting = (path: string) =>
     bridge.find((entry) => entry.path.join(".") === path)?.value;
   const capped = [
@@ -392,7 +392,7 @@ test("GREEN skill-rule-evals: consult planners advise without shell or edits, wi
 });
 
 function managedBridge() {
-  const configs = JSON.parse(read("ax.config.json")).runtime.configs;
+  const configs = JSON.parse(read("ax.config.json")).profiles.personal.configs;
   const leaves = (
     managed: { path: string[]; value: unknown }[],
   ): Map<string, unknown> =>

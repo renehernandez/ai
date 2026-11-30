@@ -92,15 +92,18 @@ test("Pi config changes require their transaction behavior scenarios", () => {
   }
 });
 
-test("the managed Pi route table requires its hook-registration behavior scenarios", () => {
-  const errors: string[] = [];
-  const changes = [
-    { path: "hooks/pi/routes.json", content: "{}", additions: "{}" },
-  ];
-  validateBehaviorContractCoverage(changes, changes, errors);
-  assert.deepEqual(errors, [
-    "hooks/pi/routes.json: contract hook-registration requires staged executable RED and GREEN scenarios in tests/unit/hook-registration-contract.test.ts",
-  ]);
+test("every profile's managed Pi route table requires its hook-registration behavior scenarios", () => {
+  for (const path of [
+    "hooks/pi/routes/personal.json",
+    "hooks/pi/routes/work.json",
+  ]) {
+    const errors: string[] = [];
+    const changes = [{ path, content: "{}", additions: "{}" }];
+    validateBehaviorContractCoverage(changes, changes, errors);
+    assert.deepEqual(errors, [
+      `${path}: contract hook-registration requires staged executable RED and GREEN scenarios in tests/unit/hook-registration-contract.test.ts`,
+    ]);
+  }
 });
 
 test("GREEN canonical-ownership: the charter validation gate runs from the native behavior hook", () => {

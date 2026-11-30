@@ -126,6 +126,10 @@ against a temporary candidate home. It does not mutate the target.
 ## Synchronize managed tool configs
 
 `runtime.configs` owns selected values inside mixed machine-local config files.
+A profile may declare its own `configs` in the same shape; sync, status and
+validate apply the global declarations plus the selected profile's. A tool
+declared both globally and by the selected profile is an error, and a profile
+that omits a tool leaves that file to the machine.
 The first handler manages these exact TOML leaves in
 `~/.codex/config.toml`:
 
@@ -170,6 +174,13 @@ AX rejects alternate targets, symlinked config paths, unsafe parent paths,
 ambiguous TOML representations, validator failures, and concurrent target
 changes without replacing the original file.
 
+Only the `personal` profile manages Pi: `profiles.personal.configs` sets
+`~/.pi/agent/settings.json` and `~/.pi/agent/claude-bridge.json` for the Claude
+bridge on the Max plan. The `work` profile declares neither, so each work
+workstation owns its Pi provider and model settings, such as Claude through
+Cloudflare AI Gateway. Switching a machine to `work` leaves earlier bridge
+values in place.
+
 Pi settings use JSON `managedPaths` at `~/.pi/agent/settings.json`; Pi model
 overrides at `~/.pi/agent/models.json` use the same form when declared.
 Each entry names a path and value. An object or array at that path is replaced
@@ -179,7 +190,7 @@ as a whole; other JSON values survive, although formatting may change.
 `runtime.configs.herdrTemplates` owns the `ax-*.md` files in
 `~/.config/herdr-core/templates`: one orchestrator template per orchestrator
 route (`ax-orchestrator` on the default route) and one per consult planner.
-AX generates each from `hooks/pi/routes.json`, so a person can start
+AX generates each from the selected profile's route table, so a person can start
 `hc run ax-orchestrator "task"` on exactly a tracked route. Each template has
 an empty body, because herdr-core sends a nonempty body as a first prompt.
 Other templates in that folder are unowned.
@@ -254,8 +265,12 @@ API, re-derive both in a follow-up change. Until then, switch back to `main` if
 the sidebar misbehaves. Herdr keeps the last working copy of a mod running when
 a new one fails to load, and writes the error next to it.
 
-Role routes live in `hooks/pi/routes.json`, which the launcher reads and the
-templates derive from. Change a route there, in source. Credentials, sessions
+Role routes live in one table per profile, `hooks/pi/routes/<profile>.json`.
+Every table lists the same roles and labels; only each role's provider and
+model may differ. Hook sync installs the selected profile's table as
+`~/.agents/hooks/pi/routes.json`, which the launcher and workflow runner read
+and the templates derive from. Change a route in its profile's table, in source.
+The `work` table starts as a copy of `personal`. Credentials, sessions
 and Pi's `auth.json` are never AX targets. Top-level sync applies configs,
 instructions, skills, hooks and selected profile through the same runtime
 transaction. Use it for migrations that change both routes and their adapters.
