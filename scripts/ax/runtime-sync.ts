@@ -141,7 +141,7 @@ type RuntimeSelection = {
 
 // Each profile's Pi role routes, relative to the hooks source; sync installs
 // the selected one as pi/routes.json.
-export const PI_PROFILE_ROUTES_DIR = "pi/routes";
+const PI_PROFILE_ROUTES_DIR = "pi/routes";
 
 const REQUIRED_MODE_NAMES = [
   "execute",
@@ -1012,16 +1012,15 @@ function registerCopiedCandidate(
   return candidatePath;
 }
 
-// The installed hooks hold only the selected profile's route table, as pi/routes.json.
+// The installed hooks hold only the selected profile's route table, as
+// pi/routes.json; validateConfig has already required every profile's table.
 function installProfileRoutes(hooksCandidate: string, profile: string): void {
   const routesDir = join(hooksCandidate, PI_PROFILE_ROUTES_DIR);
   if (!existsSync(routesDir)) return;
-  const table = join(routesDir, `${profile}.json`);
-  if (!existsSync(table))
-    throw new Error(
-      `pi_routes_missing: ${PI_PROFILE_ROUTES_DIR}/${profile}.json`,
-    );
-  copyFileSync(table, join(hooksCandidate, "pi", "routes.json"));
+  copyFileSync(
+    join(routesDir, `${profile}.json`),
+    join(hooksCandidate, "pi", "routes.json"),
+  );
   rmSync(routesDir, { recursive: true });
 }
 

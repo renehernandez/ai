@@ -128,7 +128,7 @@ export function executeParsedCommand(input: ParsedArgs): void {
     sourceRoot: context.sourceRoot,
     config,
     runtimeRoot,
-    profile: input.scope ? undefined : input.profile,
+    profile: input.profile,
   };
 
   if (input.scope === "openspec") {

@@ -25,6 +25,7 @@ import {
   syncManagedConfigs,
   validateManagedConfigs,
 } from "../../scripts/ax/config-sync.ts";
+import { selectedProfilePayload } from "../../scripts/ax/profile-state.ts";
 
 function fixture(t: TestContext): ReturnType<typeof options> {
   const root = mkdtempSync(join(tmpdir(), "ax-json-config-"));
@@ -289,6 +290,17 @@ test("GREEN pi-config: Pi settings follow the selected profile and a profile wit
   assert.equal(
     existsSync(join(work.home, ".pi/agent/claude-bridge.json")),
     false,
+  );
+
+  // Without a requested profile, the persisted selection applies; a requested one wins.
+  const persisted = { ...work, profile: undefined };
+  writeText(
+    join(persisted.runtimeRoot, "selected-profile.json"),
+    selectedProfilePayload("work"),
+  );
+  assert.equal(inspectManagedConfigs(persisted).tools.pi, undefined);
+  assert.ok(
+    inspectManagedConfigs({ ...persisted, profile: "personal" }).tools.pi,
   );
 });
 
