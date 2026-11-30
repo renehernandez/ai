@@ -110,7 +110,7 @@ const cloudflareSkills = (
 function assertFiveReviewerContract(workflow: string) {
   assert.doesNotMatch(
     workflow,
-    /three fresh Sol|focused Sol roster|four fresh reviewer/,
+    /three fresh Sol|focused Sol roster|four fresh reviewer|architecture\s+\(code-simplifier/,
   );
   assert.match(
     workflow,

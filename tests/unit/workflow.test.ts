@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { read } from "../../scripts/charter-validator-reader.ts";
 import {
   type RetiringMarker,
   type WakeRequest,
@@ -861,6 +862,14 @@ test("GREEN pi-workflow: init records the five-reviewer roster and assigns both 
     "review-simplification": ["code-simplifier"],
     "review-contract": ["scrutinize"],
   });
+  // The normative contract states the same assignment the runner makes.
+  assert.match(
+    read("skills/herdr-orchestration/references/workflow.md").replace(
+      /\s+/g,
+      " ",
+    ),
+    /Planning lenses go to correctness \(implementation readiness\), quality \(edge cases and risk\), architecture \(refactoring opportunities\), simplification \(code-simplifier\), and contract \(delivery shape\)\. Implementation lenses go to correctness \(diff review\), quality \(deslop\), architecture \(code-quality review\), simplification \(code-simplifier\), and contract \(scrutinize/,
+  );
   const { "review-quality": _, ...missing } = f.table;
   assert.throws(
     () => routesFromTable(missing),

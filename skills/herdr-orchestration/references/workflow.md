@@ -285,10 +285,11 @@ report envelope. A worker whose `turn` has not advanced past its inert startup
 turn has not begun the assignment; it stays in flight until the reviewer timeout, when
 the delivery evaluator decides. Planning lenses go to correctness
 (implementation readiness), quality (edge cases and risk), architecture
-(code-simplifier and refactoring opportunities), and contract (delivery shape).
-Implementation lenses go to correctness (diff review), quality (code-quality
-review), architecture (code-simplifier and deslop), and contract (scrutinize
-of verification, requirements, and documentation).
+(refactoring opportunities), simplification (code-simplifier), and contract
+(delivery shape). Implementation lenses go to correctness (diff review),
+quality (deslop), architecture (code-quality review), simplification
+(code-simplifier), and contract (scrutinize of verification, requirements,
+and documentation).
 Assign conditional security and production risk to correctness,
 structural migration/data concerns to architecture, and evidence or documentation
 concerns to contract alignment. Every required lens is assigned exactly once.
