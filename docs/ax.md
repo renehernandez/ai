@@ -360,8 +360,7 @@ work; only mobile access is lost on that machine.
 
 Two consult planners, **Astra · Consult Planner** (GPT-6 Astra) and
 **Fable · Consult Planner** (Fable 5.2 through the Claude bridge), give advice
-at medium thinking. On the managed Max plan, Fable uses its 1M context; every
-other Claude bridge route stays capped at 200K. Ask the orchestrator to "ask Fable", "consult Astra", or
+at medium thinking. Ask the orchestrator to "ask Fable", "consult Astra", or
 "get both planners' take"; it runs the runner's `consult` action and folds the
 advice into its own plan revision. Consults never block progress. You can also
 start either planner as a standalone consultant with
@@ -373,7 +372,8 @@ research-only use is an instruction, not an enforced read-only boundary.
 Managed launches require Node 26, Pi on PATH, and the synchronized mandatory
 adapter. Nonreview roles explicitly load the pinned MCP adapter, and Claude-model
 roles (Opus, Sonnet, and Fable) also load the pinned bridge despite disabled extension discovery; a first launch can
-require package download. Bridge authentication remains in the operator's
+require package download. On the managed Max plan, every Claude bridge route
+uses its 1M context, included in the plan without Extra Usage. Bridge authentication remains in the operator's
 Claude profile. AX does not manage credentials, enable paid extra usage, or
 permit API-key, gateway, Bedrock, Vertex, or Foundry environment redirects.
 Reviewers only receive read/search tools.
