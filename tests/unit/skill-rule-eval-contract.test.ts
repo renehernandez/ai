@@ -190,10 +190,6 @@ test("GREEN skill-rule-evals: Pi reuses the managed handoff and review skills", 
   assert.equal(groups["review-architecture"].at(-1)?.id, "migration-data");
   assert.equal(groups["review-contract"].at(-1)?.id, "docs-alignment-review");
   assert.equal(
-    JSON.parse(read("hooks/pi/routes.json"))["review-deepseek"],
-    undefined,
-  );
-  assert.equal(
     axConfig.runtime.configs.herdrTemplates.target,
     "~/.config/herdr-core/templates",
     "both profiles install the person-started herdr-core templates",

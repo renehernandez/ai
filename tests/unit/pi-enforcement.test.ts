@@ -217,8 +217,9 @@ test("implementer, reviewer, and planner alias routes stay single and fixed", ()
     );
   }
   for (const role of ["review-deepseek", "review-glm"]) {
-    assert.throws(() =>
-      launchArguments([role, "cloudflare-ai-gateway", "model", "medium"]),
+    assert.throws(
+      () => launchArguments([role, "cloudflare-ai-gateway", "model", "medium"]),
+      /Invalid mandatory Pi role contract/,
     );
     assert.throws(
       () =>

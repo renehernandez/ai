@@ -265,9 +265,8 @@ transaction. Use it for migrations that change both routes and their adapters.
 [Set up a machine](#set-up-a-machine) installs Pi, herdr-core, and the Herdr
 app. Authenticate Pi's
 `openai-codex` provider with your ChatGPT account. This repository does not
-supply or synchronize credentials. The managed launcher
-targets Pi 1.7.0 with the pinned pi-mcp-adapter 7.0.0 and pi-claude-bridge
-0.13.0. Older adapter releases do not support Pi 1.x.
+supply or synchronize credentials. The managed launcher targets Pi 1.7.0 with
+the pinned pi-mcp-adapter 7.0.0 and pi-claude-bridge 0.13.0. Older adapter releases do not support Pi 1.x.
 
 Bootstrap pre-downloads both packages, so a cold download does not consume the
 wrapper's 60-second startup deadline. After changing a pin, run
