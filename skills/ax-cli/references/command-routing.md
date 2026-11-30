@@ -17,7 +17,10 @@ validates the full candidate before success.
 ## Managed configs
 
 Use `configs status`, `configs sync`, and `configs validate`. Ownership is the
-exact TOML leaves or JSON `managedPaths` declared under `runtime.configs`.
+exact TOML leaves or JSON `managedPaths` declared under `runtime.configs` plus
+the selected profile's `profiles.<name>.configs`; a profile that omits a tool,
+such as `work` for Pi, leaves that file to the machine. Profile configs need a
+selected profile, so an uninitialized `configs` command stops like status.
 JSON arrays and objects at a managed path are owned as a whole; other values
 are preserved. Validation includes the Codex config loader for TOML and JSON
 structure for Pi/herdr-core. It does not prove provider authentication or inference.

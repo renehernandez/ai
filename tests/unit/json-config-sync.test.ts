@@ -198,13 +198,15 @@ test("RED pi-config: invalid JSON leaves every target unchanged", (t) => {
 
 function templateOptions(t: TestContext) {
   const input = fixture(t);
-  mkdirSync(join(input.sourceRoot, "hooks/pi"), { recursive: true });
-  copyFileSync(
-    join(import.meta.dirname, "../../hooks/pi/routes.json"),
-    join(input.sourceRoot, "hooks/pi/routes.json"),
-  );
+  mkdirSync(join(input.sourceRoot, "hooks/pi/routes"), { recursive: true });
+  for (const table of ["personal.json", "work.json"])
+    copyFileSync(
+      join(import.meta.dirname, "../../hooks/pi/routes", table),
+      join(input.sourceRoot, "hooks/pi/routes", table),
+    );
   return {
     ...input,
+    profile: "personal",
     config: {
       ...input.config,
       runtime: {
@@ -244,6 +246,72 @@ test("GREEN pi-config: config sync owns only the generated herdr-core ax templat
     readFileSync(join(directory, "reviewer.md"), "utf8"),
     "person-owned\n",
   );
+});
+
+function profileOptions(t: TestContext, profile?: string) {
+  const input = fixture(t);
+  const { pi, piClaudeBridge, ...global } = input.config.runtime.configs;
+  return {
+    ...input,
+    profile,
+    config: {
+      ...input.config,
+      runtime: { ...input.config.runtime, configs: global },
+      profiles: {
+        personal: { include: [], paths: [], configs: { pi, piClaudeBridge } },
+        work: { include: [], paths: [] },
+      },
+    },
+  };
+}
+
+test("GREEN pi-config: Pi settings follow the selected profile and a profile without them leaves them untouched", (t) => {
+  const personal = profileOptions(t, "personal");
+  syncManagedConfigs(personal);
+  assert.equal(
+    JSON.parse(
+      readFileSync(join(personal.home, ".pi/agent/settings.json"), "utf-8"),
+    ).defaultProvider,
+    "openai-codex",
+  );
+
+  const work = profileOptions(t, "work");
+  const settings = join(work.home, ".pi/agent/settings.json");
+  write(settings, { defaultProvider: "workstation" });
+  syncManagedConfigs(work);
+  const report = inspectManagedConfigs(work);
+  assert.equal(report.ok, true);
+  assert.deepEqual(Object.keys(report.tools).sort(), ["mise", "piModels"]);
+  assert.equal(
+    readFileSync(settings, "utf-8"),
+    '{"defaultProvider":"workstation"}',
+  );
+  assert.equal(
+    existsSync(join(work.home, ".pi/agent/claude-bridge.json")),
+    false,
+  );
+});
+
+test("RED pi-config: profile configs need a selected profile and one owner per tool", (t) => {
+  const unselected = profileOptions(t);
+  assert.throws(
+    () => syncManagedConfigs(unselected),
+    /runtime_profile_uninitialized/,
+  );
+  assert.deepEqual(inspectManagedConfigs(unselected).findings, [
+    "runtime_profile_uninitialized: run ax sync --profile <name>. Available profiles: personal, work",
+  ]);
+
+  const duplicate = profileOptions(t, "personal");
+  duplicate.config.runtime.configs = {
+    ...duplicate.config.runtime.configs,
+    pi: duplicate.config.profiles.personal.configs.pi,
+  };
+  assert.throws(
+    () => syncManagedConfigs(duplicate),
+    /managed_config_duplicate: pi is declared by runtime.configs and profiles.personal.configs/,
+  );
+  assert.equal(existsSync(join(duplicate.home, ".pi")), false);
 });
 
 test("RED pi-config: a symlinked herdr-core templates directory is refused", (t) => {
@@ -342,6 +410,7 @@ function herdrAppFixture(t: TestContext, configs: Record<string, unknown>) {
         skillSymlinkTargets: [],
         configs,
       },
+      profiles: {},
     },
   };
 }

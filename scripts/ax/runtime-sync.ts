@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import {
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -74,7 +75,11 @@ export type AxRuntimeConfig = {
   };
   profiles: Record<
     string,
-    { include: string[]; paths: InstructionPathConfig[] }
+    {
+      include: string[];
+      paths: InstructionPathConfig[];
+      configs?: Record<string, ManagedConfigDeclaration>;
+    }
   >;
   blocks: Record<string, { skills?: SkillSourceConfig[] }>;
 };
@@ -133,6 +138,10 @@ type RuntimeSelection = {
   selectedProfile: string;
   installedProfiles: string[];
 };
+
+// Each profile's Pi role routes, relative to the hooks source; sync installs
+// the selected one as pi/routes.json.
+export const PI_PROFILE_ROUTES_DIR = "pi/routes";
 
 const REQUIRED_MODE_NAMES = [
   "execute",
@@ -693,7 +702,7 @@ function buildRuntimeCandidate(input: {
       input.sourceRoot,
     );
     assertRuntimeAssetRoot(canonicalHooks, "runtime hook root");
-    registerCopiedCandidate(entries, {
+    const hooksCandidate = registerCopiedCandidate(entries, {
       stagingRoot: input.stagingRoot,
       candidateIndex: candidateSequence++,
       path: canonicalHooks,
@@ -701,6 +710,7 @@ function buildRuntimeCandidate(input: {
       surface: "hooks",
       asset: "hooks",
     });
+    installProfileRoutes(hooksCandidate, input.selection.selectedProfile);
     for (const [targetName, targetPath] of Object.entries(
       hooks.targets ?? {},
     )) {
@@ -838,6 +848,18 @@ function runtimeTransactionOperations(input: {
   return operations;
 }
 
+// The profile a run applies: the requested one, else the persisted selection.
+export function effectiveProfile(
+  config: AxRuntimeConfig,
+  runtimeRoot?: string,
+  requestedProfile?: string,
+): string | undefined {
+  const name =
+    requestedProfile ??
+    readSelectedProfile(runtimePaths(runtimeRoot).runtimeRoot)?.selectedProfile;
+  return name ? selectionForProfile(config, name).selectedProfile : undefined;
+}
+
 function persistedRuntimeSelection(
   config: AxRuntimeConfig,
   paths: RuntimePaths,
@@ -882,7 +904,7 @@ function availableProfiles(config: AxRuntimeConfig): string[] {
   return Object.keys(config.profiles).sort();
 }
 
-function profileInitializationFinding(config: AxRuntimeConfig): string {
+export function profileInitializationFinding(config: AxRuntimeConfig): string {
   return `runtime_profile_uninitialized: run ax sync --profile <name>. Available profiles: ${availableProfiles(config).join(", ")}`;
 }
 
@@ -974,7 +996,7 @@ function registerCopiedCandidate(
     surface: RuntimeSurface;
     asset: string;
   },
-): void {
+): string {
   const candidatePath = join(
     input.stagingRoot,
     "entries",
@@ -987,6 +1009,20 @@ function registerCopiedCandidate(
     candidatePath,
     asset: input.asset,
   });
+  return candidatePath;
+}
+
+// The installed hooks hold only the selected profile's route table, as pi/routes.json.
+function installProfileRoutes(hooksCandidate: string, profile: string): void {
+  const routesDir = join(hooksCandidate, PI_PROFILE_ROUTES_DIR);
+  if (!existsSync(routesDir)) return;
+  const table = join(routesDir, `${profile}.json`);
+  if (!existsSync(table))
+    throw new Error(
+      `pi_routes_missing: ${PI_PROFILE_ROUTES_DIR}/${profile}.json`,
+    );
+  copyFileSync(table, join(hooksCandidate, "pi", "routes.json"));
+  rmSync(routesDir, { recursive: true });
 }
 
 function registerSymlinkCandidate(
@@ -1297,6 +1333,19 @@ function validateConfig(config: AxRuntimeConfig, sourceRoot: string): void {
       "hooks_source_must_be_repository_relative: runtime.hooks.sourceDir",
       true,
     );
+  }
+  if (config.runtime.hooks) {
+    const routesDir = join(
+      sourceRoot,
+      hookSource ?? "hooks",
+      PI_PROFILE_ROUTES_DIR,
+    );
+    if (existsSync(routesDir))
+      for (const profileName of Object.keys(config.profiles))
+        if (!existsSync(join(routesDir, `${profileName}.json`)))
+          throw new Error(
+            `pi_routes_missing: ${PI_PROFILE_ROUTES_DIR}/${profileName}.json`,
+          );
   }
   for (const declaration of config.runtime.hooks?.registrations ?? []) {
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(declaration.id)) {

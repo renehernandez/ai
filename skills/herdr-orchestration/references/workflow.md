@@ -54,8 +54,9 @@ retries a malformed report.
 ## Work without model selection
 
 Use the orchestrator for brainstorming, research and the initial plan.
-Role model and effort come from the tracked route table, `hooks/pi/routes.json`,
-which the launcher reads. Never ask the user to select a worker model, override
+Role model and effort come from the installed route table,
+`~/.agents/hooks/pi/routes.json`, which AX installs from the selected profile's
+`hooks/pi/routes/<profile>.json` and the launcher reads. Never ask the user to select a worker model, override
 it, or substitute another model. Only the Orchestrator offers a choice: Opus
 5.5, the default, or Astra, both at medium thinking, picked when a person starts
 it from the `ax-orchestrator` or `ax-orchestrator-gpt-6-astra` herdr-core

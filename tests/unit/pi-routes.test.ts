@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import {
   launchArguments,
@@ -8,11 +8,37 @@ import {
 } from "../../hooks/pi/launch.ts";
 
 const config = JSON.parse(readFileSync("ax.config.json", "utf8"));
-const routes = readRoutes();
+const personal = config.profiles.personal.configs;
+const routes = readRoutes("hooks/pi/routes/personal.json");
+
+test("every profile has a route table with the same roles and labels", () => {
+  const tables = readdirSync("hooks/pi/routes").sort();
+  assert.deepEqual(
+    tables,
+    Object.keys(config.profiles)
+      .sort()
+      .map((name) => `${name}.json`),
+  );
+  const roles = (table: ReturnType<typeof readRoutes>) =>
+    Object.entries(table).map(([role, entry]) => [role, entry.label]);
+  for (const table of tables)
+    assert.deepEqual(
+      roles(readRoutes(`hooks/pi/routes/${table}`)),
+      roles(routes),
+      table,
+    );
+});
+
+test("only the personal profile manages Pi settings; work leaves them to the workstation", () => {
+  assert.equal(config.runtime.configs.pi, undefined);
+  assert.equal(config.runtime.configs.piClaudeBridge, undefined);
+  assert.deepEqual(Object.keys(personal).sort(), ["pi", "piClaudeBridge"]);
+  assert.equal(config.profiles.work.configs, undefined);
+});
 
 test("Opus is the subscription-backed default and five focused reviewers span Sol, Sonnet, and Terra", () => {
   const pi = Object.fromEntries(
-    config.runtime.configs.pi.managedPaths.map((entry) => [
+    personal.pi.managedPaths.map((entry) => [
       entry.path.join("."),
       entry.value,
     ]),
@@ -21,7 +47,7 @@ test("Opus is the subscription-backed default and five focused reviewers span So
   assert.equal(pi.defaultModel, "claude-opus-5-5");
   assert.equal(pi.defaultThinkingLevel, "medium");
   assert.equal(pi.packages, "npm:pi-claude-bridge@0.13.0");
-  const bridge = config.runtime.configs.piClaudeBridge.managedPaths;
+  const bridge = personal.piClaudeBridge.managedPaths;
   assert.equal(
     bridge.find((entry) => entry.path.join(".") === "askClaude.enabled")?.value,
     false,
@@ -74,12 +100,10 @@ test("Opus is the subscription-backed default and five focused reviewers span So
     ],
   );
 
-  const launch = launchArguments([
-    "implementer",
-    "claude-bridge",
-    "claude-opus-5-5",
-    "medium",
-  ]);
+  const launch = launchArguments(
+    ["implementer", "claude-bridge", "claude-opus-5-5", "medium"],
+    routes,
+  );
   assert.ok(launch.args.includes("npm:pi-claude-bridge@0.13.0"));
   assert.ok(launch.args.includes("--no-extensions"));
   const env = launchEnvironment("claude-bridge", {
@@ -139,8 +163,12 @@ test("AX manages no Paseo config target or relay identity", () => {
 });
 
 test("AX declares no Pi model overrides and manages no credentials", () => {
-  assert.equal(config.runtime.configs.piModels, undefined);
-  for (const tool of Object.values(config.runtime.configs)) {
+  const declared = [
+    config.runtime.configs,
+    ...Object.values(config.profiles).map((profile) => profile.configs ?? {}),
+  ];
+  for (const configs of declared) assert.equal(configs.piModels, undefined);
+  for (const tool of declared.flatMap((configs) => Object.values(configs))) {
     assert.notEqual(tool.target, "~/.pi/agent/auth.json");
   }
 });

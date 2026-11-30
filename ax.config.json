@@ -100,39 +100,6 @@
           }
         }
       },
-      "pi": {
-        "target": "~/.pi/agent/settings.json",
-        "managedPaths": [
-          { "path": ["defaultProvider"], "value": "claude-bridge" },
-          { "path": ["defaultModel"], "value": "claude-opus-5-5" },
-          { "path": ["defaultThinkingLevel"], "value": "medium" },
-          {
-            "path": ["packages"],
-            "value": "npm:pi-claude-bridge@0.13.0",
-            "merge": "append-unique"
-          },
-          { "path": ["retry", "enabled"], "value": false },
-          { "path": ["retry", "provider", "maxRetries"], "value": 0 },
-          { "path": ["retry", "provider", "timeoutMs"], "value": 300000 }
-        ]
-      },
-      "piClaudeBridge": {
-        "target": "~/.pi/agent/claude-bridge.json",
-        "managedPaths": [
-          { "path": ["askClaude", "enabled"], "value": false },
-          { "path": ["provider", "plan"], "value": "max" },
-          {
-            "path": ["provider", "longContextExtraUsage"],
-            "value": false
-          },
-          {
-            "path": ["provider", "forceTwoHundredK"],
-            "value": ["claude-opus-5-5", "claude-sonnet-5-5"]
-          },
-          { "path": ["provider", "strictMcpConfig"], "value": true },
-          { "path": ["provider", "autoMemoryEnabled"], "value": false }
-        ]
-      },
       "codex": {
         "target": "~/.codex/config.toml",
         "managed": {
@@ -169,6 +136,41 @@
   "profiles": {
     "personal": {
       "include": ["personal-skills", "cloudflare"],
+      "configs": {
+        "pi": {
+          "target": "~/.pi/agent/settings.json",
+          "managedPaths": [
+            { "path": ["defaultProvider"], "value": "claude-bridge" },
+            { "path": ["defaultModel"], "value": "claude-opus-5-5" },
+            { "path": ["defaultThinkingLevel"], "value": "medium" },
+            {
+              "path": ["packages"],
+              "value": "npm:pi-claude-bridge@0.13.0",
+              "merge": "append-unique"
+            },
+            { "path": ["retry", "enabled"], "value": false },
+            { "path": ["retry", "provider", "maxRetries"], "value": 0 },
+            { "path": ["retry", "provider", "timeoutMs"], "value": 300000 }
+          ]
+        },
+        "piClaudeBridge": {
+          "target": "~/.pi/agent/claude-bridge.json",
+          "managedPaths": [
+            { "path": ["askClaude", "enabled"], "value": false },
+            { "path": ["provider", "plan"], "value": "max" },
+            {
+              "path": ["provider", "longContextExtraUsage"],
+              "value": false
+            },
+            {
+              "path": ["provider", "forceTwoHundredK"],
+              "value": ["claude-opus-5-5", "claude-sonnet-5-5"]
+            },
+            { "path": ["provider", "strictMcpConfig"], "value": true },
+            { "path": ["provider", "autoMemoryEnabled"], "value": false }
+          ]
+        }
+      },
       "paths": [
         {
           "sourcePath": "instructions/AGENTS.md",

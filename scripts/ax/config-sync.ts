@@ -26,6 +26,8 @@ import {
 } from "./json-config.ts";
 import {
   type AxRuntimeConfig,
+  effectiveProfile,
+  profileInitializationFinding,
   sourceIsVerifiedForLiveMutation,
 } from "./runtime-sync.ts";
 import { hashPath, type ObservedHash } from "./source-snapshot.ts";
@@ -170,6 +172,8 @@ export type TomlConfigValidator = (candidateHome: string) => {
 export type ManagedConfigOptions = {
   sourceRoot: string;
   config: AxRuntimeConfig;
+  // A profile `ax sync --profile` is selecting; otherwise the persisted one applies.
+  profile?: string;
   runtimeRoot?: string;
   home?: string;
   liveHome?: string;
@@ -409,8 +413,33 @@ function prepareCore(
   };
 }
 
+// Global declarations plus the selected profile's. A tool belongs to one owner.
+function declaredConfigs(input: ManagedConfigOptions): {
+  declarations: Record<string, ManagedConfigDeclaration>;
+  profile?: string;
+} {
+  const global = input.config.runtime.configs ?? {};
+  const needsProfile =
+    Object.hasOwn(global, "herdrTemplates") ||
+    Object.values(input.config.profiles).some((profile) => profile.configs);
+  if (!needsProfile) return { declarations: global };
+  const profile = effectiveProfile(
+    input.config,
+    input.runtimeRoot,
+    input.profile,
+  );
+  if (!profile) throw new Error(profileInitializationFinding(input.config));
+  const own = input.config.profiles[profile].configs ?? {};
+  for (const name of Object.keys(own))
+    if (Object.hasOwn(global, name))
+      throw new Error(
+        `managed_config_duplicate: ${name} is declared by runtime.configs and profiles.${profile}.configs`,
+      );
+  return { declarations: { ...global, ...own }, profile };
+}
+
 function resolveToolConfigs(input: ManagedConfigOptions): ResolvedToolConfig[] {
-  const configured = input.config.runtime.configs ?? {};
+  const { declarations: configured, profile } = declaredConfigs(input);
   const home = resolve(input.home ?? process.env.HOME ?? userInfo().homedir);
   const resolved: ResolvedToolConfig[] = [];
   for (const [name, declaration] of Object.entries(configured).sort(
@@ -429,8 +458,8 @@ function resolveToolConfigs(input: ManagedConfigOptions): ResolvedToolConfig[] {
         `managed_config_target_invalid: ${name} must target ${expectedTarget}`,
       );
     }
-    if (supportedName === "herdrTemplates") {
-      for (const template of readHerdrTemplates(input.sourceRoot)) {
+    if (supportedName === "herdrTemplates" && profile) {
+      for (const template of readHerdrTemplates(input.sourceRoot, profile)) {
         const target = join(home, expectedTarget.slice(2), template.file);
         assertTargetSafe(target, home);
         resolved.push({
@@ -440,7 +469,7 @@ function resolveToolConfigs(input: ManagedConfigOptions): ResolvedToolConfig[] {
           home,
           leaves: [],
           content: template.content,
-          source: "generated from hooks/pi/routes.json",
+          source: `generated from hooks/pi/routes/${profile}.json`,
         });
       }
       continue;

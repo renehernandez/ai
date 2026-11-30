@@ -12,7 +12,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import enforcement from "../../hooks/pi/enforcement.ts";
-import { launchArguments, launchEnvironment } from "../../hooks/pi/launch.ts";
+import {
+  launchArguments,
+  launchEnvironment,
+  readRoutes,
+} from "../../hooks/pi/launch.ts";
 import {
   findDependencyChange,
   parseContract,
@@ -20,6 +24,10 @@ import {
   toolDenial,
 } from "../../hooks/pi/policy.ts";
 
+// Source holds one route table per profile; sync installs the selected one as routes.json.
+const table = readRoutes(resolve("hooks/pi/routes/personal.json"));
+const launch = (argv: string[], routes = table) =>
+  launchArguments(argv, routes);
 const orchestratorRoles = ["orchestrator", "planner"];
 const writeRoles = [...orchestratorRoles, "implementer"];
 const baseArgs = [
@@ -37,7 +45,7 @@ const contract = parseContract({
 });
 
 test("managed arguments preserve caller extensions and enforce the fixed route", () => {
-  const result = launchArguments([
+  const result = launch([
     ...baseArgs,
     "--model",
     "openai-codex/gpt-6.1-sol",
@@ -54,7 +62,7 @@ test("managed arguments preserve caller extensions and enforce the fixed route",
   assert.ok(result.args.some((v) => v.endsWith("/pi/enforcement.ts")));
   assert.equal(result.args.at(-1), "read,grep,find,ls");
   assert.ok(!result.args.some((v) => v.includes("pi-mcp-adapter")));
-  const implementation = launchArguments([
+  const implementation = launch([
     "implementer",
     "claude-bridge",
     "claude-opus-5-5",
@@ -70,30 +78,24 @@ test("managed arguments preserve caller extensions and enforce the fixed route",
     ["--print"],
     ["a prompt"],
   ]) {
-    assert.throws(() => launchArguments([...baseArgs, ...tail]));
+    assert.throws(() => launch([...baseArgs, ...tail]));
   }
-  assert.throws(() => launchArguments(["unknown", ...baseArgs.slice(1)]));
+  assert.throws(() => launch(["unknown", ...baseArgs.slice(1)]));
   // The launcher runs Pi only interactively in a herdr-core terminal; RPC mode is refused.
-  const interactive = launchArguments(baseArgs);
+  const interactive = launch(baseArgs);
   assert.ok(!interactive.args.includes("--mode"));
   assert.ok(interactive.args.includes("--no-approve"));
   assert.throws(
-    () => launchArguments([...baseArgs, "--mode", "rpc"]),
+    () => launch([...baseArgs, "--mode", "rpc"]),
     /Unsupported managed Pi argument: --mode/,
   );
   assert.throws(
-    () =>
-      launchArguments([
-        "review-correctness",
-        "openai-codex",
-        "gpt-6.1-sol",
-        "high",
-      ]),
+    () => launch(["review-correctness", "openai-codex", "gpt-6.1-sol", "high"]),
     /differ from routes.json/,
   );
   assert.throws(
     () =>
-      launchArguments(baseArgs, {
+      launch(baseArgs, {
         "review-correctness": {
           label: "x",
           routes: ["openai-codex/gpt-6.1-terra:medium"],
@@ -126,7 +128,7 @@ test("the orchestrator launches on the listed route the caller selects, Opus by 
     [["--model=gpt-6-astra"], astra],
     [["--provider", "openai-codex"], astra],
   ] as const) {
-    const result = launchArguments([...orchestratorRoutes, ...tail]);
+    const result = launch([...orchestratorRoutes, ...tail]);
     assert.deepEqual(route(result), expected, tail.join(" "));
     const at = result.args.indexOf("--model");
     assert.deepEqual(result.args.slice(at - 2, at + 4), [
@@ -153,7 +155,7 @@ test("the orchestrator launches on the listed route the caller selects, Opus by 
     [["--model", "claude-opus-5-5", "--model", "gpt-6-astra"], /Model/],
   ] as const)
     assert.throws(
-      () => launchArguments([...orchestratorRoutes, ...tail]),
+      () => launch([...orchestratorRoutes, ...tail]),
       message,
       tail.join(" "),
     );
@@ -164,9 +166,9 @@ test("the orchestrator launches on the listed route the caller selects, Opus by 
     ["orchestrator", "claude-bridge/claude-opus-5-5:fast"],
     [...orchestratorRoutes, "a prompt"],
   ])
-    assert.throws(() => launchArguments(argv), argv.join(" "));
+    assert.throws(() => launch(argv), argv.join(" "));
 
-  const chosen = launchArguments([
+  const chosen = launch([
     ...orchestratorRoutes,
     "--model",
     "openai-codex/gpt-6-astra",
@@ -198,18 +200,15 @@ test("implementer, reviewer, and planner alias routes stay single and fixed", ()
     ["review-simplification", "openai-codex", "gpt-6.1-terra", "medium"],
     ["review-contract", "claude-bridge", "claude-sonnet-5-5", "medium"],
   ]) {
-    assert.deepEqual(route(launchArguments([...fixed])), fixed);
+    assert.deepEqual(route(launch([...fixed])), fixed);
     for (const tail of [
       ["--model", "openai-codex/gpt-6-astra"],
       ["--thinking", "high"],
       ["--provider", "anthropic"],
     ])
-      assert.throws(
-        () => launchArguments([...fixed, ...tail]),
-        /override rejected/,
-      );
+      assert.throws(() => launch([...fixed, ...tail]), /override rejected/);
     assert.throws(() =>
-      launchArguments([
+      launch([
         fixed[0],
         "claude-bridge/claude-opus-5-5:medium",
         "openai-codex/gpt-6-astra:medium",
@@ -218,7 +217,7 @@ test("implementer, reviewer, and planner alias routes stay single and fixed", ()
   }
   for (const role of ["review-deepseek", "review-glm"]) {
     assert.throws(
-      () => launchArguments([role, "cloudflare-ai-gateway", "model", "medium"]),
+      () => launch([role, "cloudflare-ai-gateway", "model", "medium"]),
       /Invalid mandatory Pi role contract/,
     );
     assert.throws(
@@ -243,12 +242,7 @@ test("each focused reviewer is read-only without MCP and only Sonnet loads the C
     ["review-simplification", "openai-codex", "gpt-6.1-terra"],
     ["review-contract", "claude-bridge", "claude-sonnet-5-5"],
   ]) {
-    const { contract, args } = launchArguments([
-      role,
-      provider,
-      model,
-      "medium",
-    ]);
+    const { contract, args } = launch([role, provider, model, "medium"]);
     assert.equal(contract.role, role);
     assert.equal(args.at(-1), "read,grep,find,ls", role);
     assert.ok(!args.some((v) => v.includes("pi-mcp-adapter")), role);
@@ -259,7 +253,7 @@ test("each focused reviewer is read-only without MCP and only Sonnet loads the C
     );
     assert.throws(
       () =>
-        launchArguments([
+        launch([
           role,
           provider,
           model,
@@ -295,7 +289,7 @@ test("consult planners have read tools plus MCP and no shell, fixed to one route
     ["planner-fable", "claude-bridge", "claude-fable-5-2"],
   ]) {
     const fixed = [role, provider, model, "medium"];
-    const { contract, args } = launchArguments([...fixed]);
+    const { contract, args } = launch([...fixed]);
     assert.deepEqual(route({ contract, args }), fixed);
     assert.equal(args.at(-1), "read,grep,find,ls,mcp", role);
     assert.ok(args.includes("npm:pi-mcp-adapter@7.0.0"), role);
@@ -310,7 +304,7 @@ test("consult planners have read tools plus MCP and no shell, fixed to one route
       ["--provider", "anthropic"],
     ])
       assert.throws(
-        () => launchArguments([...fixed, ...tail]),
+        () => launch([...fixed, ...tail]),
         /override rejected/,
         `${role} ${tail.join(" ")}`,
       );
@@ -353,12 +347,9 @@ test("consult planners have read tools plus MCP and no shell, fixed to one route
       undefined,
     );
   assert.equal(
-    launchArguments([
-      "planner",
-      "claude-bridge",
-      "claude-opus-5-5",
-      "medium",
-    ]).args.at(-1),
+    launch(["planner", "claude-bridge", "claude-opus-5-5", "medium"]).args.at(
+      -1,
+    ),
     "read,grep,find,ls,bash,edit,write,mcp",
   );
   const env = launchEnvironment("claude-bridge", {
@@ -903,6 +894,10 @@ test("compound denial applies to agent shell calls, not a person's own commands"
 function fixture(): { root: string; launcher: string; env: NodeJS.ProcessEnv } {
   const root = mkdtempSync(join(tmpdir(), "pi-enforcement-"));
   cpSync(resolve("hooks"), join(root, "hooks"), { recursive: true });
+  cpSync(
+    resolve("hooks/pi/routes/personal.json"),
+    join(root, "hooks/pi/routes.json"),
+  );
   const references = join(root, "skills/herdr-orchestration/references");
   mkdirSync(references, { recursive: true });
   writeFileSync(
@@ -974,20 +969,17 @@ test("MCP config reaches the pinned adapter only for nonreview roles", () => {
       ["--mcp-config", "/tmp/caller mcp.json"],
       ["--mcp-config=/tmp/caller mcp.json"],
     ]) {
-      const result = launchArguments([...fixed, ...tail]);
+      const result = launch([...fixed, ...tail]);
       const index = result.args.indexOf("--mcp-config");
       assert.notEqual(index, -1);
       assert.equal(result.args[index + 1], "/tmp/caller mcp.json");
       assert.ok(result.args.includes("npm:pi-mcp-adapter@7.0.0"));
     }
-    assert.throws(
-      () => launchArguments([...fixed, "--mcp-config"]),
-      /Missing value/,
-    );
+    assert.throws(() => launch([...fixed, "--mcp-config"]), /Missing value/);
   }
   assert.throws(
     () =>
-      launchArguments([
+      launch([
         "review-correctness",
         "openai-codex",
         "gpt-6.1-sol",

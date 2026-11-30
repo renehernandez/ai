@@ -32,6 +32,16 @@ test("AX progressively loads exact command and config mechanics", () => {
   assert.match(commands, /^## OpenSpec$/m);
 });
 
+test("AX managed configs follow the selected profile and leave omitted tools to the machine", () => {
+  const text = commands.replace(/\s+/g, " ");
+  assert.match(text, /plus the selected profile's `profiles\.<name>\.configs`/);
+  assert.match(
+    text,
+    /a profile that omits a tool, such as `work` for Pi, leaves that file to the machine/,
+  );
+  assert.match(text, /uninitialized `configs` command stops like status/);
+});
+
 test("AX feature proof isolates both runtime and tool configuration", () => {
   assert.match(commands, /HOME=<isolated-home>/);
   assert.match(commands, /--runtime-root <isolated-runtime-root>/);
