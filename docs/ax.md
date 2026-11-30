@@ -170,8 +170,8 @@ AX rejects alternate targets, symlinked config paths, unsafe parent paths,
 ambiguous TOML representations, validator failures, and concurrent target
 changes without replacing the original file.
 
-Pi settings and Pi model overrides use JSON `managedPaths` at
-`~/.pi/agent/settings.json` and `~/.pi/agent/models.json`.
+Pi settings use JSON `managedPaths` at `~/.pi/agent/settings.json`; Pi model
+overrides at `~/.pi/agent/models.json` use the same form when declared.
 Each entry names a path and value. An object or array at that path is replaced
 as a whole; other JSON values survive, although formatting may change.
 `expandHome: true` expands strings beginning with `~/` within that entry.
@@ -264,10 +264,9 @@ transaction. Use it for migrations that change both routes and their adapters.
 
 [Set up a machine](#set-up-a-machine) installs Pi, herdr-core, and the Herdr
 app. Authenticate Pi's
-`openai-codex` provider with your ChatGPT account, and configure the
-`cloudflare-ai-gateway` provider locally for your account and Gateway. This
-repository does not supply or synchronize credentials. The managed launcher
-targets Pi 1.6.1 with the pinned pi-mcp-adapter 7.0.0 and pi-claude-bridge
+`openai-codex` provider with your ChatGPT account. This repository does not
+supply or synchronize credentials. The managed launcher
+targets Pi 1.7.0 with the pinned pi-mcp-adapter 7.0.0 and pi-claude-bridge
 0.13.0. Older adapter releases do not support Pi 1.x.
 
 Bootstrap pre-downloads both packages, so a cold download does not consume the
@@ -290,10 +289,12 @@ pnpm ax validate
 
 Use `work` instead of `personal` for work instructions. Both profiles default
 planning and implementation to exact-model Opus 5.5 through the pinned Claude
-subscription bridge. Astra remains a selectable orchestrator model. Four
+subscription bridge. Astra remains a selectable orchestrator model. Five
 focused reviewer sessions provide automatic reviews at medium thinking: GPT-6.1
-Sol for correctness, Sonnet 5.5 for risk and quality, GPT-6.1 Terra for
-architecture, and Sonnet 5.5 for contract alignment. Sonnet reviewers use the
+Sol for correctness, Sonnet 5.5 for risk and quality, GPT-6.1 Sol for
+architecture, GPT-6.1 Terra for simplification, and Sonnet 5.5 for contract
+alignment. Every managed route uses Anthropic models through the Claude bridge
+or OpenAI models through `openai-codex`. Sonnet reviewers use the
 same pinned Claude bridge as Opus, stay read-only, and receive no MCP. Route
 changes apply to new sessions; existing sessions keep their launch
 configuration.
@@ -304,7 +305,7 @@ Start the orchestrator in the repository from a template:
 thinking. In the
 [Pi workflow](../skills/herdr-orchestration/references/workflow.md),
 the orchestrator you talk to runs the work: it hands the accepted brief to a
-fresh Opus implementer, runs the four reviews, publishes, and follows hosted
+fresh Opus implementer, runs the five reviews, publishes, and follows hosted
 feedback. Workers appear as child terminals in the orchestrator's Herdr space
 and tab. A workflow watcher wakes the orchestrator through its managed Pi
 extension while work is in flight, without typing into its terminal, so you do

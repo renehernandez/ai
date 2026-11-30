@@ -80,7 +80,7 @@ const orchestratedState = (cwd: string) => ({
   version: 1,
   cwd,
   transport: "herdr-core",
-  reviewMode: "focused-v2",
+  reviewMode: "focused-v3",
   orchestration: "planner-v2",
 });
 
@@ -106,17 +106,20 @@ const cloudflareSkills = (
   }
 ).skills.flatMap(({ names }) => names);
 
-// The normative Pi workflow contract names the four-reviewer roster and no longer claims three Sol reviewers.
-function assertFourReviewerContract(workflow: string) {
-  assert.doesNotMatch(workflow, /three fresh Sol|focused Sol roster/);
-  assert.match(
+// The normative Pi workflow contract names the five-reviewer roster and no longer claims the earlier rosters.
+function assertFiveReviewerContract(workflow: string) {
+  assert.doesNotMatch(
     workflow,
-    /four fresh reviewer sessions on two model families[\s\S]*GPT-6\.1 Sol for correctness, Sonnet 5\.5 for risk and\s+quality, GPT-6\.1 Terra for architecture and simplification, and Sonnet 5\.5 for\s+contract alignment/,
+    /three fresh Sol|focused Sol roster|four fresh reviewer/,
   );
-  assert.match(workflow, /Keep all four reports/);
   assert.match(
     workflow,
-    /earlier three-Sol roster\s+\(`sol-focused-v1`\) stay readable through `status`; `tick` and every dispatch\s+refuse them/,
+    /five fresh reviewer sessions on two model families[\s\S]*GPT-6\.1 Sol for correctness, Sonnet 5\.5 for risk and\s+quality, GPT-6\.1 Sol for architecture, GPT-6\.1 Terra for simplification, and\s+Sonnet 5\.5 for contract alignment/,
+  );
+  assert.match(workflow, /Keep all five reports/);
+  assert.match(
+    workflow,
+    /earlier three-Sol roster\s+\(`sol-focused-v1`\) or four-reviewer roster \(`focused-v2`\) stay readable through `status`; `tick` and every dispatch\s+refuse them/,
   );
 }
 
@@ -168,6 +171,7 @@ test("GREEN skill-rule-evals: Pi reuses the managed handoff and review skills", 
     "review-correctness",
     "review-quality",
     "review-architecture",
+    "review-simplification",
     "review-contract",
   ]);
   assert.equal(Object.values(groups).flat().length, 7);
@@ -175,17 +179,19 @@ test("GREEN skill-rule-evals: Pi reuses the managed handoff and review skills", 
     groups["review-quality"].map((lens) => lens.id),
     ["edge-cases-and-risk"],
   );
-  assertFourReviewerContract(
+  assertFiveReviewerContract(
     read("skills/herdr-orchestration/references/workflow.md"),
+  );
+  assert.deepEqual(
+    groups["review-simplification"].map((lens) => lens.id),
+    ["code-simplifier"],
   );
   assert.equal(groups["review-correctness"].at(-1)?.id, "security-review");
   assert.equal(groups["review-architecture"].at(-1)?.id, "migration-data");
   assert.equal(groups["review-contract"].at(-1)?.id, "docs-alignment-review");
-  assert.deepEqual(
-    JSON.parse(read("hooks/pi/routes.json"))["review-deepseek"].routes,
-    [
-      "cloudflare-ai-gateway/workers-ai/@cf/deepseek-ai/deepseek-v4-flash-0731:medium",
-    ],
+  assert.equal(
+    JSON.parse(read("hooks/pi/routes.json"))["review-deepseek"],
+    undefined,
   );
   assert.equal(
     axConfig.runtime.configs.herdrTemplates.target,
@@ -443,27 +449,29 @@ test("RED skill-rule-evals: orchestrator binding rejects a terminal that is not 
     () =>
       requireOrchestration({
         version: 1,
-        reviewMode: "focused-v2",
+        reviewMode: "focused-v3",
         orchestration: "planner-v2",
       } as never),
     /written by the Paseo runner/u,
   );
+  for (const reviewMode of ["sol-focused-v1", "focused-v2"])
+    assert.throws(
+      () =>
+        requireOrchestration({
+          version: 1,
+          transport: "herdr-core",
+          reviewMode,
+          orchestration: "planner-v2",
+        } as never),
+      /cannot continue under the current five-reviewer roster/u,
+      reviewMode,
+    );
   assert.throws(
     () =>
       requireOrchestration({
         version: 1,
         transport: "herdr-core",
-        reviewMode: "sol-focused-v1",
-        orchestration: "planner-v2",
-      } as never),
-    /cannot continue under the current four-reviewer roster/u,
-  );
-  assert.throws(
-    () =>
-      requireOrchestration({
-        version: 1,
-        transport: "herdr-core",
-        reviewMode: "focused-v2",
+        reviewMode: "focused-v3",
       } as never),
     /predates planner orchestration/u,
   );
@@ -472,7 +480,7 @@ test("RED skill-rule-evals: orchestrator binding rejects a terminal that is not 
       requireOrchestration({
         version: 1,
         transport: "herdr-core",
-        reviewMode: "focused-v2",
+        reviewMode: "focused-v3",
         orchestration: "planner-v1",
       } as never),
     /predates planner orchestration with head-keyed review/u,

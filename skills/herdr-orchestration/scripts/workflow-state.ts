@@ -20,6 +20,7 @@ export type Role =
   | "review-correctness"
   | "review-quality"
   | "review-architecture"
+  | "review-simplification"
   | "review-contract"
   | PlannerRole;
 export type PlannerRole = "planner-astra" | "planner-fable";
@@ -236,8 +237,8 @@ export type CleanupReceipt = Record<
 >;
 export type Workflow = {
   version: 1;
-  // `sol-focused-v1` marks the earlier three-Sol roster; only `focused-v2` states may continue.
-  reviewMode?: "sol-focused-v1" | "focused-v2";
+  // `sol-focused-v1` and `focused-v2` mark the earlier three- and four-reviewer rosters; only `focused-v3` states may continue.
+  reviewMode?: "sol-focused-v1" | "focused-v2" | "focused-v3";
   orchestration?: "planner-v1" | "planner-v2";
   // States without this marker were written by the Paseo runner and refuse every action except `status`.
   transport?: "herdr-core";
@@ -351,6 +352,7 @@ export const roles: Role[] = [
   "review-correctness",
   "review-quality",
   "review-architecture",
+  "review-simplification",
   "review-contract",
   ...plannerRoles,
 ];
@@ -358,6 +360,7 @@ const focusedReviewRoles: Role[] = [
   "review-correctness",
   "review-quality",
   "review-architecture",
+  "review-simplification",
   "review-contract",
 ];
 export const reviewRoles: Record<Phase, Role[]> = {
@@ -368,15 +371,15 @@ const lensOwners: Record<Phase, Partial<Record<string, Role>>> = {
   planning: {
     "implementation-readiness": "review-correctness",
     "edge-cases-and-risk": "review-quality",
-    "code-simplifier": "review-architecture",
     "refactoring-opportunities": "review-architecture",
+    "code-simplifier": "review-simplification",
     "delivery-shape": "review-contract",
   },
   implementation: {
     "diff-review": "review-correctness",
-    "code-simplifier": "review-architecture",
-    "code-quality-review": "review-quality",
-    deslop: "review-architecture",
+    deslop: "review-quality",
+    "code-quality-review": "review-architecture",
+    "code-simplifier": "review-simplification",
     scrutinize: "review-contract",
   },
 };
@@ -405,8 +408,8 @@ export function assignReviewLenses(phase: Phase, lenses: Lens[]) {
 }
 export function requireCurrentReviewMode(state: Workflow) {
   requireThat(
-    state.reviewMode === "focused-v2",
-    "Legacy workflow state is read-only and cannot continue under the current four-reviewer roster (Sol correctness, Sonnet quality, Terra architecture, Sonnet contract)",
+    state.reviewMode === "focused-v3",
+    "Legacy workflow state is read-only and cannot continue under the current five-reviewer roster (Sol correctness, Sonnet quality, Sol architecture, Terra simplification, Sonnet contract)",
   );
 }
 export const paseoStateRefusal =
@@ -1095,7 +1098,7 @@ export async function initialize(
   const table = JSON.parse(await readFile(routesPath, "utf8"));
   const state: Workflow = {
     version: 1,
-    reviewMode: "focused-v2",
+    reviewMode: "focused-v3",
     orchestration: "planner-v2",
     transport: "herdr-core",
     workflowId: randomBytes(4).toString("hex"),

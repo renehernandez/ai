@@ -194,7 +194,8 @@ test("implementer, reviewer, and planner alias routes stay single and fixed", ()
     ["planner", "claude-bridge", "claude-opus-5-5", "medium"],
     ["review-correctness", "openai-codex", "gpt-6.1-sol", "medium"],
     ["review-quality", "claude-bridge", "claude-sonnet-5-5", "medium"],
-    ["review-architecture", "openai-codex", "gpt-6.1-terra", "medium"],
+    ["review-architecture", "openai-codex", "gpt-6.1-sol", "medium"],
+    ["review-simplification", "openai-codex", "gpt-6.1-terra", "medium"],
     ["review-contract", "claude-bridge", "claude-sonnet-5-5", "medium"],
   ]) {
     assert.deepEqual(route(launchArguments([...fixed])), fixed);
@@ -215,13 +216,30 @@ test("implementer, reviewer, and planner alias routes stay single and fixed", ()
       ]),
     );
   }
+  for (const role of ["review-deepseek", "review-glm"]) {
+    assert.throws(() =>
+      launchArguments([role, "cloudflare-ai-gateway", "model", "medium"]),
+    );
+    assert.throws(
+      () =>
+        parseContract({
+          role,
+          provider: "cloudflare-ai-gateway",
+          model: "model",
+          thinking: "medium",
+          nonce: "n",
+        }),
+      /Invalid mandatory Pi role contract/,
+    );
+  }
 });
 
 test("each focused reviewer is read-only without MCP and only Sonnet loads the Claude bridge", () => {
   for (const [role, provider, model] of [
     ["review-correctness", "openai-codex", "gpt-6.1-sol"],
     ["review-quality", "claude-bridge", "claude-sonnet-5-5"],
-    ["review-architecture", "openai-codex", "gpt-6.1-terra"],
+    ["review-architecture", "openai-codex", "gpt-6.1-sol"],
+    ["review-simplification", "openai-codex", "gpt-6.1-terra"],
     ["review-contract", "claude-bridge", "claude-sonnet-5-5"],
   ]) {
     const { contract, args } = launchArguments([
