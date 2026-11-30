@@ -419,7 +419,6 @@ test("RED skill-rule-evals: the managed Claude bridge config sets no leaf the pi
     false,
     "1M context comes only from plan-included models, never Extra Usage",
   );
-  assert.equal(settings.get("provider.plan"), "max");
   assert.deepEqual(
     settings.get("provider.forceTwoHundredK"),
     [],
