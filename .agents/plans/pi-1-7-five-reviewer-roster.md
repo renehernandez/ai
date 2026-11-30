@@ -9,9 +9,10 @@ takes architecture and a new Terra reviewer owns simplification.
 
 ## Accepted scope
 
-One atomic plan plus implementation in one draft AI-repository PR on GitHub
-`origin`, targeting `main`. The personal profile requires no hosted CI or
-hosted reviewer. Merge needs separate user authority.
+One atomic plan plus implementation in one AI-repository PR on GitHub
+`origin`, targeting `main`, published Ready under the managed Pi/herdr-core
+workflow. The personal profile requires no hosted CI or hosted reviewer.
+Merge needs separate user authority.
 
 User decisions (this session):
 
