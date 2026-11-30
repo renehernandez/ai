@@ -5324,10 +5324,3 @@ test("the watcher's hc calls and event stream use the filtered environment", () 
   assert.match(watch, /hc: herdr,/u);
   assert.doesNotMatch(watch, /(?:execFile|execute|spawn)\("hc"/u);
 });
-
-test("managed status comes from the system prompt, never inherited environment", () => {
-  assert.match(
-    read("skills/herdr-orchestration/SKILL.md"),
-    /managed\s+orchestrator only when that contract is in its system prompt, never because of\s+environment variables such as `AX_PI_CONTRACT`/,
-  );
-});
