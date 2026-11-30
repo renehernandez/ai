@@ -193,6 +193,8 @@ route (`ax-orchestrator` on the default route) and one per consult planner.
 AX generates each from the selected profile's route table, so a person can start
 `hc run ax-orchestrator "task"` on exactly a tracked route. Each template has
 an empty body, because herdr-core sends a nonempty body as a first prompt.
+An `ax-*.md` file that the selected table no longer generates is stale:
+status reports it, and sync deletes it unless it changed during the run.
 Other templates in that folder are unowned.
 
 ### Herdr app projects sidebar
@@ -314,9 +316,8 @@ changes apply to new sessions; existing sessions keep their launch
 configuration.
 
 Start the orchestrator in the repository from a template:
-`hc run ax-orchestrator "task"` opens Opus 5.5, and
-`hc run ax-orchestrator-gpt-6-astra "task"` opens Astra, both at medium
-thinking. In the
+`hc run ax-orchestrator "task"` opens Opus 5.5 at medium thinking, the
+only orchestrator route. In the
 [Pi workflow](../skills/herdr-orchestration/references/workflow.md),
 the orchestrator you talk to runs the work: it hands the accepted brief to a
 fresh Opus implementer, runs the five reviews, publishes, and follows hosted

@@ -1,10 +1,7 @@
 {
   "orchestrator": {
     "label": "Orchestrator",
-    "routes": [
-      "claude-bridge/claude-opus-5-5:medium",
-      "openai-codex/gpt-6-astra:medium"
-    ]
+    "routes": ["claude-bridge/claude-opus-5-5:medium"]
   },
   "implementer": {
     "label": "Opus 5.5 · Implement",

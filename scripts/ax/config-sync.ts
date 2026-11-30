@@ -140,7 +140,7 @@ export type ManagedConfigDrift = {
   path: string;
   expected: ManagedJsonValue;
   actual?: unknown;
-  reason: "missing" | "different";
+  reason: "missing" | "different" | "stale";
 };
 
 export type ManagedConfigToolReport = {
@@ -209,6 +209,8 @@ type ResolvedToolConfig = {
   source?: string;
   // Sync leaves a missing target missing; status and validate report drift.
   existingOnly?: boolean;
+  // An owned file that is no longer generated; sync deletes it.
+  stale?: boolean;
 };
 
 type PreparedCandidate = {
@@ -216,7 +218,8 @@ type PreparedCandidate = {
   original?: string;
   originalMode?: number;
   originalHash: ObservedHash;
-  candidate: string;
+  // Undefined leaves the target absent.
+  candidate?: string;
   report: ManagedConfigToolReport;
 };
 
@@ -292,7 +295,7 @@ export function applyPreparedManagedConfigs(
   const staging = mkdtempSync(join(prepared.runtimeRoot, ".configs-"));
   try {
     for (const entry of prepared.candidates)
-      if (entry.candidate !== (entry.original ?? ""))
+      if (entry.candidate !== entry.original)
         hooks.beforeApply?.(entry.tool.target);
     const operations = stageManagedConfigs(prepared, staging);
     if (operations.length > 0)
@@ -322,7 +325,16 @@ export function stageManagedConfigs(
   const operations: TransactionOperationInput[] = [];
   for (const [index, entry] of prepared.candidates.entries()) {
     assertOriginalUnchanged(entry);
-    if (entry.candidate === (entry.original ?? "")) continue;
+    if (entry.candidate === entry.original) continue;
+    if (entry.candidate === undefined) {
+      operations.push({
+        path: entry.tool.target,
+        asset: `config/${entry.tool.key}`,
+        delete: true,
+        expectedPreviousHash: entry.originalHash,
+      });
+      continue;
+    }
     const candidatePath = join(staging, `managed-config-${index}`);
     writeFileSync(candidatePath, entry.candidate, {
       mode: entry.originalMode ?? 0o600,
@@ -357,13 +369,15 @@ function prepareCore(
   for (const tool of configs) {
     const observed = readObserved(tool);
     const drift = compareTool(observed.content, tool);
-    let candidate = observed.content ?? "";
+    let candidate = observed.content;
     const leaveMissing = tool.existingOnly && observed.content === undefined;
-    if (tool.content !== undefined) candidate = tool.content;
+    if (tool.stale) candidate = undefined;
+    else if (tool.content !== undefined) candidate = tool.content;
     else if (drift.length > 0 && !leaveMissing) {
-      const parsed = parseDocument(candidate, tool);
+      const source = candidate ?? "";
+      const parsed = parseDocument(source, tool);
       candidate = isToml(tool.name)
-        ? updateTomlDocument(candidate, parsed, tool.leaves)
+        ? updateTomlDocument(source, parsed, tool.leaves)
         : updateJsonDocument(parsed, tool.leaves);
     }
     const candidateDrift = leaveMissing ? [] : compareTool(candidate, tool);
@@ -376,12 +390,12 @@ function prepareCore(
     }
     if (tool.name === "codex")
       validateTomlCandidate(
-        candidate,
+        candidate ?? "",
         input.validator ?? runCodexConfigValidator,
       );
     if (tool.name === "mise")
       validateTomlCandidate(
-        candidate,
+        candidate ?? "",
         input.miseValidator ?? runMiseConfigValidator,
       );
     const report: ManagedConfigToolReport = {
@@ -459,17 +473,29 @@ function resolveToolConfigs(input: ManagedConfigOptions): ResolvedToolConfig[] {
       );
     }
     if (supportedName === "herdrTemplates" && profile) {
-      for (const template of readHerdrTemplates(input.sourceRoot, profile)) {
-        const target = join(home, expectedTarget.slice(2), template.file);
+      const directory = join(home, expectedTarget.slice(2));
+      const source = `generated from hooks/pi/routes/${profile}.json`;
+      const generated = new Map(
+        readHerdrTemplates(input.sourceRoot, profile).map((template) => [
+          template.file,
+          template.content,
+        ]),
+      );
+      const stale = (
+        lstatIfExists(directory)?.isDirectory() ? readdirSync(directory) : []
+      ).filter((file) => TEMPLATE_FILE.test(file) && !generated.has(file));
+      for (const file of [...generated.keys(), ...stale].sort()) {
+        const target = join(directory, file);
         assertTargetSafe(target, home);
         resolved.push({
           name: supportedName,
-          key: `${name}/${template.file}`,
+          key: `${name}/${file}`,
           target,
           home,
           leaves: [],
-          content: template.content,
-          source: `generated from hooks/pi/routes/${profile}.json`,
+          content: generated.get(file),
+          source,
+          stale: !generated.has(file),
         });
       }
       continue;
@@ -521,16 +547,20 @@ function parseDocument(
 }
 
 function managedPaths(tool: ResolvedToolConfig): string[] {
-  return tool.content === undefined
+  return tool.content === undefined && !tool.stale
     ? tool.leaves.map((leaf) => leaf.path.join("."))
     : ["content"];
 }
 
-// A generated file drifts whenever its whole content differs.
+// A generated file drifts whenever its whole content differs; a stale one while it exists.
 function compareTool(
   content: string | undefined,
   tool: ResolvedToolConfig,
 ): ManagedConfigDrift[] {
+  if (tool.stale)
+    return content === undefined
+      ? []
+      : [{ path: "content", expected: "absent", reason: "stale" }];
   if (tool.content === undefined)
     return compareLeaves(parseDocument(content ?? "", tool), tool.leaves);
   if (content === tool.content) return [];

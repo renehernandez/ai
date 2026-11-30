@@ -107,11 +107,20 @@ test("managed arguments preserve caller extensions and enforce the fixed route",
   );
 });
 
+// The tracked tables list one orchestrator route; the launcher still lets a table offer several.
 const orchestratorRoutes = [
   "orchestrator",
   "claude-bridge/claude-opus-5-5:medium",
   "openai-codex/gpt-6-astra:medium",
 ];
+const choose = (argv: string[]) =>
+  launch(argv, {
+    ...table,
+    orchestrator: {
+      label: "Orchestrator",
+      routes: orchestratorRoutes.slice(1),
+    },
+  });
 const route = ({ contract }: ReturnType<typeof launchArguments>) => [
   contract.role,
   contract.provider,
@@ -130,7 +139,7 @@ test("the orchestrator launches on the listed route the caller selects, Opus by 
     [["--model=gpt-6-astra"], astra],
     [["--provider", "openai-codex"], astra],
   ] as const) {
-    const result = launch([...orchestratorRoutes, ...tail]);
+    const result = choose([...orchestratorRoutes, ...tail]);
     assert.deepEqual(route(result), expected, tail.join(" "));
     const at = result.args.indexOf("--model");
     assert.deepEqual(result.args.slice(at - 2, at + 4), [
@@ -157,7 +166,7 @@ test("the orchestrator launches on the listed route the caller selects, Opus by 
     [["--model", "claude-opus-5-5", "--model", "gpt-6-astra"], /Model/],
   ] as const)
     assert.throws(
-      () => launch([...orchestratorRoutes, ...tail]),
+      () => choose([...orchestratorRoutes, ...tail]),
       message,
       tail.join(" "),
     );
@@ -168,9 +177,9 @@ test("the orchestrator launches on the listed route the caller selects, Opus by 
     ["orchestrator", "claude-bridge/claude-opus-5-5:fast"],
     [...orchestratorRoutes, "a prompt"],
   ])
-    assert.throws(() => launch(argv), argv.join(" "));
+    assert.throws(() => choose(argv), argv.join(" "));
 
-  const chosen = launch([
+  const chosen = choose([
     ...orchestratorRoutes,
     "--model",
     "openai-codex/gpt-6-astra",
@@ -1004,7 +1013,7 @@ test("launch drops stale session variables and sets a fresh contract and workflo
 
 test("MCP config reaches the pinned adapter only for nonreview roles", () => {
   for (const fixed of [
-    ["planner", "openai-codex", "gpt-6-astra", "medium"],
+    ["planner", "claude-bridge", "claude-opus-5-5", "medium"],
     ["implementer", "claude-bridge", "claude-opus-5-5", "medium"],
     ["planner-astra", "openai-codex", "gpt-6-astra", "medium"],
   ]) {
