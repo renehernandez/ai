@@ -82,7 +82,16 @@
           },
           {
             "path": ["global", "cmd-n"],
-            "value": { "command": "space.new", "args": { "argv": ["pi"] } }
+            "value": {
+              "command": "space.new",
+              "args": {
+                "argv": [
+                  "sh",
+                  "-c",
+                  "exec node \"$HOME/.agents/hooks/pi/launch.ts\" orchestrator"
+                ]
+              }
+            }
           }
         ]
       },

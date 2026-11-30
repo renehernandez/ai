@@ -153,7 +153,16 @@ test("GREEN skill-rule-evals: AX installs the Herdr projects sidebar and only it
       { path: ["global", "cmd-k cmd-s"], value: "projects.new_space" },
       {
         path: ["global", "cmd-n"],
-        value: { command: "space.new", args: { argv: ["pi"] } },
+        value: {
+          command: "space.new",
+          args: {
+            argv: [
+              "sh",
+              "-c",
+              'exec node "$HOME/.agents/hooks/pi/launch.ts" orchestrator',
+            ],
+          },
+        },
       },
     ],
   });

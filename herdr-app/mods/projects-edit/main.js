@@ -9,8 +9,8 @@
 //   { menu: "tab", space, machine, folder }          Terminal and agents, started at folder
 //   { choosing: true }                     New space in…: pick a project by key (cmd-k cmd-s, sent by the sidebar)
 //
-// Every space made here starts Pi (PI) in its shell; the tab menu's Terminal
-// is the plain shell.
+// Every space made here starts the AX-managed Pi orchestrator (PI) in its
+// shell; the tab menu's Terminal is the plain shell.
 //
 // A project is a local git repo's main checkout, picked with the system folder
 // picker (a popup closes on click, so the dialog hosts the picker). A new
@@ -73,7 +73,12 @@ const newSpace = (path) =>
     height: 150,
     props: { newSpace: path },
   });
-const PI = ["pi"];
+// Herdr passes argv unexpanded, so sh expands $HOME; the launcher picks the selected profile's route.
+const PI = [
+  "sh",
+  "-c",
+  'exec node "$HOME/.agents/hooks/pi/launch.ts" orchestrator',
+];
 const configPath = () => `${appHome()}/${CONFIG_FILE}`;
 // Popup row heights, for a popup as tall as its rows (padding: p(5) twice).
 const ROW = {

@@ -69,7 +69,7 @@ export function parseRoute(spec: string): Route {
   };
 }
 
-// Only the orchestrator lists `provider/model:thinking` routes, the first being the default; every other role has one route.
+// Only the orchestrator lists `provider/model:thinking` routes, the first being the default, and may omit them to use the table's; every other role has one route.
 function launchRoutes(role: string, rest: string[], table: RouteTable) {
   let routes: Route[];
   let tail: string[];
@@ -80,8 +80,10 @@ function launchRoutes(role: string, rest: string[], table: RouteTable) {
   } else {
     const count = rest.findIndex((token) => token.startsWith("-"));
     const specs = count < 0 ? rest : rest.slice(0, count);
-    if (specs.length === 0) throw new Error("Missing orchestrator routes");
-    routes = specs.map(parseRoute);
+    // Herdr spaces start a bare `orchestrator`, so the route follows the selected profile's table.
+    routes = (
+      specs.length > 0 ? specs : (table.orchestrator?.routes ?? [])
+    ).map(parseRoute);
     tail = rest.slice(specs.length);
   }
   // The `planner` alias names one of the orchestrator's routes.

@@ -213,8 +213,10 @@ in this repository at the same path below `~/.config/herdr-app`:
   (default `~/.herdr/worktrees`), then opens a space there. Closing a space
   never deletes its worktree. `cmd-k cmd-s` opens the New space chooser:
   press `1`–`9`, or move with the up and down arrows and press Enter, to
-  pick the project. Every space these mods create starts Pi in its shell. The
-  tab menu's Terminal row still opens a plain shell.
+  pick the project. Every space these mods create starts the managed
+  orchestrator in its shell, as `hc run ax-orchestrator` does, on the default
+  orchestrator route of the selected profile. The tab menu's Terminal row
+  still opens a plain shell.
 - `layouts/projects.json`: a copy of Herdr's `main` layout with the `spaces`
   block showing the `projects` mod instead.
 
@@ -232,8 +234,11 @@ doesn't ship. Sync refuses anything else.
 - `global."cmd-k cmd-s"` = `"projects.new_space"`: opens the New space
   chooser. Herdr delivers the command to the shown `projects` sidebar, so the
   key works only while the `projects` layout shows.
-- `global."cmd-n"` = `{"command": "space.new", "args": {"argv": ["pi"]}}`:
-  a plain new space, in the focused terminal's folder, that starts Pi.
+- `global."cmd-n"` = `{"command": "space.new", "args": {"argv": ["sh", "-c", "exec node \"$HOME/.agents/hooks/pi/launch.ts\" orchestrator"]}}`:
+  a plain new space, in the focused terminal's folder, that starts the
+  managed orchestrator. `sh` expands `$HOME` because Herdr passes argv
+  unexpanded, and the launcher picks the route from the installed route
+  table.
 
 Every other key stays as it is. AX never removes a key it stops
 managing, so a `cmd-k p` left by an earlier sync stays until you delete it by
@@ -315,9 +320,9 @@ same pinned Claude bridge as Opus, stay read-only, and receive no MCP. Route
 changes apply to new sessions; existing sessions keep their launch
 configuration.
 
-Start the orchestrator in the repository from a template:
-`hc run ax-orchestrator "task"` opens Opus 5.5 at medium thinking, the
-only orchestrator route. In the
+A new Herdr space starts the orchestrator. From a terminal,
+`hc run ax-orchestrator "task"` does the same. Both open Opus 5.5 at medium
+thinking, the only orchestrator route. In the
 [Pi workflow](../skills/herdr-orchestration/references/workflow.md),
 the orchestrator you talk to runs the work: it hands the accepted brief to a
 fresh Opus implementer, runs the five reviews, publishes, and follows hosted

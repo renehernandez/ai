@@ -128,7 +128,7 @@ const route = ({ contract }: ReturnType<typeof launchArguments>) => [
   contract.thinking,
 ];
 
-test("the orchestrator launches on the listed route the caller selects, Opus by default, and refuses others", () => {
+test("the orchestrator launches on the listed route the caller selects, Opus by default, and refuses others, with or without the table's routes in argv", () => {
   const opus = ["orchestrator", "claude-bridge", "claude-opus-5-5", "medium"];
   const astra = ["orchestrator", "openai-codex", "gpt-6-astra", "medium"];
   for (const [tail, expected] of [
@@ -141,6 +141,8 @@ test("the orchestrator launches on the listed route the caller selects, Opus by 
   ] as const) {
     const result = choose([...orchestratorRoutes, ...tail]);
     assert.deepEqual(route(result), expected, tail.join(" "));
+    const bare = choose(["orchestrator", ...tail]);
+    assert.deepEqual(bare.args, result.args, `bare ${tail.join(" ")}`);
     const at = result.args.indexOf("--model");
     assert.deepEqual(result.args.slice(at - 2, at + 4), [
       "--provider",
@@ -165,13 +167,18 @@ test("the orchestrator launches on the listed route the caller selects, Opus by 
     [["--model", "claude-opus-5-5", "--provider", "openai-codex"], /Provider/],
     [["--model", "claude-opus-5-5", "--model", "gpt-6-astra"], /Model/],
   ] as const)
-    assert.throws(
-      () => choose([...orchestratorRoutes, ...tail]),
-      message,
-      tail.join(" "),
-    );
+    for (const head of [orchestratorRoutes, ["orchestrator"]])
+      assert.throws(
+        () => choose([...head, ...tail]),
+        message,
+        [...head, ...tail].join(" "),
+      );
+  const { orchestrator: _orchestrator, ...withoutOrchestrator } = table;
+  assert.throws(
+    () => launch(["orchestrator"], withoutOrchestrator),
+    /differ from routes.json/,
+  );
   for (const argv of [
-    ["orchestrator"],
     ["orchestrator", "claude-bridge", "claude-opus-5-5", "medium"],
     ["orchestrator", "claude-bridge/claude-opus-5-5"],
     ["orchestrator", "claude-bridge/claude-opus-5-5:fast"],

@@ -417,22 +417,29 @@ test("overlapping JSON ownership and unsafe object keys are rejected", (t) => {
 });
 
 const repoRoot = join(import.meta.dirname, "../..");
+const NEW_ORCHESTRATOR_SPACE = {
+  command: "space.new",
+  args: {
+    argv: [
+      "sh",
+      "-c",
+      'exec node "$HOME/.agents/hooks/pi/launch.ts" orchestrator',
+    ],
+  },
+};
 const HERDR_KEYS = {
   target: "~/.config/herdr-app/keys.json",
   managedPaths: [
     { path: ["global", "cmd-k cmd-p"], value: "mod.open:projects-edit" },
     { path: ["global", "cmd-k cmd-s"], value: "projects.new_space" },
-    {
-      path: ["global", "cmd-n"],
-      value: { command: "space.new", args: { argv: ["pi"] } },
-    },
+    { path: ["global", "cmd-n"], value: NEW_ORCHESTRATOR_SPACE },
   ],
 };
 // The global keys HERDR_KEYS sets.
 const MANAGED_KEYS = {
   "cmd-k cmd-p": "mod.open:projects-edit",
   "cmd-k cmd-s": "projects.new_space",
-  "cmd-n": { command: "space.new", args: { argv: ["pi"] } },
+  "cmd-n": NEW_ORCHESTRATOR_SPACE,
 };
 
 function writeText(path: string, text: string): void {
