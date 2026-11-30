@@ -254,7 +254,11 @@ launcher argv as `cmd-n`. Herdr's agent menus, its own and the tab menu's,
 start Pi with that argv, so every Pi started from Herdr is the managed
 orchestrator. Herdr merges `programs.json` into its built-in program table
 entry by entry and field by field, so every other program and every other Pi
-field stays Herdr's. Sync creates the file when it is missing.
+field stays Herdr's. Sync creates the file when it is missing. The override
+also applies to Pi started on another Herdr machine, which then needs AX
+synced there. Herdr's installed check now finds `sh`, so the menus list Pi
+even where Pi or the launcher is missing; starting it then fails with an
+error in the terminal.
 
 These files are never AX targets:
 
