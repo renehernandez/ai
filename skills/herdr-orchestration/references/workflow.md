@@ -293,7 +293,7 @@ and documentation).
 Assign conditional security and production risk to correctness,
 structural migration/data concerns to architecture, and evidence or documentation
 concerns to contract alignment. Every required lens is assigned exactly once.
-Thermonuclear review is quality-review depth, not an extra worker.
+Thermonuclear review is the architecture reviewer's code-quality-review depth, not an extra worker.
 
 Bind reports to the inspected source and base. Require a complete nonempty
 report from every model when available. A reviewer timeout, provider error,

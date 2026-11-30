@@ -870,6 +870,13 @@ test("GREEN pi-workflow: init records the five-reviewer roster and assigns both 
     ),
     /Planning lenses go to correctness \(implementation readiness\), quality \(edge cases and risk\), architecture \(refactoring opportunities\), simplification \(code-simplifier\), and contract \(delivery shape\)\. Implementation lenses go to correctness \(diff review\), quality \(deslop\), architecture \(code-quality review\), simplification \(code-simplifier\), and contract \(scrutinize/,
   );
+  assert.match(
+    read("skills/herdr-orchestration/references/workflow.md").replace(
+      /\s+/g,
+      " ",
+    ),
+    /Thermonuclear review is the architecture reviewer's code-quality-review depth, not an extra worker\./,
+  );
   const { "review-quality": _, ...missing } = f.table;
   assert.throws(
     () => routesFromTable(missing),
