@@ -830,12 +830,25 @@ test("legacy mixed-model workflow state remains inspectable but cannot continue"
   );
 });
 
-test("GREEN pi-workflow: the runner reads the installed route table of the selected profile, never a source profile table", () => {
-  const source = read("skills/herdr-orchestration/scripts/workflow-state.ts");
-  assert.ok(
-    source.includes('resolve(homedir(), ".agents/hooks/pi/routes.json")'),
+test("GREEN pi-workflow: init reads the installed route table of the selected profile and launches beside it", async () => {
+  const home = await mkdtemp(join(tmpdir(), "herdr-home-"));
+  const installed = join(home, ".agents/hooks/pi");
+  await mkdir(installed, { recursive: true });
+  await writeFile(
+    join(installed, "routes.json"),
+    JSON.stringify(fakeRouteTable()),
   );
-  assert.ok(!source.includes("hooks/pi/routes/"));
+  const previousHome = process.env.HOME;
+  process.env.HOME = home;
+  try {
+    const path = join(home, "state.json");
+    await initialize(path, { cwd: home });
+    const state = JSON.parse(await readFile(path, "utf8"));
+    assert.equal(state.launcher, join(installed, "launch.ts"));
+    assert.equal(state.routes["review-quality"].model, "model-review-quality");
+  } finally {
+    process.env.HOME = previousHome;
+  }
   assert.match(
     read("skills/herdr-orchestration/references/workflow.md").replace(
       /\s+/g,
