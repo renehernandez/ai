@@ -1,6 +1,12 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { accessSync, constants, existsSync, readFileSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  existsSync,
+  readFileSync,
+  realpathSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -121,31 +127,32 @@ function selectRoute(routes: Route[], requested: Record<string, string[]>) {
   return route;
 }
 
-// Pi skips project skills without trust, which managed sessions never grant, so the launcher passes the folders Pi would discover.
-export function projectSkillPaths(cwd: string, home = homedir()): string[] {
-  const start = resolve(cwd);
-  const ancestors = [start];
-  for (let dir = start; dirname(dir) !== dir; ) {
-    dir = dirname(dir);
-    ancestors.push(dir);
+const trustFile = join(
+  process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"),
+  "trust.json",
+);
+
+// The closest folder decision saved by Pi's /trust applies, as in Pi; a missing or unreadable file trusts nothing.
+export function projectTrusted(cwd: string, path = trustFile): boolean {
+  let decisions: Record<string, unknown>;
+  try {
+    decisions = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
+  } catch {
+    return false;
   }
-  const root = ancestors.find((dir) => existsSync(join(dir, ".git")));
-  const searched = root
-    ? ancestors.slice(0, ancestors.indexOf(root) + 1)
-    : ancestors;
-  return [
-    join(start, ".pi", "skills"),
-    ...searched.map((dir) => join(dir, ".agents", "skills")),
-  ].filter(
-    (dir) =>
-      dir !== join(resolve(home), ".agents", "skills") && existsSync(dir),
-  );
+  let dir = realpathSync(resolve(cwd));
+  while (true) {
+    const decision = decisions?.[dir];
+    if (typeof decision === "boolean") return decision;
+    if (dirname(dir) === dir) return false;
+    dir = dirname(dir);
+  }
 }
 
 export function launchArguments(
   argv: string[],
   table: RouteTable = readRoutes(),
-  cwd = process.cwd(),
+  trusted = projectTrusted(process.cwd()),
 ): {
   contract: Contract;
   args: string[];
@@ -207,12 +214,11 @@ export function launchArguments(
     model,
     "--thinking",
     thinking,
+    // Project extensions never load, so a trusted project cannot bypass enforcement.
     "--no-extensions",
-    // Managed sessions never trust the project, which also skips the interactive trust prompt.
-    "--no-approve",
+    // The launcher decides trust because a worker cannot answer Pi's trust prompt.
+    trusted ? "--approve" : "--no-approve",
   );
-  if (!args.includes("--no-skills"))
-    for (const path of projectSkillPaths(cwd)) args.push("--skill", path);
   if (provider === "claude-bridge") args.push("-e", claudeBridgePackage);
   if (!role.startsWith("review-")) args.push("-e", mcpPackage);
   args.push(

@@ -1,12 +1,13 @@
-# Managed Pi sessions load project skills
+# Managed Pi sessions follow saved project trust
 
 ## Objective
 
 Every managed Pi session (orchestrator, planners, implementer, reviewers)
-loads the user's skills, the project's skills, and both `AGENTS.md` files.
-Today the launcher's `--no-approve` keeps the project untrusted, and Pi skips
-project `.agents/skills` and `.pi/skills` for untrusted projects. In this
-repository that hides the four `openspec-*` adapters from managed sessions.
+loads the user's skills, both `AGENTS.md` files, and, in a project the person
+trusts, the project's skills and other trust-gated resources. Today the
+launcher always passes `--no-approve`, which overrides the person's saved
+`/trust` decisions; in this repository that hides the four `openspec-*`
+adapters from managed sessions.
 
 ## Accepted scope
 
@@ -16,56 +17,57 @@ hosted reviewer. The person authorized merge after Review and repairs.
 
 User decisions (this session):
 
-- The orchestrator loads all repository and user skills and `AGENTS.md`.
-- Every managed role gets the same project skills.
-- Project trust stays off; Pi's untrusted-project notice may remain.
+- Managed sessions load all repository and user skills and `AGENTS.md`.
+- The person runs agents only in projects they trust; Pi's saved trust list
+  is the pre-approved folder list.
+- Every managed role follows the same trust decision.
 
 ## Behavior
 
-- `projectSkillPaths(cwd)` returns, in Pi's discovery order, the working
-  directory's `.pi/skills` and every `.agents/skills` from the working
-  directory up to the Git root (the filesystem root outside Git). It skips
-  `~/.agents/skills`, which Pi already loads as user skills, and missing
-  folders.
-- `launchArguments` adds `--skill <dir>` for each path, unless the caller
-  passed `--no-skills`. `--no-approve` and `--no-extensions` stay, so project
-  extensions, settings, MCP servers, prompt templates, and system-prompt
-  files still never load.
-- Pi loads user skills before `--skill` paths and keeps the first skill of a
-  name, so a user skill wins a name collision. A trusted Pi session would
-  prefer the project skill; managed sessions do not.
-- `AGENTS.md` files already load without trust; no change.
+- `projectTrusted(cwd)` reads Pi's `trust.json` (under `PI_CODING_AGENT_DIR`,
+  else `~/.pi/agent`) and returns the closest saved decision for the
+  canonical working directory, as Pi does. No decision, a missing file, or an
+  unreadable file means untrusted.
+- `launchArguments` passes `--approve` for a trusted project and
+  `--no-approve` otherwise, so Pi never shows its trust prompt, which a worker
+  could not answer before the 60-second handshake deadline.
+- `--no-extensions` stays: Pi drops project and package extensions even in a
+  trusted project, so enforcement keeps owning tool and write policy.
+- A trusted project loads its skills, settings, prompt templates, and
+  `SYSTEM.md`/`APPEND_SYSTEM.md`, and Pi installs packages its settings list.
 
 ## Reuse and deviation
 
 - `hooks/pi/launch.ts` stays the only owner of managed Pi arguments.
-- The walk mirrors Pi 1.7.0's `collectAncestorAgentsSkillDirs` and project
-  `.pi/skills` lookup, so managed sessions see what a trusted session would.
-- Deviation: the launcher reimplements that walk instead of calling Pi,
-  because Pi exports no discovery helper and only loads project skills after
-  trust, which managed sessions must not grant.
+- Pi's `trust.json` and `/trust` stay the only trust list; AX adds no config.
+- Deviation: the launcher reimplements Pi 1.7.0's nearest-decision lookup
+  (`trust-manager.js`) because Pi exports no CLI for it and leaving the
+  decision to Pi would prompt.
 
 ## Acceptance and proof
 
-First visible proof: Pi 1.7.0's `DefaultResourceLoader`, with project trust
-declined and the launcher's paths as `additionalSkillPaths`, loads the four
-`openspec-*` adapters in this worktree without collision diagnostics.
+First visible proof: Pi 1.7.0's `DefaultResourceLoader` with `noExtensions`
+and the launcher's decision loads the `openspec-*` adapters in this trusted
+worktree, loads a trusted fixture's skill and `APPEND_SYSTEM.md` but not its
+`.pi/extensions` file, and loads none of them under a closer `false` entry.
 
-- Unit test: nested project folders, the Git-root stop, a `.pi/skills` above
-  the working directory being ignored, the user-folder skip outside Git,
-  every role type receiving the paths, and `--no-skills` dropping them.
-- Docs: `docs/ax.md` states what untrusted managed sessions load.
+- Unit test: closest decision wins, symlinked paths resolve, missing or
+  malformed files are untrusted, and every role type gets `--approve` or
+  `--no-approve` with `--no-extensions`.
+- Docs: `docs/ax.md` states how managed sessions follow saved trust.
 - Native hooks: lint, format, charter and skill validation, full test suite.
 - After merge: fast-forward the clean `main` worktree, run live
   `pnpm ax sync` and `pnpm ax validate`.
 
 Unverified until the person's next use: a new Herdr space's startup screen
-listing the `openspec-*` skills.
+listing the `openspec-*` skills without the untrusted-project notice.
 
 ## Delivery boundary and risk
 
-Four files, under 200 changed lines.
+Five files, under 250 changed lines.
 
-Risk: a hostile repository's skill text now reaches managed sessions. Skills
-are instructions like `AGENTS.md`, which already loads; enforcement still owns
-tool and write policy. Rollback: revert through a normal PR and sync.
+Risks: a trusted project's settings can make Pi install packages (npm
+lifecycle scripts run as the person) and its system-prompt files change the
+session's prompt; that is the trust the person granted. Worktrees outside a
+trusted folder stay untrusted until the person trusts them. Rollback: revert
+through a normal PR and sync.

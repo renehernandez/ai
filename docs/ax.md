@@ -378,14 +378,18 @@ Claude profile. AX does not manage credentials, enable paid extra usage, or
 permit API-key, gateway, Bedrock, Vertex, or Foundry environment redirects.
 Reviewers only receive read/search tools.
 
-Managed launches never trust the project, so project extensions, settings,
-MCP servers, prompt templates, and system-prompt files never load. Each
-managed session still loads your user skills, both `AGENTS.md` files, and the
-project's skills. The launcher passes the working directory's `.pi/skills` and
-every `.agents/skills` from there up to the Git root to Pi as `--skill`. If a
-project skill shares a name with a user skill, the user skill wins. Pi's
-"This project is not trusted" notice still appears; it refers only to the
-resources that stay off. A launch with `--no-skills` loads no skills.
+Managed launches follow the project trust you save with Pi's `/trust`, kept in
+`~/.pi/agent/trust.json`, where the closest saved folder decides. In a trusted
+folder every managed role loads the project's skills, settings, prompt
+templates, and system-prompt files, and Pi installs packages that project
+settings list. In any other folder, none of those load. Managed launches never
+load project or package extensions, so a trusted project cannot bypass the
+managed policy. User skills and `AGENTS.md` files load either way.
+
+The launcher decides trust before Pi starts, because a worker cannot answer
+Pi's trust prompt. To cover every Herdr space, trust the parent folder of
+your worktrees, such as `~/.herdr/worktrees`. Trust changes apply to new
+sessions.
 
 Direct unmanaged `pi` launches outside Herdr do not acquire the managed
 wrapper's guarantees.
