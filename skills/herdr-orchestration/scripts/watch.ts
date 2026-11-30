@@ -1,11 +1,11 @@
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
-import { tickPrompt } from "./workflow-io.ts";
+import { withoutSessionEnvironment } from "./session-environment.ts";
+import { herdr, tickPrompt } from "./workflow-io.ts";
 import {
   inFlight,
   locked,
@@ -20,7 +20,6 @@ import {
 // process per workflow follows `hc events` and decides when to tick. It never types into the orchestrator:
 // typing joins and submits a person's unsent draft. It writes a wake request that the orchestrator's
 // managed Pi extension (hooks/pi/wake.ts) delivers in-process.
-const execute = promisify(execFile);
 export const watchIntervalMs = 5 * 60_000;
 export const coalesceMs = 5_000;
 export const resendMs = 15 * 60_000;
@@ -587,6 +586,17 @@ export function createWatcher(config: WatchConfig, deps: WatchDeps) {
   };
 }
 
+// Opens `hc events` without session variables, like every other runner `hc` call.
+export function spawnEvents(
+  start: typeof spawn = spawn,
+  source: NodeJS.ProcessEnv = process.env,
+) {
+  return start("hc", ["events", "--json"], {
+    stdio: ["ignore", "pipe", "ignore"],
+    env: withoutSessionEnvironment(source),
+  });
+}
+
 // Follows the event stream, reopening it with backoff after it ends; the watcher polls while it is down.
 export async function followEvents(
   open: () => AsyncIterable<string>,
@@ -636,9 +646,7 @@ if (process.argv[1] && resolve(process.argv[1]) === watchScript) {
   const directory = (state: Workflow) =>
     wakeDirectory(state.wake?.root ?? wakeRoot(), orchestrator);
   const watcher = createWatcher(config, {
-    hc: async (args, timeout) =>
-      (await execute("hc", args, { timeout, maxBuffer: 8 * 1024 * 1024 }))
-        .stdout,
+    hc: herdr,
     readNonce: (state) => readSessionNonce(directory(state)),
     writeRequest: (state, request) =>
       writeWakeRequest(directory(state), request),
@@ -681,9 +689,7 @@ if (process.argv[1] && resolve(process.argv[1]) === watchScript) {
   }, 1000);
   await followEvents(
     () => {
-      events = spawn("hc", ["events", "--json"], {
-        stdio: ["ignore", "pipe", "ignore"],
-      });
+      events = spawnEvents();
       return createInterface({ input: events.stdout as NodeJS.ReadableStream });
     },
     watcher,

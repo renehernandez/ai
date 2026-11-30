@@ -5,6 +5,8 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -909,6 +911,12 @@ function fixture(): { root: string; launcher: string; env: NodeJS.ProcessEnv } {
     join(references, "workflow.md"),
     "One local review pass. Publish Ready. Never merge.",
   );
+  const scripts = join(root, "skills/herdr-orchestration/scripts");
+  mkdirSync(scripts, { recursive: true });
+  cpSync(
+    resolve("skills/herdr-orchestration/scripts/session-environment.ts"),
+    join(scripts, "session-environment.ts"),
+  );
   mkdirSync(join(root, "bin"));
   const fake = join(root, "bin/pi");
   writeFileSync(
@@ -918,6 +926,7 @@ const fs = require('node:fs');
 if (process.env.FAKE_PI_MODE === 'no-handshake') { setTimeout(() => process.exit(0), 30); }
 else {
  const c = JSON.parse(process.env.AX_PI_CONTRACT);
+ if (process.env.FAKE_PI_ENV_FILE) fs.writeFileSync(process.env.FAKE_PI_ENV_FILE, JSON.stringify(process.env));
  fs.writeSync(3, JSON.stringify({ready:true,nonce:c.nonce})+'\\n');
  setTimeout(() => process.exit(0), 30);
 }
@@ -959,6 +968,40 @@ test("interactive launch waits for the adapter handshake and fails closed withou
       timeout: 5000,
     });
     assert.equal(absent.status, 78);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("launch drops stale session variables and sets a fresh contract and workflow file", () => {
+  const f = fixture();
+  try {
+    const dump = join(f.root, "env.json");
+    const result = spawnSync(process.execPath, [f.launcher, ...baseArgs], {
+      env: {
+        ...f.env,
+        FAKE_PI_ENV_FILE: dump,
+        PASEO_HOME: "/stale/paseo",
+        PI_SESSION_FILE: "/stale/session.jsonl",
+        PI_MODEL: "stale",
+        HC_TERMINAL_ID: "t8",
+      },
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const env = JSON.parse(readFileSync(dump, "utf8"));
+    for (const name of ["PASEO_HOME", "PI_SESSION_FILE", "PI_MODEL"])
+      assert.equal(env[name], undefined, name);
+    assert.equal(env.HC_TERMINAL_ID, "t8");
+    assert.equal(JSON.parse(env.AX_PI_CONTRACT).role, baseArgs[0]);
+    assert.equal(
+      env.AX_PI_WORKFLOW_FILE,
+      join(
+        realpathSync(f.root),
+        "skills/herdr-orchestration/references/workflow.md",
+      ),
+    );
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }

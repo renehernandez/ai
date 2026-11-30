@@ -1569,6 +1569,11 @@ test("GREEN skill-rule-evals: session handoff, worker handoff, and orchestration
   assert.match(worker, /^## Immutable Publication Packet$/m);
   assert.match(orchestration, /not another mode/);
   assert.match(orchestration, /with `worker-handoff`/);
+  // Inherited environment never proves managed status; a dirty herdr-core holder can carry another session's contract.
+  assert.match(
+    orchestration,
+    /managed\s+orchestrator only when that contract is in its system prompt, never because of\s+environment variables such as `AX_PI_CONTRACT`/,
+  );
   assert.match(
     orchestration,
     /grants no merge, deployment, or cleanup\s+authority/,
@@ -1616,6 +1621,12 @@ test("GREEN skill-rule-evals: session handoff, worker handoff, and orchestration
     read("skills/herdr-orchestration/scripts/watch.ts"),
     /Mirrors hooks\/pi\/wake\.ts[^\n]*tests\/unit\/herdr-contract\.test\.ts holds them in parity/,
   );
+  // The runner skill owns the session-variable list; the launcher imports it instead of keeping its own.
+  assert.match(
+    read("hooks/pi/launch.ts"),
+    /import \{ withoutSessionEnvironment \} from "\.\.\/\.\.\/skills\/herdr-orchestration\/scripts\/session-environment\.ts"/,
+  );
+  assert.doesNotMatch(read("hooks/pi/launch.ts"), /"(?:PASEO|PI_SESSION)_"/);
   assert.doesNotMatch(workflow, /PASEO_AGENT_ID|workspace archive/);
   assert.doesNotMatch(workflow, /must therefore live outside the workflow/);
   assert.match(workflow, /with `worker-handoff`/);

@@ -17,6 +17,7 @@ test("RED hook-registration: MCP and Pi runtime configuration, including the her
       ".local/state/ax/wake/t8/session.json",
       ".local/state/ax/wake/t8/wf1.json",
       ".agents/skills/herdr-orchestration/scripts/watch.ts",
+      ".agents/skills/herdr-orchestration/scripts/session-environment.ts",
       ".pi/agent/extensions/herdr-core-policy.json",
       ".config/herdr-core/templates/ax-orchestrator.md",
       ".config/herdr-core/templates/ax-planner-fable.md",
