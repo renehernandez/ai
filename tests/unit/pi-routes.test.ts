@@ -110,9 +110,13 @@ test("Opus is the subscription-backed default and five focused reviewers span So
     ANTHROPIC_API_KEY: "secret",
     ANTHROPIC_BASE_URL: "https://gateway.example",
     CLAUDE_CODE_USE_BEDROCK: "1",
+    PASEO_HOME: "/stale/paseo",
+    PI_SESSION_FILE: "/stale/session.jsonl",
     SAFE: "kept",
   });
   assert.equal(env.SAFE, "kept");
+  assert.equal(env.PASEO_HOME, undefined);
+  assert.equal(env.PI_SESSION_FILE, undefined);
   assert.equal(env.ANTHROPIC_API_KEY, undefined);
   assert.equal(env.ANTHROPIC_BASE_URL, undefined);
   assert.equal(env.CLAUDE_CODE_USE_BEDROCK, undefined);

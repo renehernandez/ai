@@ -22,7 +22,9 @@ worktree, and scratch folder through the runner's `cleanup` action, never
 shell deletion.
 
 Follow [the Pi workflow contract](references/workflow.md). Pi launch
-injects that contract into every managed role. Write every implementer brief,
+injects that contract into every managed role. A session is a managed
+orchestrator only when that contract is in its system prompt, never because of
+environment variables such as `AX_PI_CONTRACT`. Write every implementer brief,
 repair brief, and reviewer packet with `worker-handoff`. A brief that started
 this session is a `session-handoff`: it never becomes a standing order or a
 delivery override.

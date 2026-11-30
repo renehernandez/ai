@@ -1,6 +1,6 @@
 // charter-contracts: pi-workflow
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, type spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmod,
@@ -17,7 +17,13 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { read } from "../../scripts/charter-validator-reader.ts";
 import {
+  sessionNames,
+  sessionPrefixes,
+  withoutSessionEnvironment,
+} from "../../skills/herdr-orchestration/scripts/session-environment.ts";
+import {
   type RetiringMarker,
+  spawnEvents,
   type WakeRequest,
   wakeRoot,
   watchedAddresses,
@@ -52,6 +58,7 @@ import {
   watcherStatus,
 } from "../../skills/herdr-orchestration/scripts/workflow.ts";
 import {
+  herdrTransport,
   lastReply,
   sessionCommand,
 } from "../../skills/herdr-orchestration/scripts/workflow-io.ts";
@@ -5281,4 +5288,67 @@ test("consult envelope requires summary, recommendation, and string lists, keeps
       ),
     /ambiguous final consult envelope/,
   );
+});
+
+// herdr-core's holder keeps the environment of the `hc` call that started it and hands it to every terminal.
+const staleSession = {
+  AX_PI_CONTRACT: '{"role":"orchestrator"}',
+  PASEO_HOME: "/stale/paseo",
+  PI_SESSION_FILE: "/stale/session.jsonl",
+};
+const passedThrough = {
+  HC_TERMINAL_ID: "t8",
+  HOME: "/home/person",
+  XDG_STATE_HOME: "/home/person/.state",
+  PATH: "/usr/bin",
+};
+
+test("herdr transport: hc calls never receive Pi session variables", async () => {
+  const seen: NodeJS.ProcessEnv[] = [];
+  const transport = herdrTransport(
+    async (_file, _args, options) => {
+      seen.push(options.env);
+      return { stdout: "ok" };
+    },
+    { ...staleSession, HC_TERMINAL_ID: "t8", HOME: "/home/person" },
+  );
+  assert.equal(await transport(["ls"], 1000), "ok");
+  assert.equal(
+    await transport(["send", "t9"], 1000, { PI_SESSION_ID: "overlay" }),
+    "ok",
+  );
+  assert.equal(seen.length, 2);
+  for (const env of seen) {
+    for (const name of [...Object.keys(staleSession), "PI_SESSION_ID"])
+      assert.equal(env[name], undefined, name);
+    assert.equal(env.HC_TERMINAL_ID, "t8");
+    assert.equal(env.HOME, "/home/person");
+  }
+});
+
+test("the session filter removes every listed prefix and name and keeps everything else", () => {
+  const session = Object.fromEntries([
+    ...sessionPrefixes.map((prefix) => [`${prefix}X`, "stale"]),
+    ...sessionNames.map((name) => [name, "stale"]),
+  ]);
+  const other = {
+    ...passedThrough,
+    ANTHROPIC_API_KEY: "kept",
+    PI_OTHER: "kept",
+  };
+  assert.deepEqual(withoutSessionEnvironment({ ...session, ...other }), other);
+  assert.equal(Object.keys(session).length, 8);
+});
+
+test("the watcher's hc calls and event stream use the filtered environment", () => {
+  let options: { env?: NodeJS.ProcessEnv } | undefined;
+  const start = ((_file: string, _args: string[], given: typeof options) => {
+    options = given;
+    return {};
+  }) as unknown as typeof spawn;
+  spawnEvents(start, { ...staleSession, ...passedThrough });
+  assert.deepEqual(options?.env, passedThrough);
+  const watch = read("skills/herdr-orchestration/scripts/watch.ts");
+  assert.match(watch, /hc: herdr,/u);
+  assert.doesNotMatch(watch, /(?:execFile|execute|spawn)\("hc"/u);
 });
