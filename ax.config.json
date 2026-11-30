@@ -186,7 +186,7 @@
             },
             {
               "path": ["provider", "forceTwoHundredK"],
-              "value": ["claude-opus-5-5", "claude-sonnet-5-5"]
+              "value": []
             },
             { "path": ["provider", "strictMcpConfig"], "value": true },
             { "path": ["provider", "autoMemoryEnabled"], "value": false }

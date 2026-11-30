@@ -61,7 +61,7 @@ test("Opus is the subscription-backed default and five focused reviewers span So
   assert.deepEqual(
     bridge.find((entry) => entry.path.join(".") === "provider.forceTwoHundredK")
       ?.value,
-    ["claude-opus-5-5", "claude-sonnet-5-5"],
+    [],
   );
   assert.equal(
     bridge.find((entry) => entry.path.join(".") === "provider.plan")?.value,

@@ -392,44 +392,6 @@ test("GREEN skill-rule-evals: consult planners advise without shell or edits, wi
     read("docs/ax.md").includes(`(${fable} through the Claude bridge)`),
     "docs name the routed Fable version",
   );
-  const fableModel = routes["planner-fable"].routes[0].slice(
-    "claude-bridge/".length,
-    routes["planner-fable"].routes[0].lastIndexOf(":"),
-  );
-  const cappedModels = [
-    ...new Set(
-      Object.entries(routes)
-        .filter(([role]) => role !== "planner-fable")
-        .flatMap(([, role]) => role.routes)
-        .filter((spec) => spec.startsWith("claude-bridge/"))
-        .map((spec) =>
-          spec.slice("claude-bridge/".length, spec.lastIndexOf(":")),
-        ),
-    ),
-  ].sort();
-  const bridge: { path: string[]; value: unknown }[] = JSON.parse(
-    read("ax.config.json"),
-  ).profiles.personal.configs.piClaudeBridge.managedPaths;
-  const setting = (path: string) =>
-    bridge.find((entry) => entry.path.join(".") === path)?.value;
-  const capped = [
-    ...((setting("provider.forceTwoHundredK") ?? []) as string[]),
-  ].sort();
-  assert.deepEqual(
-    capped,
-    cappedModels,
-    "every Claude bridge route except the Fable consult planner stays on the 200K context cap",
-  );
-  assert.equal(capped.includes(fableModel), false);
-  assert.equal(
-    setting("provider.plan"),
-    "max",
-    "Fable's 1M context is measured on the Max plan",
-  );
-  assert.match(
-    read("docs/ax.md").replace(/\s+/g, " "),
-    /On the managed Max plan, Fable uses its 1M context; every other Claude bridge route stays capped at 200K\./,
-  );
 });
 
 function managedBridge() {
@@ -444,7 +406,7 @@ function managedBridge() {
   };
 }
 
-test("RED skill-rule-evals: the managed Claude bridge config sets no leaf the pinned bridge ignores, never enables AskClaude, and never opts into paid long context", () => {
+test("RED skill-rule-evals: the managed Claude bridge config sets no leaf the pinned bridge ignores, never enables AskClaude, never opts into paid long context, and pins no route to 200K", () => {
   const { settings } = managedBridge();
   assert.equal(
     settings.has("askClaude.allowFullMode"),
@@ -456,6 +418,15 @@ test("RED skill-rule-evals: the managed Claude bridge config sets no leaf the pi
     settings.get("provider.longContextExtraUsage"),
     false,
     "1M context comes only from plan-included models, never Extra Usage",
+  );
+  assert.deepEqual(
+    settings.get("provider.forceTwoHundredK"),
+    [],
+    "no Claude bridge route is pinned to 200K; the managed leaf clears an earlier cap",
+  );
+  assert.match(
+    read("docs/ax.md").replace(/\s+/g, " "),
+    /On the managed Max plan, every Claude bridge route uses its 1M context, included in the plan without Extra Usage\./,
   );
 });
 
