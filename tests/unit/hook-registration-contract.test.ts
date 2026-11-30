@@ -15,6 +15,7 @@ test("RED hook-registration: MCP and Pi runtime configuration, including the her
       ".agents/hooks/pi/routes/work.json",
       ".agents/hooks/pi/launch.ts",
       ".config/herdr-app/keys.json",
+      ".config/herdr-app/programs.json",
       ".config/herdr-app/mods/projects-edit/main.js",
       ".agents/hooks/pi/policy.ts",
       ".agents/hooks/pi/wake.ts",

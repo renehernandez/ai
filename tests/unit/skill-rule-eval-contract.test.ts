@@ -143,7 +143,7 @@ test("RED skill-rule-evals: the Herdr projects sidebar is a config target, not a
   assert.equal(managedSkills.includes("herdr-projects-sidebar"), false);
 });
 
-test("GREEN skill-rule-evals: AX installs the Herdr projects sidebar and only its keys", () => {
+test("GREEN skill-rule-evals: AX installs the Herdr projects sidebar, only its keys and only Pi's menu launch", () => {
   assert.deepEqual(currentManagedSkillCoverageGaps(managedSkills), []);
   assert.equal(axConfig.runtime.configs.herdrApp.target, "~/.config/herdr-app");
   assert.deepEqual(axConfig.runtime.configs.herdrKeys, {
@@ -163,6 +163,19 @@ test("GREEN skill-rule-evals: AX installs the Herdr projects sidebar and only it
             ],
           },
         },
+      },
+    ],
+  });
+  assert.deepEqual(axConfig.runtime.configs.herdrPrograms, {
+    target: "~/.config/herdr-app/programs.json",
+    managedPaths: [
+      {
+        path: ["programs", "pi", "run"],
+        value: [
+          "sh",
+          "-c",
+          'exec node "$HOME/.agents/hooks/pi/launch.ts" orchestrator',
+        ],
       },
     ],
   });

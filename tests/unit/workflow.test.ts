@@ -875,6 +875,33 @@ test("GREEN pi-workflow: init reads the installed route table of the selected pr
   );
 });
 
+test("GREEN pi-workflow: the contract names every Herdr entrypoint that starts the orchestrator, and each launches it bare", () => {
+  assert.match(
+    read("skills/herdr-orchestration/references/workflow.md").replace(
+      /\s+/g,
+      " ",
+    ),
+    /started by a person from a new Herdr space, Herdr's Pi menu entry, or the `ax-orchestrator` herdr-core template\./,
+  );
+  const { herdrKeys, herdrPrograms } = JSON.parse(read("ax.config.json"))
+    .runtime.configs;
+  const argv = [
+    "sh",
+    "-c",
+    'exec node "$HOME/.agents/hooks/pi/launch.ts" orchestrator',
+  ];
+  assert.deepEqual(
+    [...herdrKeys.managedPaths, ...herdrPrograms.managedPaths]
+      .filter(({ path }: { path: string[] }) =>
+        ["global.cmd-n", "programs.pi.run"].includes(path.join(".")),
+      )
+      .map(({ value }: { value: { args?: { argv: string[] } } | string[] }) =>
+        Array.isArray(value) ? value : value.args?.argv,
+      ),
+    [argv, argv],
+  );
+});
+
 test("GREEN pi-workflow: init records the five-reviewer roster and assigns both canonical catalogs to it", async () => {
   const f = await fixture();
   const state = await f.read();

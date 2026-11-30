@@ -703,17 +703,20 @@ const ORCHESTRATOR = [
   "-c",
   'exec node "$HOME/.agents/hooks/pi/launch.ts" orchestrator',
 ];
-const cmdN = JSON.parse(
+const { herdrKeys, herdrPrograms } = JSON.parse(
   readFileSync(join(import.meta.dirname, "../../ax.config.json"), "utf8"),
-).runtime.configs.herdrKeys.managedPaths.find(
-  (entry: { path: string[] }) => entry.path.join(" ") === "global cmd-n",
-).value;
+).runtime.configs;
+const managed = (
+  config: { managedPaths: { path: string[]; value: unknown }[] },
+  path: string,
+) => config.managedPaths.find((entry) => entry.path.join(" ") === path)?.value;
 
-test("cmd-n and the mods' New space start the same managed orchestrator", () => {
-  assert.deepEqual(cmdN, {
+test("cmd-n, Herdr's agent menus and the mods' New space start the same managed orchestrator", () => {
+  assert.deepEqual(managed(herdrKeys, "global cmd-n"), {
     command: "space.new",
     args: { argv: ORCHESTRATOR },
   });
+  assert.deepEqual(managed(herdrPrograms, "programs pi run"), ORCHESTRATOR);
 });
 
 const NEW_SPACE = {

@@ -216,7 +216,8 @@ in this repository at the same path below `~/.config/herdr-app`:
   pick the project. Every space these mods create starts the managed
   orchestrator in its shell, as `hc run ax-orchestrator` does, on the default
   orchestrator route of the selected profile. The tab menu's Terminal row
-  still opens a plain shell.
+  still opens a plain shell, and its Pi row starts the managed orchestrator
+  through `herdrPrograms`.
 - `layouts/projects.json`: a copy of Herdr's `main` layout with the `spaces`
   block showing the `projects` mod instead.
 
@@ -246,6 +247,14 @@ hand. Once `keys.json` is edited, Herdr stops upgrading its default
 shortcuts in it. When `keys.json` is missing, status and validate report drift
 and sync does not create the file. A file with only these keys would replace
 Herdr's whole default key table, so start Herdr once to create it, then sync.
+
+`runtime.configs.herdrPrograms` manages one JSON path in
+`~/.config/herdr-app/programs.json`: `programs.pi.run` = the same `sh -c`
+launcher argv as `cmd-n`. Herdr's agent menus, its own and the tab menu's,
+start Pi with that argv, so every Pi started from Herdr is the managed
+orchestrator. Herdr merges `programs.json` into its built-in program table
+entry by entry and field by field, so every other program and every other Pi
+field stays Herdr's. Sync creates the file when it is missing.
 
 These files are never AX targets:
 
@@ -364,7 +373,8 @@ require package download. Bridge authentication remains in the operator's
 Claude profile. AX does not manage credentials, enable paid extra usage, or
 permit API-key, gateway, Bedrock, Vertex, or Foundry environment redirects.
 Reviewers only receive read/search tools.
-Direct unmanaged `pi` launches do not acquire the managed wrapper's guarantees.
+Direct unmanaged `pi` launches outside Herdr do not acquire the managed
+wrapper's guarantees.
 
 A successful config validation does not prove model availability or subscription
 eligibility: the workflow rejects authentication, quota, provider, model-identity,

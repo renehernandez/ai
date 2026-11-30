@@ -95,6 +95,19 @@
           }
         ]
       },
+      "herdrPrograms": {
+        "target": "~/.config/herdr-app/programs.json",
+        "managedPaths": [
+          {
+            "path": ["programs", "pi", "run"],
+            "value": [
+              "sh",
+              "-c",
+              "exec node \"$HOME/.agents/hooks/pi/launch.ts\" orchestrator"
+            ]
+          }
+        ]
+      },
       "herdrTemplates": {
         "target": "~/.config/herdr-core/templates"
       },

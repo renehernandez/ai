@@ -46,6 +46,7 @@ import {
 
 const HERDR_APP_TARGET = "~/.config/herdr-app";
 const HERDR_KEYS_TARGET = "~/.config/herdr-app/keys.json";
+const HERDR_PROGRAMS_TARGET = "~/.config/herdr-app/programs.json";
 // Shipped with Herdr 0.1.16; Herdr owns and upgrades these, so AX never does.
 const SHIPPED_HERDR_MODS = new Set([
   "agents",
@@ -197,7 +198,8 @@ type ResolvedToolConfig = {
     | "piClaudeBridge"
     | "herdrTemplates"
     | "herdrApp"
-    | "herdrKeys";
+    | "herdrKeys"
+    | "herdrPrograms";
   // Report and asset key; a generated file target adds its file name.
   key: string;
   target: string;
@@ -239,6 +241,7 @@ const CONFIG_TARGETS = {
   herdrTemplates: HERDR_TEMPLATES_TARGET,
   herdrApp: HERDR_APP_TARGET,
   herdrKeys: HERDR_KEYS_TARGET,
+  herdrPrograms: HERDR_PROGRAMS_TARGET,
 } as const;
 const DIRECTORY_TARGETS: string[] = [HERDR_TEMPLATES_TARGET, HERDR_APP_TARGET];
 const TEMPLATE_FILE = /^ax-[a-z0-9.-]+\.md$/;
