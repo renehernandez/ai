@@ -33,6 +33,7 @@ test("RED hook-registration: MCP and Pi runtime configuration, including the her
   for (const target of ["claude", "codex"] as const)
     for (const policy of [
       "review-quality-policy.json",
+      "review-simplification-policy.json",
       "planner-astra-policy.json",
       "planner-fable-policy.json",
     ])

@@ -10,7 +10,7 @@ import {
 const config = JSON.parse(readFileSync("ax.config.json", "utf8"));
 const routes = readRoutes();
 
-test("Opus is the subscription-backed default and four focused reviewers span Sol, Sonnet, and Terra", () => {
+test("Opus is the subscription-backed default and five focused reviewers span Sol, Sonnet, and Terra", () => {
   const pi = Object.fromEntries(
     config.runtime.configs.pi.managedPaths.map((entry) => [
       entry.path.join("."),
@@ -43,9 +43,7 @@ test("Opus is the subscription-backed default and four focused reviewers span So
   );
   assert.deepEqual(
     Object.entries(routes)
-      .filter(
-        ([role]) => role.startsWith("review-") && role !== "review-deepseek",
-      )
+      .filter(([role]) => role.startsWith("review-"))
       .map(([role, route]) => [role, route.label, route.routes]),
     [
       [
@@ -60,7 +58,12 @@ test("Opus is the subscription-backed default and four focused reviewers span So
       ],
       [
         "review-architecture",
-        "Terra · Architecture Review",
+        "Sol · Architecture Review",
+        ["openai-codex/gpt-6.1-sol:medium"],
+      ],
+      [
+        "review-simplification",
+        "Terra · Simplification Review",
         ["openai-codex/gpt-6.1-terra:medium"],
       ],
       [
@@ -115,6 +118,9 @@ test("one Orchestrator route offers Opus and Astra while worker roles keep one f
     },
   ]);
   assert.equal(workers.length, 8);
+  for (const spec of Object.values(routes).flatMap((route) => route.routes)) {
+    assert.match(spec, /^(?:claude-bridge|openai-codex)\//u);
+  }
   for (const [, route] of workers) {
     assert.equal(route.routes.length, 1);
     assert.match(route.routes[0], /^[^/]+\/.+:medium$/u);
@@ -132,15 +138,8 @@ test("AX manages no Paseo config target or relay identity", () => {
   );
 });
 
-test("Pi model overrides correct the live Gateway limit without managing credentials", () => {
-  const entries = config.runtime.configs.piModels.managedPaths;
-  const limit = entries.find(
-    (entry) =>
-      entry.path.at(-1) === "maxTokens" &&
-      entry.path.includes("workers-ai/@cf/zai-org/glm-5.3"),
-  );
-  assert.equal(limit.value, 32768);
-  assert.ok(limit.path.includes("workers-ai/@cf/zai-org/glm-5.3"));
+test("AX declares no Pi model overrides and manages no credentials", () => {
+  assert.equal(config.runtime.configs.piModels, undefined);
   for (const tool of Object.values(config.runtime.configs)) {
     assert.notEqual(tool.target, "~/.pi/agent/auth.json");
   }

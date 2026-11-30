@@ -95,7 +95,7 @@
           "tools": {
             "node": "26.3.0",
             "pnpm": "12.16.1",
-            "npm:@earendil-works/pi-coding-agent": "1.6.1",
+            "npm:@earendil-works/pi-coding-agent": "1.7.0",
             "npm:@fission-ai/openspec": "1.15.0"
           }
         }
@@ -131,99 +131,6 @@
           },
           { "path": ["provider", "strictMcpConfig"], "value": true },
           { "path": ["provider", "autoMemoryEnabled"], "value": false }
-        ]
-      },
-      "piModels": {
-        "target": "~/.pi/agent/models.json",
-        "managedPaths": [
-          {
-            "path": [
-              "providers",
-              "cloudflare-ai-gateway",
-              "modelOverrides",
-              "workers-ai/@cf/deepseek-ai/deepseek-v4-flash-0731",
-              "maxTokens"
-            ],
-            "value": 32768
-          },
-          {
-            "path": [
-              "providers",
-              "cloudflare-ai-gateway",
-              "modelOverrides",
-              "workers-ai/@cf/deepseek-ai/deepseek-v4-flash-0731",
-              "compat",
-              "supportsReasoningEffort"
-            ],
-            "value": true
-          },
-          {
-            "path": [
-              "providers",
-              "cloudflare-ai-gateway",
-              "modelOverrides",
-              "workers-ai/@cf/deepseek-ai/deepseek-v4-flash-0731",
-              "thinkingLevelMap"
-            ],
-            "value": {
-              "off": null,
-              "minimal": null,
-              "low": "low",
-              "medium": "medium",
-              "high": "high",
-              "xhigh": null,
-              "max": null
-            }
-          },
-          {
-            "path": [
-              "providers",
-              "cloudflare-ai-gateway",
-              "modelOverrides",
-              "workers-ai/@cf/zai-org/glm-5.3",
-              "maxTokens"
-            ],
-            "value": 32768
-          },
-          {
-            "path": [
-              "providers",
-              "cloudflare-ai-gateway",
-              "modelOverrides",
-              "workers-ai/@cf/zai-org/glm-5.3",
-              "contextWindow"
-            ],
-            "value": 1048576
-          },
-          {
-            "path": [
-              "providers",
-              "cloudflare-ai-gateway",
-              "modelOverrides",
-              "workers-ai/@cf/zai-org/glm-5.3",
-              "compat",
-              "supportsReasoningEffort"
-            ],
-            "value": true
-          },
-          {
-            "path": [
-              "providers",
-              "cloudflare-ai-gateway",
-              "modelOverrides",
-              "workers-ai/@cf/zai-org/glm-5.3",
-              "thinkingLevelMap"
-            ],
-            "value": {
-              "off": null,
-              "minimal": null,
-              "low": "low",
-              "medium": null,
-              "high": "high",
-              "xhigh": null,
-              "max": "max"
-            }
-          }
         ]
       },
       "codex": {

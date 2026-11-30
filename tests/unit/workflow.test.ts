@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { read } from "../../scripts/charter-validator-reader.ts";
 import {
   type RetiringMarker,
   type WakeRequest,
@@ -166,6 +167,7 @@ const fakeRoles = [
   "review-correctness",
   "review-quality",
   "review-architecture",
+  "review-simplification",
   "review-contract",
   "planner-astra",
   "planner-fable",
@@ -507,6 +509,7 @@ function fallbackAssessment(
     | "review-correctness"
     | "review-quality"
     | "review-architecture"
+    | "review-simplification"
     | "review-contract",
 ) {
   return {
@@ -552,7 +555,7 @@ test("GREEN pi-workflow: deliberate focused handoff reaches Ready once without r
       reviewed.lenses[phase].map((lens) => lens.id).sort(),
     );
     assert.ok(
-      round.lensAssignments["review-architecture"].lensIds.includes(
+      round.lensAssignments["review-simplification"].lensIds.includes(
         "code-simplifier",
       ),
     );
@@ -582,8 +585,8 @@ test("GREEN pi-workflow: deliberate focused handoff reaches Ready once without r
   );
   assert.deepEqual(finished.handoff?.brief, reviewed.handoff?.brief);
   assert.equal((await f.read()).finished, receipt.evidence);
-  assert.equal(f.calls.filter((args) => args[0] === "run").length, 9);
-  assert.equal(new Set(f.sessions.keys()).size, 9);
+  assert.equal(f.calls.filter((args) => args[0] === "run").length, 11);
+  assert.equal(new Set(f.sessions.keys()).size, 11);
   assert.ok(
     f.calls
       .filter((args) => args[0] === "run")
@@ -722,7 +725,7 @@ test("GREEN pi-workflow: dispatch binds the caller's live terminal, and workers 
   );
   const state = await f.read();
   const launches = f.calls.filter((args) => args[0] === "run");
-  assert.equal(launches.length, 4);
+  assert.equal(launches.length, 5);
   for (const args of launches) {
     assert.equal(args[args.indexOf("--parent") + 1], orchestrator.terminalId);
     assert.equal(args[args.indexOf("--cwd") + 1], state.cwd);
@@ -764,7 +767,7 @@ test("RED pi-workflow: a worker that is not the orchestrator's idle child is nev
     Object.values((await f.read()).rounds.planning?.reviews ?? {}).map(
       (review) => review.status,
     ),
-    ["degraded", "degraded", "degraded", "degraded"],
+    ["degraded", "degraded", "degraded", "degraded", "degraded"],
   );
 });
 
@@ -827,10 +830,10 @@ test("legacy mixed-model workflow state remains inspectable but cannot continue"
   );
 });
 
-test("GREEN pi-workflow: init records the four-reviewer roster and assigns both canonical catalogs to it", async () => {
+test("GREEN pi-workflow: init records the five-reviewer roster and assigns both canonical catalogs to it", async () => {
   const f = await fixture();
   const state = await f.read();
-  assert.equal(state.reviewMode, "focused-v2");
+  assert.equal(state.reviewMode, "focused-v3");
   assert.deepEqual(state.routes["review-quality"], {
     provider: "openai-codex",
     model: "model-review-quality",
@@ -848,15 +851,32 @@ test("GREEN pi-workflow: init records the four-reviewer roster and assigns both 
   assert.deepEqual(ids("planning"), {
     "review-correctness": ["implementation-readiness"],
     "review-quality": ["edge-cases-and-risk"],
-    "review-architecture": ["code-simplifier", "refactoring-opportunities"],
+    "review-architecture": ["refactoring-opportunities"],
+    "review-simplification": ["code-simplifier"],
     "review-contract": ["delivery-shape"],
   });
   assert.deepEqual(ids("implementation"), {
     "review-correctness": ["diff-review"],
-    "review-quality": ["code-quality-review"],
-    "review-architecture": ["code-simplifier", "deslop"],
+    "review-quality": ["deslop"],
+    "review-architecture": ["code-quality-review"],
+    "review-simplification": ["code-simplifier"],
     "review-contract": ["scrutinize"],
   });
+  // The normative contract states the same assignment the runner makes.
+  assert.match(
+    read("skills/herdr-orchestration/references/workflow.md").replace(
+      /\s+/g,
+      " ",
+    ),
+    /Planning lenses go to correctness \(implementation readiness\), quality \(edge cases and risk\), architecture \(refactoring opportunities\), simplification \(code-simplifier\), and contract \(delivery shape\)\. Implementation lenses go to correctness \(diff review\), quality \(deslop\), architecture \(code-quality review\), simplification \(code-simplifier\), and contract \(scrutinize/,
+  );
+  assert.match(
+    read("skills/herdr-orchestration/references/workflow.md").replace(
+      /\s+/g,
+      " ",
+    ),
+    /Thermonuclear review is the architecture reviewer's code-quality-review depth, not an extra worker\./,
+  );
   const { "review-quality": _, ...missing } = f.table;
   assert.throws(
     () => routesFromTable(missing),
@@ -872,15 +892,17 @@ test("GREEN pi-workflow: init records the four-reviewer roster and assigns both 
   );
 });
 
-test("RED pi-workflow: a three-Sol roster state stays readable through status but tick and dispatch refuse it", async () => {
+async function assertLegacyRosterRefused(
+  reviewMode: "sol-focused-v1" | "focused-v2",
+) {
   const f = await fixture();
   const legacy = await f.read();
-  legacy.reviewMode = "sol-focused-v1";
+  legacy.reviewMode = reviewMode;
   await writeFile(f.path, JSON.stringify(legacy));
   const status = await captureStdout(() => main([f.path, "status"], {}));
-  assert.equal(JSON.parse(status).reviewMode, "sol-focused-v1");
+  assert.equal(JSON.parse(status).reviewMode, reviewMode);
   const roster =
-    /current four-reviewer roster \(Sol correctness, Sonnet quality, Terra architecture, Sonnet contract\)/;
+    /current five-reviewer roster \(Sol correctness, Sonnet quality, Sol architecture, Terra simplification, Sonnet contract\)/;
   await assert.rejects(f.step(), roster);
   await assert.rejects(
     dispatchFixtureReview(
@@ -891,7 +913,13 @@ test("RED pi-workflow: a three-Sol roster state stays readable through status bu
     roster,
   );
   assert.equal(runs(f), 0);
-});
+}
+
+test("RED pi-workflow: a three-Sol roster state stays readable through status but tick and dispatch refuse it", () =>
+  assertLegacyRosterRefused("sol-focused-v1"));
+
+test("RED pi-workflow: a four-reviewer roster state stays readable through status but tick and dispatch refuse it", () =>
+  assertLegacyRosterRefused("focused-v2"));
 
 async function captureStdout(run: () => Promise<void>) {
   const write = process.stdout.write;
@@ -960,7 +988,7 @@ test("RED pi-workflow: an untriaged round cannot be replaced by another review o
   );
   assert.deepEqual((await f.read()).rounds.planning?.artifact, reserved);
   assert.equal(await readFile(reserved.path, "utf8"), originalArtifact);
-  assert.equal(f.calls.filter((args) => args[0] === "run").length, 4);
+  assert.equal(f.calls.filter((args) => args[0] === "run").length, 5);
 });
 
 test("parallel phase callers reserve each reviewer only once", async () => {
@@ -975,7 +1003,7 @@ test("parallel phase callers reserve each reviewer only once", async () => {
     ),
   );
   assert.equal(results.filter((item) => item.status === "rejected").length, 1);
-  assert.equal(f.calls.filter((args) => args[0] === "run").length, 4);
+  assert.equal(f.calls.filter((args) => args[0] === "run").length, 5);
   assert.ok(
     Object.values((await f.read()).rounds.planning?.reviews ?? {}).every(
       (review) => review.status === "running",
@@ -1006,6 +1034,7 @@ test("reviewer launch and response failures become degraded evidence without ret
       fallbackAssessment(degraded, "planning", "review-correctness"),
       fallbackAssessment(degraded, "planning", "review-quality"),
       fallbackAssessment(degraded, "planning", "review-architecture"),
+      fallbackAssessment(degraded, "planning", "review-simplification"),
       fallbackAssessment(degraded, "planning", "review-contract"),
     ],
   });
@@ -1187,7 +1216,7 @@ test("GREEN pi-workflow: a zero send exit releases the worker whatever herdr-cor
     );
     assert.deepEqual(
       reviews.map((review) => review.status),
-      ["running", "running", "running", "running"],
+      ["running", "running", "running", "running", "running"],
     );
     // `status` shows what herdr-core returned and which hc version took the dispatch.
     for (const review of reviews) {
@@ -1286,12 +1315,14 @@ test("RED pi-workflow: a released reviewer that never began is retried once, the
     "undelivered",
     "undelivered",
     "undelivered",
+    "undelivered",
   ]);
   assert.equal(actionOf(first), "retry-launch");
   for (const role of [
     "review-correctness",
     "review-quality",
     "review-architecture",
+    "review-simplification",
     "review-contract",
   ]) {
     const agentId = (await f.read()).rounds.planning?.reviews[role].agentId;
@@ -1306,10 +1337,12 @@ test("RED pi-workflow: a released reviewer that never began is retried once, the
     "running",
     "running",
     "running",
+    "running",
   ]);
   neverBegan();
   const second = await f.step(f.transport, undefined, later(601_000));
   assert.deepEqual(statuses(await f.read()), [
+    "degraded",
     "degraded",
     "degraded",
     "degraded",
@@ -1322,7 +1355,7 @@ test("RED pi-workflow: a released reviewer that never began is retried once, the
   );
   assert.ok(second.recorded.every((line) => /reduced independence/.test(line)));
   // One automatic retry per reviewer, never a third session.
-  assert.equal(runs(f), 8);
+  assert.equal(runs(f), 10);
 });
 
 test("RED pi-workflow: an ended reviewer that received its assignment but wrote no reply degrades, while an undelivered one keeps its retry", async () => {
@@ -1419,7 +1452,7 @@ test("RED pi-workflow: retry-launch needs established non-delivery and an unchan
   f.tree.uncommitted = ["?? stray.ts"];
   await assert.rejects(relaunch({ agentId: first }));
   f.tree.uncommitted = [];
-  assert.equal(runs(f), 5);
+  assert.equal(runs(f), 6);
   await relaunch({ agentId: first }, failingSend(f, false));
   const second = (await f.read()).handoff?.agentId ?? "";
   const spent = await f.step(f.transport, undefined, later(61_000));
@@ -1733,7 +1766,7 @@ test("GREEN pi-workflow: a transient wait error during inert startup still relea
     triaged.rounds.planning?.reviews["review-contract"].status,
     "complete",
   );
-  assert.equal(runs(f), 4);
+  assert.equal(runs(f), 5);
 });
 
 test("RED pi-workflow: a reviewer still at its startup reply keeps its round in flight until the timeout", async () => {
@@ -1754,6 +1787,7 @@ test("RED pi-workflow: a reviewer still at its startup reply keeps its round in 
   assert.equal(waiting.result, "unchanged");
   await assert.rejects(dispatch());
   assert.deepEqual(statuses(await f.read()), [
+    "running",
     "running",
     "running",
     "running",
@@ -2204,7 +2238,7 @@ test("implementation questions block publication and applicable fixes need a rep
     }),
   );
   const decisions = ["duplicate-branch", "extract-helper"].map((findingId) => ({
-    id: `review-architecture:code-simplifier:${findingId}`,
+    id: `review-simplification:code-simplifier:${findingId}`,
     action: "question" as const,
     reason: "Need user decision on behavior boundary.",
   }));
@@ -2415,7 +2449,7 @@ test("large plan, implementation and handoff use private snapshots with bounded 
   await verify(handed.planResolution, planResolution);
   await f.step(transport);
   await review("implementation");
-  assert.equal(f.calls.filter((args) => args[0] === "run").length, 9);
+  assert.equal(f.calls.filter((args) => args[0] === "run").length, 11);
   await assert.rejects(
     handoff(f.path, { briefPath: f.artifactPath, planResolution }, transport),
     /already dispatched/,
@@ -2450,7 +2484,7 @@ test("GREEN pi-workflow: ticks carry an unattended run from implementation repor
   );
   const launches = runs(f);
   const reviewed = await f.step();
-  assert.equal(reviewed.recorded.length, 4);
+  assert.equal(reviewed.recorded.length, 5);
   assert.equal(reviewed.result === "changed" && reviewed.next.action, "triage");
   assert.equal(runs(f), launches);
   assert.equal(f.watchers().length, 0);
@@ -2472,6 +2506,7 @@ test("GREEN pi-workflow: a tick with busy workers is quiet and never dispatches"
       "planning:review-correctness",
       "planning:review-quality",
       "planning:review-architecture",
+      "planning:review-simplification",
       "planning:review-contract",
     ],
     recorded: [],
@@ -3041,6 +3076,7 @@ test("GREEN pi-workflow: init needs no orchestrator route, and orchestrator and 
     "review-contract",
     "review-correctness",
     "review-quality",
+    "review-simplification",
   ]);
   // A state initialized before the rename also recorded the orchestrator's own route.
   await writeFile(
@@ -3612,10 +3648,10 @@ test("RED pi-workflow: ticks never start another review round or repair batch an
     undefined,
     () => Date.now() + 601_000,
   );
-  assert.equal(timedOut.recorded.length, 4);
+  assert.equal(timedOut.recorded.length, 5);
   assert.equal(timedOut.result === "changed" && timedOut.next.action, "triage");
   assert.equal(runs(f), launches);
-  assert.equal(f.calls.filter((args) => args[0] === "kill").length, 4);
+  assert.equal(f.calls.filter((args) => args[0] === "kill").length, 5);
   const degraded = await f.read();
   assert.ok(
     Object.values(degraded.rounds.planning?.reviews ?? {}).every(
@@ -3661,7 +3697,7 @@ test("RED pi-workflow: an idle worker that has not begun its assignment stays in
       (review) => review.status === "running",
     ),
   );
-  assert.equal((await f.step()).recorded.length, 4);
+  assert.equal((await f.step()).recorded.length, 5);
 });
 
 test("RED pi-workflow: review binds the worktree head and repair completion binds the repair report head", async () => {
@@ -3740,7 +3776,7 @@ test("GREEN pi-workflow: inspection errors degrade reviewers and keep implemente
     return f.transport(args, timeout, env);
   };
   const degraded = await f.step(unavailable);
-  assert.equal(degraded.recorded.length, 4);
+  assert.equal(degraded.recorded.length, 5);
   assert.ok(
     Object.values((await f.read()).rounds.planning?.reviews ?? {}).every(
       (review) =>
@@ -5046,7 +5082,7 @@ test("GREEN pi-workflow: running consults never block review, handoff, or repair
     f.transport,
   );
   const reviewed = await f.step();
-  assert.equal(reviewed.recorded.length, 4);
+  assert.equal(reviewed.recorded.length, 5);
   assert.equal(actionOf(reviewed), "triage");
   assert.deepEqual(
     reviewed.result === "changed" && reviewed.consulting,
