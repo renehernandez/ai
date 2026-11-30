@@ -4,6 +4,7 @@ import { accessSync, constants, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { withoutSessionEnvironment } from "../../skills/herdr-orchestration/scripts/session-environment.ts";
 import { allowedTools, type Contract, parseContract, roles } from "./policy.ts";
 
 const directory = dirname(fileURLToPath(import.meta.url));
@@ -25,7 +26,8 @@ export function launchEnvironment(
   provider: string,
   source: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
-  const env = { ...source };
+  // A dirty herdr-core holder can carry another session's variables; prepare sets this launch's own.
+  const env = withoutSessionEnvironment(source);
   if (provider === "claude-bridge")
     for (const name of alternateBillingEnvironment) delete env[name];
   return env;

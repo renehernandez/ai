@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { withoutSessionEnvironment } from "./session-environment.ts";
 import {
   nonempty,
   ordersBlock,
@@ -25,16 +26,28 @@ async function readSessionFile(path: string) {
     throw error;
   }
 }
-export const herdr: Transport = async (args, timeout, env) =>
-  args[0] === sessionCommand
-    ? readSessionFile(args[1])
-    : (
-        await execute("hc", args, {
-          timeout,
-          maxBuffer: 8 * 1024 * 1024,
-          ...(env ? { env: { ...process.env, ...env } } : {}),
-        })
-      ).stdout;
+type Execute = (
+  file: string,
+  args: string[],
+  options: { timeout: number; maxBuffer: number; env: NodeJS.ProcessEnv },
+) => Promise<{ stdout: string }>;
+// A holder started by this call captures its environment, so session variables are filtered out first.
+export const herdrTransport =
+  (
+    exec: Execute = execute,
+    source: NodeJS.ProcessEnv = process.env,
+  ): Transport =>
+  async (args, timeout, env) =>
+    args[0] === sessionCommand
+      ? readSessionFile(args[1])
+      : (
+          await exec("hc", args, {
+            timeout,
+            maxBuffer: 8 * 1024 * 1024,
+            env: withoutSessionEnvironment({ ...source, ...env }),
+          })
+        ).stdout;
+export const herdr = herdrTransport();
 export const readProbe: Transport = async (args, timeout) =>
   (
     await execute(args[0], args.slice(1), {
