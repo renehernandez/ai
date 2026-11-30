@@ -58,7 +58,8 @@ Role model and effort come from the installed route table,
 `~/.agents/hooks/pi/routes.json`, which AX installs from the selected profile's
 `hooks/pi/routes/<profile>.json` and the launcher reads. Never ask the user to select a worker model, override
 it, or substitute another model. The Orchestrator runs on Opus 5.5 at medium
-thinking, started by a person from the `ax-orchestrator` herdr-core template.
+thinking, started by a person from a new Herdr space, Herdr's Pi menu entry,
+or the `ax-orchestrator` herdr-core template.
 The launcher refuses any other model or thinking, and the route stays fixed
 for the session. Templates exist for people only; the runner
 never starts one.

@@ -417,22 +417,32 @@ test("overlapping JSON ownership and unsafe object keys are rejected", (t) => {
 });
 
 const repoRoot = join(import.meta.dirname, "../..");
+const ORCHESTRATOR_ARGV = [
+  "sh",
+  "-c",
+  'exec node "$HOME/.agents/hooks/pi/launch.ts" orchestrator',
+];
+const NEW_ORCHESTRATOR_SPACE = {
+  command: "space.new",
+  args: { argv: ORCHESTRATOR_ARGV },
+};
+const HERDR_PROGRAMS = {
+  target: "~/.config/herdr-app/programs.json",
+  managedPaths: [{ path: ["programs", "pi", "run"], value: ORCHESTRATOR_ARGV }],
+};
 const HERDR_KEYS = {
   target: "~/.config/herdr-app/keys.json",
   managedPaths: [
     { path: ["global", "cmd-k cmd-p"], value: "mod.open:projects-edit" },
     { path: ["global", "cmd-k cmd-s"], value: "projects.new_space" },
-    {
-      path: ["global", "cmd-n"],
-      value: { command: "space.new", args: { argv: ["pi"] } },
-    },
+    { path: ["global", "cmd-n"], value: NEW_ORCHESTRATOR_SPACE },
   ],
 };
 // The global keys HERDR_KEYS sets.
 const MANAGED_KEYS = {
   "cmd-k cmd-p": "mod.open:projects-edit",
   "cmd-k cmd-s": "projects.new_space",
-  "cmd-n": { command: "space.new", args: { argv: ["pi"] } },
+  "cmd-n": NEW_ORCHESTRATOR_SPACE,
 };
 
 function writeText(path: string, text: string): void {
@@ -601,6 +611,37 @@ test("RED pi-config: herdrKeys reports a missing keys.json and does not create i
   ]);
 });
 
+test("GREEN pi-config: herdrPrograms makes Herdr's agent menus start Pi through the managed launcher and keeps every other program", (t) => {
+  const input = herdrAppFixture(t, { herdrPrograms: HERDR_PROGRAMS });
+  const programs = join(input.home, ".config/herdr-app/programs.json");
+  assert.deepEqual(syncManagedConfigs(input).changedPaths, [programs]);
+  assert.deepEqual(JSON.parse(readFileSync(programs, "utf8")), {
+    programs: { pi: { run: ORCHESTRATOR_ARGV } },
+  });
+  assert.equal(validateManagedConfigs(input).ok, true);
+
+  const before = {
+    programs: {
+      lazygit: { name: "Git" },
+      pi: { name: "Pi (mine)", run: ["pi"] },
+    },
+    shells: ["xonsh"],
+  };
+  writeText(programs, `${JSON.stringify(before, null, 2)}\n`);
+  assert.deepEqual(inspectManagedConfigs(input).findings, [
+    "managed_config_drift: herdrPrograms.programs.pi.run is different",
+  ]);
+  assert.deepEqual(syncManagedConfigs(input).changedPaths, [programs]);
+  assert.deepEqual(JSON.parse(readFileSync(programs, "utf8")), {
+    ...before,
+    programs: {
+      ...before.programs,
+      pi: { name: "Pi (mine)", run: ORCHESTRATOR_ARGV },
+    },
+  });
+  assert.deepEqual(syncManagedConfigs(input).changedPaths, []);
+});
+
 test("GREEN pi-config: ax validate covers herdrApp and herdrKeys together", (t) => {
   const input = herdrAppFixture(t, {
     herdrApp: { target: "~/.config/herdr-app" },
@@ -692,4 +733,5 @@ test("GREEN pi-config: the repository ships the projects mods, layout and keys",
     target: "~/.config/herdr-app",
   });
   assert.deepEqual(config.runtime.configs.herdrKeys, HERDR_KEYS);
+  assert.deepEqual(config.runtime.configs.herdrPrograms, HERDR_PROGRAMS);
 });

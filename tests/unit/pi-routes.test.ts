@@ -143,9 +143,14 @@ test("the Orchestrator is always Opus and worker roles keep one fixed model", ()
     },
   ]);
   const orchestrator = ["orchestrator", ...first[1].routes];
-  assert.equal(
-    launchArguments(orchestrator, routes).contract.model,
-    "claude-opus-5-5",
+  const template = launchArguments(orchestrator, routes);
+  assert.equal(template.contract.model, "claude-opus-5-5");
+  // Herdr spaces launch a bare `orchestrator`; it matches the template apart from the nonce.
+  const space = launchArguments(["orchestrator"], routes);
+  assert.deepEqual(space.args, template.args);
+  assert.deepEqual(
+    { ...space.contract, nonce: "" },
+    { ...template.contract, nonce: "" },
   );
   assert.throws(
     () => launchArguments([...orchestrator, "--model=gpt-6-astra"], routes),

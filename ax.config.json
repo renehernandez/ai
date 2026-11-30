@@ -82,7 +82,29 @@
           },
           {
             "path": ["global", "cmd-n"],
-            "value": { "command": "space.new", "args": { "argv": ["pi"] } }
+            "value": {
+              "command": "space.new",
+              "args": {
+                "argv": [
+                  "sh",
+                  "-c",
+                  "exec node \"$HOME/.agents/hooks/pi/launch.ts\" orchestrator"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "herdrPrograms": {
+        "target": "~/.config/herdr-app/programs.json",
+        "managedPaths": [
+          {
+            "path": ["programs", "pi", "run"],
+            "value": [
+              "sh",
+              "-c",
+              "exec node \"$HOME/.agents/hooks/pi/launch.ts\" orchestrator"
+            ]
           }
         ]
       },

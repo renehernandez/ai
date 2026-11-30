@@ -697,6 +697,28 @@ test("unnamed spaces in a project show their branch; named ones keep their name"
   assert.ok(label("space-s3").includes("loose"), "Other keeps space names");
 });
 
+// Every space these mods open starts the managed orchestrator with the same argv as AX's `cmd-n`.
+const ORCHESTRATOR = [
+  "sh",
+  "-c",
+  'exec node "$HOME/.agents/hooks/pi/launch.ts" orchestrator',
+];
+const { herdrKeys, herdrPrograms } = JSON.parse(
+  readFileSync(join(import.meta.dirname, "../../ax.config.json"), "utf8"),
+).runtime.configs;
+const managed = (
+  config: { managedPaths: { path: string[]; value: unknown }[] },
+  path: string,
+) => config.managedPaths.find((entry) => entry.path.join(" ") === path)?.value;
+
+test("cmd-n, Herdr's agent menus and the mods' New space start the same managed orchestrator", () => {
+  assert.deepEqual(managed(herdrKeys, "global cmd-n"), {
+    command: "space.new",
+    args: { argv: ORCHESTRATOR },
+  });
+  assert.deepEqual(managed(herdrPrograms, "programs pi run"), ORCHESTRATOR);
+});
+
 const NEW_SPACE = {
   mod: "projects-edit",
   kind: "window",
@@ -754,7 +776,7 @@ test("the header + offers a new space in each project, a plain space and New pro
   click(root, "space-0", cx);
   assert.deepEqual(doneWithOverlay(), NEW_SPACE);
   click(render(), "space", cx);
-  assert.deepEqual(H.runs.at(-1), ["space.new", { argv: ["pi"] }]);
+  assert.deepEqual(H.runs.at(-1), ["space.new", { argv: ORCHESTRATOR }]);
   click(render(), "project", cx);
   assert.deepEqual(doneWithOverlay().props, { picking: true });
 });
@@ -958,7 +980,10 @@ test("New space makes a fresh worktree of the project and opens a space in it", 
   assert.ok(add, "git worktree add ran");
   const folder = add[6];
   assert.match(folder, /^\/Users\/me\/\.herdr\/worktrees\/ai\/[a-z]+-[a-z]+$/);
-  assert.deepEqual(H.runs.at(-1), ["space.new", { folder, argv: ["pi"] }]);
+  assert.deepEqual(H.runs.at(-1), [
+    "space.new",
+    { folder, argv: ORCHESTRATOR },
+  ]);
   assert.deepEqual(H.closed, ["overlay-0"]);
 });
 

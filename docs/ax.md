@@ -213,8 +213,11 @@ in this repository at the same path below `~/.config/herdr-app`:
   (default `~/.herdr/worktrees`), then opens a space there. Closing a space
   never deletes its worktree. `cmd-k cmd-s` opens the New space chooser:
   press `1`–`9`, or move with the up and down arrows and press Enter, to
-  pick the project. Every space these mods create starts Pi in its shell. The
-  tab menu's Terminal row still opens a plain shell.
+  pick the project. Every space these mods create starts the managed
+  orchestrator in its shell, as `hc run ax-orchestrator` does, on the default
+  orchestrator route of the selected profile. The tab menu's Terminal row
+  still opens a plain shell, and its Pi row starts the managed orchestrator
+  through `herdrPrograms`.
 - `layouts/projects.json`: a copy of Herdr's `main` layout with the `spaces`
   block showing the `projects` mod instead.
 
@@ -232,8 +235,11 @@ doesn't ship. Sync refuses anything else.
 - `global."cmd-k cmd-s"` = `"projects.new_space"`: opens the New space
   chooser. Herdr delivers the command to the shown `projects` sidebar, so the
   key works only while the `projects` layout shows.
-- `global."cmd-n"` = `{"command": "space.new", "args": {"argv": ["pi"]}}`:
-  a plain new space, in the focused terminal's folder, that starts Pi.
+- `global."cmd-n"` = `{"command": "space.new", "args": {"argv": ["sh", "-c", "exec node \"$HOME/.agents/hooks/pi/launch.ts\" orchestrator"]}}`:
+  a plain new space, in the focused terminal's folder, that starts the
+  managed orchestrator. `sh` expands `$HOME` because Herdr passes argv
+  unexpanded, and the launcher picks the route from the installed route
+  table.
 
 Every other key stays as it is. AX never removes a key it stops
 managing, so a `cmd-k p` left by an earlier sync stays until you delete it by
@@ -241,6 +247,18 @@ hand. Once `keys.json` is edited, Herdr stops upgrading its default
 shortcuts in it. When `keys.json` is missing, status and validate report drift
 and sync does not create the file. A file with only these keys would replace
 Herdr's whole default key table, so start Herdr once to create it, then sync.
+
+`runtime.configs.herdrPrograms` manages one JSON path in
+`~/.config/herdr-app/programs.json`: `programs.pi.run` = the same `sh -c`
+launcher argv as `cmd-n`. Herdr's agent menus, its own and the tab menu's,
+start Pi with that argv, so every Pi started from Herdr is the managed
+orchestrator. Herdr merges `programs.json` into its built-in program table
+entry by entry and field by field, so every other program and every other Pi
+field stays Herdr's. Sync creates the file when it is missing. The override
+also applies to Pi started on another Herdr machine, which then needs AX
+synced there. Herdr's installed check now finds `sh`, so the menus list Pi
+even where Pi or the launcher is missing; starting it then fails with an
+error in the terminal.
 
 These files are never AX targets:
 
@@ -315,9 +333,9 @@ same pinned Claude bridge as Opus, stay read-only, and receive no MCP. Route
 changes apply to new sessions; existing sessions keep their launch
 configuration.
 
-Start the orchestrator in the repository from a template:
-`hc run ax-orchestrator "task"` opens Opus 5.5 at medium thinking, the
-only orchestrator route. In the
+A new Herdr space starts the orchestrator. From a terminal,
+`hc run ax-orchestrator "task"` does the same. Both open Opus 5.5 at medium
+thinking, the only orchestrator route. In the
 [Pi workflow](../skills/herdr-orchestration/references/workflow.md),
 the orchestrator you talk to runs the work: it hands the accepted brief to a
 fresh Opus implementer, runs the five reviews, publishes, and follows hosted
@@ -359,7 +377,8 @@ require package download. Bridge authentication remains in the operator's
 Claude profile. AX does not manage credentials, enable paid extra usage, or
 permit API-key, gateway, Bedrock, Vertex, or Foundry environment redirects.
 Reviewers only receive read/search tools.
-Direct unmanaged `pi` launches do not acquire the managed wrapper's guarantees.
+Direct unmanaged `pi` launches outside Herdr do not acquire the managed
+wrapper's guarantees.
 
 A successful config validation does not prove model availability or subscription
 eligibility: the workflow rejects authentication, quota, provider, model-identity,
