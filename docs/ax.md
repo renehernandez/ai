@@ -377,6 +377,25 @@ require package download. Bridge authentication remains in the operator's
 Claude profile. AX does not manage credentials, enable paid extra usage, or
 permit API-key, gateway, Bedrock, Vertex, or Foundry environment redirects.
 Reviewers only receive read/search tools.
+
+Managed launches follow the project trust you save with Pi's `/trust`, kept in
+`~/.pi/agent/trust.json`, where the closest saved folder decides. In a trusted
+folder every managed role loads the project's skills, settings, prompt
+templates, and system-prompt files, and Pi installs packages that project
+settings list. In any other folder, none of those load. Managed launches never
+load project or package extensions, so a trusted project cannot bypass the
+managed policy. User skills and `AGENTS.md` files load either way.
+
+The launcher decides trust before Pi starts, because a worker cannot answer
+Pi's trust prompt. To cover every Herdr space, trust the parent folder of
+your worktrees, such as `~/.herdr/worktrees`. Trust changes apply to new
+sessions.
+
+In a trusted project, the MCP adapter asks before it starts a project
+`.mcp.json` server or script tool you have not approved. Approvals cover
+every worktree of the repository, so answer the question in the orchestrator.
+A worker that meets an unanswered question fails its launch after 60 seconds.
+
 Direct unmanaged `pi` launches outside Herdr do not acquire the managed
 wrapper's guarantees.
 

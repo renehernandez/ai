@@ -7,13 +7,14 @@ import {
   renderHookRegistrationDocument,
 } from "../../scripts/ax/hook-registration.ts";
 
-test("RED hook-registration: MCP and Pi runtime configuration, including the herdr-core and Herdr app allow-lists with fail-closed dynamic executables, interactive-only launcher and the Herdr space entrypoints that start it, herdr-core workflow watcher, in-process wake-request delivery, installed profile route table and its per-profile sources, generated and stale herdr-core templates, orchestrator write, git, dependency, nested MCP, read-only reviewer, and no-shell consult planner tool policies, agent shell discipline, and pinned package configs, are not hook targets", () => {
+test("RED hook-registration: MCP and Pi runtime configuration, including the herdr-core and Herdr app allow-lists with fail-closed dynamic executables, interactive-only launcher with its saved project-trust decision and the Herdr space entrypoints that start it, herdr-core workflow watcher, in-process wake-request delivery, installed profile route table and its per-profile sources, generated and stale herdr-core templates, orchestrator write, git, dependency, nested MCP, read-only reviewer, and no-shell consult planner tool policies, agent shell discipline, and pinned package configs, are not hook targets", () => {
   for (const target of ["claude", "codex"] as const)
     for (const path of [
       ".agents/hooks/pi/routes.json",
       ".agents/hooks/pi/routes/personal.json",
       ".agents/hooks/pi/routes/work.json",
       ".agents/hooks/pi/launch.ts",
+      ".pi/agent/trust.json",
       ".config/herdr-app/keys.json",
       ".config/herdr-app/programs.json",
       ".config/herdr-app/mods/projects-edit/main.js",

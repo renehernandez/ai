@@ -8,6 +8,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,6 +18,7 @@ import enforcement from "../../hooks/pi/enforcement.ts";
 import {
   launchArguments,
   launchEnvironment,
+  projectTrusted,
   readRoutes,
 } from "../../hooks/pi/launch.ts";
 import {
@@ -29,7 +31,7 @@ import {
 // Source holds one route table per profile; sync installs the selected one as routes.json.
 const table = readRoutes(resolve("hooks/pi/routes/personal.json"));
 const launch = (argv: string[], routes = table) =>
-  launchArguments(argv, routes);
+  launchArguments(argv, routes, false);
 const orchestratorRoles = ["orchestrator", "planner"];
 const writeRoles = [...orchestratorRoles, "implementer"];
 const baseArgs = [
@@ -1048,6 +1050,48 @@ test("MCP config reaches the pinned adapter only for nonreview roles", () => {
       ]),
     /Unsupported managed Pi argument/,
   );
+});
+
+test("every managed role follows the closest saved Pi trust decision and never loads project extensions", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "ax-trust-")));
+  const trusted = join(root, "projects");
+  const repo = join(trusted, "repo");
+  const denied = join(trusted, "denied", "repo");
+  const outside = join(root, "outside");
+  const link = join(root, "link");
+  const file = join(root, "trust.json");
+  for (const dir of [repo, denied, outside])
+    mkdirSync(dir, { recursive: true });
+  symlinkSync(repo, link);
+  writeFileSync(
+    file,
+    JSON.stringify({ [trusted]: true, [join(trusted, "denied")]: false }),
+  );
+  try {
+    // Like Pi, the closest canonical folder decides; a symlinked path resolves first.
+    assert.equal(projectTrusted(repo, file), true);
+    assert.equal(projectTrusted(link, file), true);
+    assert.equal(projectTrusted(denied, file), false);
+    assert.equal(projectTrusted(outside, file), false);
+    assert.equal(projectTrusted(repo, join(root, "missing.json")), false);
+    writeFileSync(file, "{not json");
+    assert.equal(projectTrusted(repo, file), false);
+    for (const argv of [
+      ["orchestrator"],
+      ["implementer", "claude-bridge", "claude-opus-5-5", "medium"],
+      baseArgs,
+    ]) {
+      const approved = launchArguments(argv, table, true).args;
+      assert.ok(approved.includes("--approve"));
+      assert.ok(!approved.includes("--no-approve"));
+      assert.ok(approved.includes("--no-extensions"));
+      const refused = launchArguments(argv, table, false).args;
+      assert.ok(refused.includes("--no-approve"));
+      assert.ok(!refused.includes("--approve"));
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("adapter injects the canonical workflow section once and retains other prompt sections", () => {

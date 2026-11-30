@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { accessSync, constants, readFileSync } from "node:fs";
+import { accessSync, constants, readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -120,9 +121,32 @@ function selectRoute(routes: Route[], requested: Record<string, string[]>) {
   return route;
 }
 
+const trustFile = join(
+  process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"),
+  "trust.json",
+);
+
+// The closest folder decision saved by Pi's /trust applies, as in Pi; a missing or unreadable file trusts nothing.
+export function projectTrusted(cwd: string, path = trustFile): boolean {
+  let decisions: Record<string, unknown>;
+  try {
+    decisions = JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return false;
+  }
+  let dir = realpathSync(resolve(cwd));
+  while (true) {
+    const decision = decisions?.[dir];
+    if (typeof decision === "boolean") return decision;
+    if (dirname(dir) === dir) return false;
+    dir = dirname(dir);
+  }
+}
+
 export function launchArguments(
   argv: string[],
   table: RouteTable = readRoutes(),
+  trusted = projectTrusted(process.cwd()),
 ): {
   contract: Contract;
   args: string[];
@@ -184,9 +208,10 @@ export function launchArguments(
     model,
     "--thinking",
     thinking,
+    // Project extensions never load, so a trusted project cannot bypass enforcement.
     "--no-extensions",
-    // Managed sessions never trust the project, which also skips the interactive trust prompt.
-    "--no-approve",
+    // The launcher decides trust because a worker cannot answer Pi's trust prompt.
+    trusted ? "--approve" : "--no-approve",
   );
   if (provider === "claude-bridge") args.push("-e", claudeBridgePackage);
   if (!role.startsWith("review-")) args.push("-e", mcpPackage);
