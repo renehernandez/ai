@@ -853,6 +853,16 @@ test("GREEN pi-workflow: init reads the installed route table of the selected pr
     const state = JSON.parse(await readFile(path, "utf8"));
     assert.equal(state.launcher, join(installed, "launch.ts"));
     assert.equal(state.routes["review-quality"].model, "model-review-quality");
+    for (const profile of ["personal", "work"]) {
+      await writeFile(
+        join(installed, "routes.json"),
+        read(`hooks/pi/routes/${profile}.json`),
+      );
+      const tracked = join(home, `${profile}.json`);
+      await initialize(tracked, { cwd: home });
+      const { routes } = JSON.parse(await readFile(tracked, "utf8"));
+      assert.equal(routes.implementer.model, "claude-opus-5-5", profile);
+    }
   } finally {
     process.env.HOME = previousHome;
   }

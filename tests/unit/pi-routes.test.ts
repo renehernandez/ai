@@ -133,18 +133,24 @@ test("Astra and Fable consult planners have fixed medium routes", () => {
   });
 });
 
-test("one Orchestrator route offers Opus and Astra while worker roles keep one fixed model", () => {
+test("the Orchestrator is always Opus and worker roles keep one fixed model", () => {
   const [first, ...workers] = Object.entries(routes);
   assert.deepEqual(first, [
     "orchestrator",
     {
       label: "Orchestrator",
-      routes: [
-        "claude-bridge/claude-opus-5-5:medium",
-        "openai-codex/gpt-6-astra:medium",
-      ],
+      routes: ["claude-bridge/claude-opus-5-5:medium"],
     },
   ]);
+  const orchestrator = ["orchestrator", ...first[1].routes];
+  assert.equal(
+    launchArguments(orchestrator, routes).contract.model,
+    "claude-opus-5-5",
+  );
+  assert.throws(
+    () => launchArguments([...orchestrator, "--model=gpt-6-astra"], routes),
+    /Model override rejected/,
+  );
   assert.equal(workers.length, 8);
   for (const spec of Object.values(routes).flatMap((route) => route.routes)) {
     assert.match(spec, /^(?:claude-bridge|openai-codex)\//u);

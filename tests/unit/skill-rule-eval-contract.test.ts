@@ -33,6 +33,8 @@ import {
   simulatedCoverageGap,
   uncoveredManagedSkills,
 } from "../../evals/skills-rules/scenarios.ts";
+import { readRoutes } from "../../hooks/pi/launch.ts";
+import { herdrTemplates } from "../../scripts/ax/herdr-templates.ts";
 import { read } from "../../scripts/charter-validator-reader.ts";
 import {
   bindWake,
@@ -300,6 +302,23 @@ test("GREEN skill-rule-evals: Pi reuses the managed handoff and review skills", 
     read("skills/herdr-orchestration/references/workflow.md"),
     /stays in flight until the reviewer timeout, when\s+the delivery evaluator decides/,
   );
+});
+
+test("GREEN skill-rule-evals: the workflow contract and docs name only orchestrator templates AX generates", () => {
+  for (const profile of Object.keys(axConfig.profiles)) {
+    const generated = herdrTemplates(
+      readRoutes(`hooks/pi/routes/${profile}.json`),
+    ).map(({ file }) => file.replace(/\.md$/, ""));
+    for (const path of [
+      "skills/herdr-orchestration/references/workflow.md",
+      "docs/ax.md",
+    ])
+      for (const name of read(path).match(/ax-orchestrator[a-z0-9.-]*/g) ?? [])
+        assert.ok(
+          generated.includes(name.replace(/\.$/, "")),
+          `${path} names ${name}, which the ${profile} table does not generate`,
+        );
+  }
 });
 
 test("GREEN skill-rule-evals: consult planners advise without shell or edits, without gating and never change the plan themselves", () => {

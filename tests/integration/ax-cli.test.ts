@@ -6,6 +6,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   rmSync,
@@ -370,9 +371,13 @@ test("top-level sync applies the selected profile's configs and Pi route table",
     const env = { HOME: home };
     const settings = join(home, ".pi/agent/settings.json");
     const installedPi = join(fixture.installRoot, "agents/hooks/pi");
+    const templates = join(home, ".config/herdr-core/templates");
+    mkdirSync(templates, { recursive: true });
+    writeFileSync(join(templates, "reviewer.md"), "person-owned\n");
     for (const profile of ["personal", "work"] as const) {
       if (profile === "work")
         writeFileSync(settings, '{"defaultModel":"workstation"}');
+      writeFileSync(join(templates, "ax-orchestrator-retired.md"), "stale\n");
       const result = runAx(
         [
           "--config",
@@ -408,11 +413,14 @@ test("top-level sync applies the selected profile's configs and Pi route table",
         tables[profile],
       );
       assert.equal(existsSync(join(installedPi, "routes")), false);
+      assert.deepEqual(readdirSync(templates).sort(), [
+        "ax-orchestrator.md",
+        "ax-planner-astra.md",
+        "ax-planner-fable.md",
+        "reviewer.md",
+      ]);
       assert.match(
-        readFileSync(
-          join(home, ".config/herdr-core/templates/ax-planner-fable.md"),
-          "utf-8",
-        ),
+        readFileSync(join(templates, "ax-planner-fable.md"), "utf-8"),
         profile === "personal"
           ? / claude-bridge claude-fable-/
           : / work-gateway claude-fable-/,

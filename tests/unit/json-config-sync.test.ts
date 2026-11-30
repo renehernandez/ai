@@ -220,16 +220,24 @@ function templateOptions(t: TestContext) {
   };
 }
 
-test("GREEN pi-config: config sync owns only the generated herdr-core ax templates and repairs their drift", (t) => {
+test("GREEN pi-config: config sync owns only the generated herdr-core ax templates, repairs their drift and prunes stale ones", (t) => {
   const input = templateOptions(t);
   const directory = join(input.home, ".config/herdr-core/templates");
   mkdirSync(directory, { recursive: true });
   writeFileSync(join(directory, "reviewer.md"), "person-owned\n");
-  assert.equal(syncManagedConfigs(input).changedPaths.length, 4);
+  const stale = join(directory, "ax-orchestrator-gpt-6-astra.md");
+  writeFileSync(stale, "retired route\n");
+  assert.ok(
+    inspectManagedConfigs(input).findings.includes(
+      "managed_config_drift: herdrTemplates/ax-orchestrator-gpt-6-astra.md.content is stale",
+    ),
+  );
+  const first = syncManagedConfigs(input).changedPaths;
+  assert.equal(first.length, 4);
+  assert.ok(first.includes(stale));
   assert.equal(inspectManagedConfigs(input).ok, true);
   assert.deepEqual(syncManagedConfigs(input).changedPaths, []);
   assert.deepEqual(readdirSync(directory).sort(), [
-    "ax-orchestrator-gpt-6-astra.md",
     "ax-orchestrator.md",
     "ax-planner-astra.md",
     "ax-planner-fable.md",
@@ -324,6 +332,36 @@ test("RED pi-config: profile configs need a selected profile and one owner per t
     /managed_config_duplicate: pi is declared by runtime.configs and profiles.personal.configs/,
   );
   assert.equal(existsSync(join(duplicate.home, ".pi")), false);
+});
+
+test("RED pi-config: a stale template edited during sync, or one that is a symlink, is not deleted", (t) => {
+  const input = templateOptions(t);
+  const directory = join(input.home, ".config/herdr-core/templates");
+  mkdirSync(directory, { recursive: true });
+  const stale = join(directory, "ax-retired.md");
+  writeFileSync(stale, "retired\n");
+  const prepared = prepareManagedConfigs(input);
+  assert.throws(
+    () =>
+      applyPreparedManagedConfigs(prepared, {
+        beforeApply: (target) => {
+          if (target === stale) writeFileSync(stale, "edited\n");
+        },
+      }),
+    /managed_config_target_changed/,
+  );
+  assert.equal(readFileSync(stale, "utf8"), "edited\n");
+
+  rmSync(stale);
+  const elsewhere = join(input.home, "elsewhere.md");
+  writeFileSync(elsewhere, "person-owned\n");
+  symlinkSync(elsewhere, stale);
+  assert.throws(
+    () => syncManagedConfigs(input),
+    /managed_config_target_unsafe/,
+  );
+  assert.equal(readFileSync(elsewhere, "utf8"), "person-owned\n");
+  assert.ok(lstatSync(stale).isSymbolicLink());
 });
 
 test("RED pi-config: a symlinked herdr-core templates directory is refused", (t) => {

@@ -24,12 +24,7 @@ test("herdr-core templates are generated from a profile's route table and launch
   const templates = herdrTemplates(table);
   assert.deepEqual(
     templates.map((template) => template.file),
-    [
-      "ax-orchestrator.md",
-      "ax-orchestrator-gpt-6-astra.md",
-      "ax-planner-astra.md",
-      "ax-planner-fable.md",
-    ],
+    ["ax-orchestrator.md", "ax-planner-astra.md", "ax-planner-fable.md"],
   );
   const selected = templates.map((template) => {
     const header = frontmatter(template.content);
