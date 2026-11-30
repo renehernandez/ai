@@ -68,6 +68,9 @@ Five files, under 250 changed lines.
 
 Risks: a trusted project's settings can make Pi install packages (npm
 lifecycle scripts run as the person) and its system-prompt files change the
-session's prompt; that is the trust the person granted. Worktrees outside a
+session's prompt; that is the trust the person granted. In a trusted project
+the MCP adapter asks before starting an unapproved project `.mcp.json` server;
+approvals are per repository, so the person answers in the orchestrator, and a
+worker that meets the question fails its launch at the 60-second deadline. Worktrees outside a
 trusted folder stay untrusted until the person trusts them. Rollback: revert
 through a normal PR and sync.

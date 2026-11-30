@@ -1,12 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import {
-  accessSync,
-  constants,
-  existsSync,
-  readFileSync,
-  realpathSync,
-} from "node:fs";
+import { accessSync, constants, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -136,7 +130,7 @@ const trustFile = join(
 export function projectTrusted(cwd: string, path = trustFile): boolean {
   let decisions: Record<string, unknown>;
   try {
-    decisions = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
+    decisions = JSON.parse(readFileSync(path, "utf8"));
   } catch {
     return false;
   }

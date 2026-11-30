@@ -391,6 +391,11 @@ Pi's trust prompt. To cover every Herdr space, trust the parent folder of
 your worktrees, such as `~/.herdr/worktrees`. Trust changes apply to new
 sessions.
 
+In a trusted project, the MCP adapter asks before it starts a project
+`.mcp.json` server or script tool you have not approved. Approvals cover
+every worktree of the repository, so answer the question in the orchestrator.
+A worker that meets an unanswered question fails its launch after 60 seconds.
+
 Direct unmanaged `pi` launches outside Herdr do not acquire the managed
 wrapper's guarantees.
 
