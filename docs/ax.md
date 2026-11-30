@@ -377,6 +377,16 @@ require package download. Bridge authentication remains in the operator's
 Claude profile. AX does not manage credentials, enable paid extra usage, or
 permit API-key, gateway, Bedrock, Vertex, or Foundry environment redirects.
 Reviewers only receive read/search tools.
+
+Managed launches never trust the project, so project extensions, settings,
+MCP servers, prompt templates, and system-prompt files never load. Each
+managed session still loads your user skills, both `AGENTS.md` files, and the
+project's skills. The launcher passes the working directory's `.pi/skills` and
+every `.agents/skills` from there up to the Git root to Pi as `--skill`. If a
+project skill shares a name with a user skill, the user skill wins. Pi's
+"This project is not trusted" notice still appears; it refers only to the
+resources that stay off. A launch with `--no-skills` loads no skills.
+
 Direct unmanaged `pi` launches outside Herdr do not acquire the managed
 wrapper's guarantees.
 

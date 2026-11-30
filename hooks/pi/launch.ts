@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { accessSync, constants, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -120,9 +121,31 @@ function selectRoute(routes: Route[], requested: Record<string, string[]>) {
   return route;
 }
 
+// Pi skips project skills without trust, which managed sessions never grant, so the launcher passes the folders Pi would discover.
+export function projectSkillPaths(cwd: string, home = homedir()): string[] {
+  const start = resolve(cwd);
+  const ancestors = [start];
+  for (let dir = start; dirname(dir) !== dir; ) {
+    dir = dirname(dir);
+    ancestors.push(dir);
+  }
+  const root = ancestors.find((dir) => existsSync(join(dir, ".git")));
+  const searched = root
+    ? ancestors.slice(0, ancestors.indexOf(root) + 1)
+    : ancestors;
+  return [
+    join(start, ".pi", "skills"),
+    ...searched.map((dir) => join(dir, ".agents", "skills")),
+  ].filter(
+    (dir) =>
+      dir !== join(resolve(home), ".agents", "skills") && existsSync(dir),
+  );
+}
+
 export function launchArguments(
   argv: string[],
   table: RouteTable = readRoutes(),
+  cwd = process.cwd(),
 ): {
   contract: Contract;
   args: string[];
@@ -188,6 +211,8 @@ export function launchArguments(
     // Managed sessions never trust the project, which also skips the interactive trust prompt.
     "--no-approve",
   );
+  if (!args.includes("--no-skills"))
+    for (const path of projectSkillPaths(cwd)) args.push("--skill", path);
   if (provider === "claude-bridge") args.push("-e", claudeBridgePackage);
   if (!role.startsWith("review-")) args.push("-e", mcpPackage);
   args.push(

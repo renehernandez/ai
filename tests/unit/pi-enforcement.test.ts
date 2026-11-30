@@ -17,6 +17,7 @@ import enforcement from "../../hooks/pi/enforcement.ts";
 import {
   launchArguments,
   launchEnvironment,
+  projectSkillPaths,
   readRoutes,
 } from "../../hooks/pi/launch.ts";
 import {
@@ -1048,6 +1049,52 @@ test("MCP config reaches the pinned adapter only for nonreview roles", () => {
       ]),
     /Unsupported managed Pi argument/,
   );
+});
+
+test("every managed role loads the project skills Pi would discover without trusting the project", () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "ax-skills-")));
+  const repo = join(home, "repo");
+  const nested = join(repo, "pkg");
+  const loose = join(home, "loose");
+  for (const dir of [
+    join(home, ".agents", "skills"),
+    join(repo, ".git"),
+    join(repo, ".agents", "skills"),
+    join(nested, ".agents", "skills"),
+    join(nested, ".pi", "skills"),
+    join(repo, ".pi", "skills"),
+    loose,
+  ])
+    mkdirSync(dir, { recursive: true });
+  try {
+    // Ancestors stop at the Git root; only the working directory's .pi/skills counts.
+    assert.deepEqual(projectSkillPaths(nested, "/elsewhere"), [
+      join(nested, ".pi", "skills"),
+      join(nested, ".agents", "skills"),
+      join(repo, ".agents", "skills"),
+    ]);
+    // Outside Git the walk reaches the filesystem root but skips the user's ~/.agents/skills.
+    assert.deepEqual(projectSkillPaths(loose, home), []);
+    assert.deepEqual(projectSkillPaths(loose, "/elsewhere"), [
+      join(home, ".agents", "skills"),
+    ]);
+    for (const argv of [
+      ["orchestrator"],
+      ["implementer", "claude-bridge", "claude-opus-5-5", "medium"],
+      baseArgs,
+    ]) {
+      const { args } = launchArguments(argv, table, repo);
+      assert.ok(args.includes("--no-approve"));
+      assert.deepEqual(
+        args.flatMap((value, i) => (args[i - 1] === "--skill" ? [value] : [])),
+        [join(repo, ".pi", "skills"), join(repo, ".agents", "skills")],
+      );
+      const off = launchArguments([...argv, "--no-skills"], table, repo);
+      assert.ok(!off.args.includes("--skill"));
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("adapter injects the canonical workflow section once and retains other prompt sections", () => {
