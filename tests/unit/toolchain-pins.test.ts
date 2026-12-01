@@ -76,7 +76,7 @@ test("GH_TOKEN stays empty without a resolvable per-clone gh account", () => {
   );
 });
 
-test("Pi package pre-download covers the managed bridge and MCP adapter", () => {
+test("Pi package pre-download covers the managed bridge, MCP adapter, and side web search at its exact pin", () => {
   const settingsPackage = config.profiles.personal.configs.pi.managedPaths.find(
     (entry: { path: string[] }) => entry.path.join(".") === "packages",
   ).value;
@@ -84,4 +84,5 @@ test("Pi package pre-download covers the managed bridge and MCP adapter", () => 
   assert.ok(
     launchPackages.some((pkg) => pkg.startsWith("npm:pi-mcp-adapter@")),
   );
+  assert.ok(launchPackages.includes("npm:pi-web-search@1.7.0"));
 });

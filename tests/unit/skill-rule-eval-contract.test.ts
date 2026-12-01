@@ -498,6 +498,24 @@ test("GREEN skill-rule-evals: consult planners advise without shell or edits, wi
   assert.match(contract, /\| `consult` \| `briefPath` and optional `planners`/);
 });
 
+test("GREEN skill-rule-evals: the side role is a person-started managed role outside the runner, read-only without MCP", () => {
+  const contract = read("skills/herdr-orchestration/references/workflow.md");
+  const boundary = contract.slice(contract.indexOf("## Enforced boundary"));
+  assert.match(
+    boundary,
+    /`side` is a managed role that a person's `\/side` command starts in a new tab of\s+the current Herdr space, outside the runner\./,
+  );
+  assert.match(boundary, /has no shell, edits, or MCP/);
+  assert.match(
+    boundary,
+    /`ax\.role=side`\s+and no `ax\.workflow` label, so the runner, its watcher, and `cleanup`\s+never\s+treat it as a worker, and the runner never launches it\./,
+  );
+  assert.match(
+    boundary,
+    /MCP is available to nonreview roles other than `side`/,
+  );
+});
+
 test("RED skill-rule-evals: consult planners take purpose names, so a model swap only edits routes, and model-name requests map through route labels", () => {
   const contract = read("skills/herdr-orchestration/references/workflow.md");
   const skill = read("skills/herdr-orchestration/SKILL.md");

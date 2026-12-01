@@ -6,6 +6,10 @@ import {
   launchEnvironment,
   readRoutes,
 } from "../../hooks/pi/launch.ts";
+import {
+  resolveJsonPaths,
+  updateJsonDocument,
+} from "../../scripts/ax/json-config.ts";
 
 const config = JSON.parse(readFileSync("ax.config.json", "utf8"));
 const personal = config.profiles.personal.configs;
@@ -29,11 +33,75 @@ test("every profile has a route table with the same roles and labels", () => {
     );
 });
 
-test("only the personal profile manages Pi settings; work leaves them to the workstation", () => {
+const sideExtension = {
+  path: ["extensions"],
+  value: "~/.agents/hooks/pi/side.ts",
+  merge: "append-unique",
+};
+
+test("only the personal profile manages Pi provider settings; work manages only the /side extension entry", () => {
   assert.equal(config.runtime.configs.pi, undefined);
   assert.equal(config.runtime.configs.piClaudeBridge, undefined);
   assert.deepEqual(Object.keys(personal).sort(), ["pi", "piClaudeBridge"]);
-  assert.equal(config.profiles.work.configs, undefined);
+  // The person chose to have AX manage the plain-Pi `/side` entry on work too.
+  const work = config.profiles.work.configs;
+  assert.deepEqual(Object.keys(work), ["pi"]);
+  assert.deepEqual(work.pi, {
+    target: "~/.pi/agent/settings.json",
+    managedPaths: [sideExtension],
+  });
+  assert.deepEqual(
+    personal.pi.managedPaths.filter(
+      (entry: { path: string[] }) => entry.path.join(".") === "extensions",
+    ),
+    [sideExtension],
+  );
+});
+
+test("both profiles append the /side extension to Pi settings without removing other entries", () => {
+  for (const profile of ["personal", "work"]) {
+    const leaves = resolveJsonPaths(
+      "pi",
+      config.profiles[profile].configs.pi,
+      "/home/me",
+    );
+    const existing = {
+      extensions: ["-builtin:mcp", "~/my/own.ts"],
+      defaultProvider: "workstation-provider",
+    };
+    const merged = JSON.parse(updateJsonDocument(existing, leaves));
+    assert.deepEqual(
+      merged.extensions,
+      ["-builtin:mcp", "~/my/own.ts", "~/.agents/hooks/pi/side.ts"],
+      profile,
+    );
+    // A repeated sync appends nothing.
+    assert.deepEqual(
+      JSON.parse(updateJsonDocument(merged, leaves)).extensions,
+      merged.extensions,
+      profile,
+    );
+    if (profile === "work")
+      assert.equal(merged.defaultProvider, "workstation-provider");
+    assert.deepEqual(
+      JSON.parse(updateJsonDocument({}, leaves)).extensions,
+      ["~/.agents/hooks/pi/side.ts"],
+      profile,
+    );
+  }
+});
+
+test("both profile tables route the side role to Opus at medium thinking", () => {
+  for (const table of ["personal", "work"])
+    assert.deepEqual(readRoutes(`hooks/pi/routes/${table}.json`).side, {
+      label: "Opus · Side",
+      routes: ["claude-bridge/claude-opus-5-5:medium"],
+    });
+});
+
+test("the shipped web search config names a fixed provider and model", () => {
+  const search = JSON.parse(readFileSync("hooks/pi/web-search.json", "utf8"));
+  assert.deepEqual(search, { provider: "openai-codex", model: "gpt-6.1-sol" });
 });
 
 test("Opus is the subscription-backed default and five focused reviewers span Sol, Sonnet, and Terra", () => {
@@ -172,7 +240,7 @@ test("the Orchestrator is always Opus and worker roles keep one fixed model", ()
     () => launchArguments([...orchestrator, "--model=gpt-6-astra"], routes),
     /Model override rejected/,
   );
-  assert.equal(workers.length, 10);
+  assert.equal(workers.length, 11);
   for (const spec of Object.values(routes).flatMap((route) => route.routes)) {
     assert.match(spec, /^(?:claude-bridge|openai-codex)\//u);
   }

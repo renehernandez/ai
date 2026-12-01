@@ -537,8 +537,16 @@ adapter before forwarding the first prompt. The adapter enforces role identity
 and tool policy during work. Reviewers can only read, search and list files.
 Consult planners can read, search, and list files, and use MCP.
 Existing force-push and deletion policies govern supported shell calls.
-MCP is available to nonreview roles through the pinned adapter; unrestricted
-script dispatch and direct agent-creation operations are excluded.
+MCP is available to nonreview roles other than `side` through the pinned
+adapter; unrestricted script dispatch and direct agent-creation operations are
+excluded.
+
+`side` is a managed role that a person's `/side` command starts in a new tab of
+the current Herdr space, outside the runner. It runs the fixed `side` route
+through the same launcher and adapter, reads only inside the worktree, searches
+the web, and has no shell, edits, or MCP. Its terminal carries `ax.role=side`
+and no `ax.workflow` label, so the runner, its watcher, and `cleanup` never
+treat it as a worker, and the runner never launches it.
 
 These controls govern managed launches and tools. They are not an operating
 system sandbox, and direct unmanaged Pi sessions do not acquire these guarantees.

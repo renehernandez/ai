@@ -7,7 +7,7 @@ import {
   renderHookRegistrationDocument,
 } from "../../scripts/ax/hook-registration.ts";
 
-test("RED hook-registration: MCP and Pi runtime configuration, including the herdr-core and Herdr app allow-lists with fail-closed dynamic executables, interactive-only launcher with its saved project-trust decision and the Herdr space entrypoints that start it, herdr-core workflow watcher, in-process wake-request delivery, installed profile route table and its per-profile sources, generated and stale herdr-core templates, orchestrator write, git, dependency, nested MCP, read-only reviewer, no-shell consult planner, and plans-only author tool policies, agent shell discipline, and pinned package configs, are not hook targets", () => {
+test("RED hook-registration: MCP and Pi runtime configuration, including the herdr-core and Herdr app allow-lists with fail-closed dynamic executables, interactive-only launcher with its saved project-trust decision and the Herdr space entrypoints that start it, herdr-core workflow watcher, in-process wake-request delivery, installed profile route table and its per-profile sources, generated and stale herdr-core templates, orchestrator write, git, dependency, nested MCP, read-only reviewer, no-shell consult planner, and plans-only author tool policies, the `/side` command and its read-only side role with worktree-only reads resolved as Pi's tools resolve them and its web search config, agent shell discipline, and pinned package configs, are not hook targets", () => {
   for (const target of ["claude", "codex"] as const)
     for (const path of [
       ".agents/hooks/pi/routes.json",
@@ -20,6 +20,9 @@ test("RED hook-registration: MCP and Pi runtime configuration, including the her
       ".config/herdr-app/mods/projects-edit/main.js",
       ".agents/hooks/pi/policy.ts",
       ".agents/hooks/pi/wake.ts",
+      ".agents/hooks/pi/side.ts",
+      ".agents/hooks/pi/web-search.json",
+      ".pi/agent/web-search.json",
       ".local/state/ax/wake/t8/session.json",
       ".local/state/ax/wake/t8/wf1.json",
       ".agents/skills/herdr-orchestration/scripts/watch.ts",

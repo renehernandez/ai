@@ -176,6 +176,7 @@ test("only a ticked role in a herdr-core terminal listens, delivering a tick dir
       sendUserMessage: (content: string, options: unknown) => {
         sent.push([content, options]);
       },
+      registerCommand: () => {},
     } as never);
     try {
       handlers.get("session_start")?.(
