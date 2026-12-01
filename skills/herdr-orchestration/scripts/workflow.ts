@@ -1318,15 +1318,12 @@ export async function adopt(
 // Relaunches a worker whose assignment was established undelivered, or an unresolved conflict, in one fresh session.
 export async function retryLaunch(
   path: string,
-  input: { worker: string; agentId: string; authorizationSource?: string },
+  input: { worker: string; agentId?: string; authorizationSource?: string },
   transport: Transport = herdr,
   worktree: WorktreeReader = readWorktree,
   now = Date.now,
 ) {
-  requireThat(
-    nonempty(input.worker) && nonempty(input.agentId),
-    "retry-launch needs the worker name and its recorded agent ID",
-  );
+  requireThat(nonempty(input.worker), "retry-launch needs the worker name");
   const state = await readState(path);
   requireOrchestration(state);
   requireThat(!state.finished, "Workflow already finished");
@@ -1334,19 +1331,36 @@ export async function retryLaunch(
   requireThat(entry, `Unknown worker ${input.worker}`);
   const { worker, role, kind } = entry;
   const conflict = worker.status === "conflict";
+  // A degraded or failed review already ended; it needs no delivery verdict before its relaunch.
+  const ended =
+    kind === "review" &&
+    (worker.status === "degraded" || worker.status === "failed");
+  // Only an ended review whose launch returned no identity is relaunched without an agent ID, and only on the user's word after `hc ls` inspection.
+  const anonymous = ended && !worker.agentId;
   requireThat(
-    worker.agentId === input.agentId &&
-      (worker.status === "ambiguous" ||
+    anonymous
+      ? !input.agentId && nonempty(input.authorizationSource)
+      : nonempty(input.agentId),
+    "retry-launch needs the worker's recorded agent ID; a degraded review with no recorded identity needs an authorizationSource carrying the user's statement instead",
+  );
+  requireThat(
+    worker.agentId === (input.agentId || undefined) &&
+      (ended ||
+        worker.status === "ambiguous" ||
         worker.status === "undelivered" ||
         (conflict && worker.conflictReports?.length === 0)),
-    "retry-launch needs the recorded ambiguous or undelivered attempt, or a quiet conflict with no report at the worktree head",
+    "retry-launch needs the recorded ambiguous, undelivered, or degraded review attempt, or a quiet conflict with no report at the worktree head",
+  );
+  requireThat(
+    !ended || !state.decisions[input.worker.split(":")[0] as Phase],
+    "The review round is already triaged; a degraded reviewer is retried only before triage",
   );
   requireThat(
     !(conflict || worker.attempts?.length) ||
       nonempty(input.authorizationSource),
     "The automatic retry is spent or a conflict is open; retry-launch needs an authorizationSource carrying the user's statement",
   );
-  if (!conflict) {
+  if (!conflict && !ended) {
     // Re-run the evaluator on the old session immediately before reserving its replacement.
     await settleDelivery(path, state, input.worker, transport, now());
     const settled = locator(input.worker)(await readState(path));
@@ -1365,8 +1379,10 @@ export async function retryLaunch(
   await locked(path, (current) => {
     const target = locator(input.worker)(current);
     requireThat(
-      target.agentId === input.agentId &&
-        target.status === (conflict ? "conflict" : "undelivered") &&
+      target.agentId === (input.agentId || undefined) &&
+        (ended
+          ? target.status === worker.status
+          : target.status === (conflict ? "conflict" : "undelivered")) &&
         !workers(current).some(
           (item) =>
             item.name !== input.worker && item.worker.status === "conflict",
@@ -1377,7 +1393,7 @@ export async function retryLaunch(
       if (item.status === "conflict") item.status = "superseded";
     supersede(
       target,
-      conflict ? "superseded" : "undelivered",
+      conflict ? "superseded" : ended ? worker.status : "undelivered",
       undefined,
       input.authorizationSource,
     );

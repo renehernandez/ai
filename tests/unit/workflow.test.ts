@@ -1102,7 +1102,7 @@ test("parallel phase callers reserve each reviewer only once", async () => {
   );
 });
 
-test("reviewer launch and response failures become degraded evidence without retry", async () => {
+test("RED pi-workflow: a degraded reviewer stops for the user instead of an inline fallback assessment", async () => {
   const f = await fixture();
   await dispatchFixtureReview(
     f.path,
@@ -1112,29 +1112,79 @@ test("reviewer launch and response failures become degraded evidence without ret
       return f.transport(args, timeout, env);
     },
   );
-  assert.ok(
-    Object.values((await f.read()).rounds.planning?.reviews ?? {}).every(
-      (review) => review.status === "degraded",
-    ),
-  );
   const degraded = await f.read();
-  await transition(f.path, "triage", {
-    phase: "planning",
-    decisions: [],
-    assessments: [
-      fallbackAssessment(degraded, "planning", "review-correctness"),
-      fallbackAssessment(degraded, "planning", "review-quality"),
-      fallbackAssessment(degraded, "planning", "review-architecture"),
-      fallbackAssessment(degraded, "planning", "review-simplification"),
-      fallbackAssessment(degraded, "planning", "review-contract"),
-    ],
-  });
-  await handoff(
+  assert.deepEqual(statuses(degraded), Array(5).fill("degraded"));
+  // A launch with no returned identity gets no automatic retry.
+  const stopped = await f.step(f.transport);
+  assert.equal(actionOf(stopped), "awaiting-user");
+  await assert.rejects(
+    transition(f.path, "triage", {
+      phase: "planning",
+      decisions: [],
+      assessments: [
+        fallbackAssessment(degraded, "planning", "review-correctness"),
+      ],
+    }),
+    /no fallback assessments.*`retry-launch`.*`waiver`/,
+  );
+  await assert.rejects(
+    transition(f.path, "triage", { phase: "planning", decisions: [] }),
+    /degraded; `retry-launch` it or record an exact `waiver`/,
+  );
+  await assert.rejects(
+    retryLaunch(f.path, { worker: "planning:review-correctness" }, f.transport),
+    /authorizationSource/,
+  );
+  await retryLaunch(
     f.path,
-    { briefPath: f.artifactPath, planResolution: "Fallback review complete." },
+    {
+      worker: "planning:review-correctness",
+      authorizationSource: "User: retry the correctness reviewer.",
+    },
     f.transport,
   );
-  assert.equal(f.calls.filter((args) => args[0] === "run").length, 1);
+  assert.equal(
+    (await f.read()).rounds.planning?.reviews["review-correctness"].status,
+    "running",
+  );
+  await f.step(f.transport);
+  const retried = await f.read();
+  assert.equal(
+    retried.rounds.planning?.reviews["review-correctness"].status,
+    "complete",
+  );
+  const target = retried.rounds.planning?.fingerprint;
+  assert.ok(target);
+  await transition(f.path, "waiver", {
+    phase: "planning",
+    target,
+    requestedAction: "triage",
+    failedGates: [
+      "review-quality:review-evidence",
+      "review-architecture:review-evidence",
+      "review-simplification:review-evidence",
+      "review-contract:review-evidence",
+    ],
+    reason: "User: proceed without the four missing reviewers.",
+  });
+  assert.equal(actionOf(await f.step(f.transport)), "triage");
+  await transition(f.path, "triage", { phase: "planning", decisions: [] });
+  await assert.rejects(
+    retryLaunch(
+      f.path,
+      {
+        worker: "planning:review-quality",
+        authorizationSource: "User: retry quality after all.",
+      },
+      f.transport,
+    ),
+    /already triaged/,
+  );
+  await handoff(
+    f.path,
+    { briefPath: f.artifactPath, planResolution: "Missing reviewers waived." },
+    f.transport,
+  );
 
   const g = await fixture();
   await dispatchFixtureReview(
@@ -1146,38 +1196,55 @@ test("reviewer launch and response failures become degraded evidence without ret
   const unreadable: Transport = async (args, timeout, env) =>
     args[0] === sessionCommand ? "" : g.transport(args, timeout, env);
   await g.step(unreadable);
-  assert.ok(
-    Object.values((await g.read()).rounds.planning?.reviews ?? {}).every(
-      (review) => review.status === "running",
+  assert.deepEqual(statuses(await g.read()), Array(5).fill("running"));
+  const timedOut = await g.step(unreadable, undefined, later(601_000));
+  assert.deepEqual(statuses(await g.read()), Array(5).fill("degraded"));
+  // A degraded reviewer with a known session is retried once without asking.
+  assert.equal(actionOf(timedOut), "retry-launch");
+  const roles = Object.keys((await g.read()).rounds.planning?.reviews ?? {});
+  for (const role of roles)
+    await retryLaunch(
+      g.path,
+      {
+        worker: `planning:${role}`,
+        agentId: (await g.read()).rounds.planning?.reviews[role].agentId,
+      },
+      g.transport,
+    );
+  assert.deepEqual(statuses(await g.read()), Array(5).fill("running"));
+  const again = await g.step(unreadable, undefined, later(1_202_000));
+  assert.deepEqual(statuses(await g.read()), Array(5).fill("degraded"));
+  assert.equal(actionOf(again), "awaiting-user");
+  const spent = (await g.read()).rounds.planning?.reviews["review-quality"];
+  await assert.rejects(
+    retryLaunch(
+      g.path,
+      { worker: "planning:review-quality", agentId: spent?.agentId },
+      g.transport,
     ),
-  );
-  await g.step(unreadable, undefined, later(601_000));
-  assert.ok(
-    Object.values((await g.read()).rounds.planning?.reviews ?? {}).every(
-      (review) => review.status === "degraded",
-    ),
+    /automatic retry is spent/,
   );
   await assert.rejects(
     handoff(
       g.path,
-      { briefPath: g.artifactPath, planResolution: "No fallback assessment" },
+      { briefPath: g.artifactPath, planResolution: "Nothing covers them." },
       g.transport,
     ),
-    /fallback assessment/,
+    /triage|waiver/,
   );
-  const incomplete = fallbackAssessment(
-    await g.read(),
-    "planning",
-    "review-correctness",
-  );
-  delete incomplete.outcomes["implementation-readiness"];
-  await assert.rejects(
-    transition(g.path, "triage", {
-      phase: "planning",
-      decisions: [],
-      assessments: [incomplete],
-    }),
-    /complete per-lens owner fallback assessment/,
+  // A state triaged with an inline assessment before this change still settles.
+  const legacy = await g.read();
+  legacy.assessments = {
+    planning: roles.map((role) =>
+      fallbackAssessment(legacy, "planning", role as never),
+    ),
+  };
+  legacy.decisions = { ...legacy.decisions, planning: [] };
+  await writeFile(g.path, JSON.stringify(legacy));
+  await handoff(
+    g.path,
+    { briefPath: g.artifactPath, planResolution: "Legacy assessment." },
+    g.transport,
   );
 });
 
@@ -1385,7 +1452,7 @@ test("RED pi-workflow: an ambiguous send is decided only by delivery evidence an
   assert.equal(sends(g, lost), 0);
 });
 
-test("RED pi-workflow: a released reviewer that never began is retried once, then degraded with reduced independence", async () => {
+test("RED pi-workflow: a released reviewer that never began is retried once, then degraded reviewers stop for the user", async () => {
   const f = await fixture();
   await dispatchFixtureReview(
     f.path,
@@ -1439,10 +1506,11 @@ test("RED pi-workflow: a released reviewer that never began is retried once, the
     "degraded",
     "degraded",
   ]);
-  assert.equal(actionOf(second), "triage");
+  // The undelivered retry spent the automatic retry, so the degraded reviewers stop for the user.
+  assert.equal(actionOf(second), "awaiting-user");
   assert.match(
-    second.result === "changed" ? second.next.detail : "",
-    /reduced independence/,
+    second.result === "awaiting-user" ? second.gate : "",
+    /planning:review-correctness, .*degraded with its automatic retry spent.*`retry-launch`.*`waiver`/,
   );
   assert.ok(second.recorded.every((line) => /reduced independence/.test(line)));
   // One automatic retry per reviewer, never a third session.
@@ -3743,7 +3811,10 @@ test("RED pi-workflow: ticks never start another review round or repair batch an
     () => Date.now() + 601_000,
   );
   assert.equal(timedOut.recorded.length, 5);
-  assert.equal(timedOut.result === "changed" && timedOut.next.action, "triage");
+  assert.equal(
+    timedOut.result === "changed" && timedOut.next.action,
+    "retry-launch",
+  );
   assert.equal(runs(f), launches);
   assert.equal(f.calls.filter((args) => args[0] === "kill").length, 5);
   const degraded = await f.read();
@@ -3759,7 +3830,7 @@ test("RED pi-workflow: ticks never start another review round or repair batch an
       { briefPath: f.artifactPath, planResolution: "No fallback." },
       f.transport,
     ),
-    /fallback assessment/,
+    /exact scoped waiver of its review-evidence gate/,
   );
   await f.step();
   assert.equal(runs(f), launches);
@@ -3952,7 +4023,7 @@ test("GREEN pi-workflow: runner actions print one compact line and status stays 
   assert.equal(triaged.trimEnd().split("\n").length, 1);
   assert.deepEqual(JSON.parse(triaged), {
     action: "triage",
-    recorded: ["decisions", "assessments"],
+    recorded: ["decisions"],
     ids: {},
     result: "awaiting-user",
     gate: gates.acceptance,

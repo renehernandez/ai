@@ -63,9 +63,9 @@ or the `ax-orchestrator` herdr-core template.
 The launcher refuses any other model or thinking, and the route stays fixed
 for the session. Templates exist for people only; the runner
 never starts one.
-Unavailable reviewer models and incomplete reviewer responses are degraded evidence, never passing reviews. The orchestrator records a complete
-inline fallback assessment for that review group's assigned lenses before
-advancing. Uncertain implementer launch, missing session identity, corrupt state,
+Unavailable reviewer models and incomplete reviewer responses are degraded evidence, never passing reviews. The orchestrator never assesses a
+missing reviewer's lenses itself; after the reviewer's one automatic retry,
+the workflow stops for the user. Uncertain implementer launch, missing session identity, corrupt state,
 snapshot failure, or ownership-transfer failure remains a hard blocker.
 
 Each review round uses five fresh reviewer sessions on two model families, all
@@ -213,9 +213,17 @@ worktree branch, head, and uncommitted files to equal the baseline recorded at
 the original reservation. Ticks never dispatch. A spent retry stops at
 `awaiting-user`; each further `retry-launch` needs an `authorizationSource`
 carrying the user's statement. A reviewer whose retry is also undelivered, or
-whose report is degraded, is degraded evidence. `nextStep`, the tick line,
-and the triage requirement name its reduced independence, and the
-orchestrator reports that to the user in the same turn.
+whose report is degraded, is degraded evidence, and the tick line names its
+reduced independence. Each reviewer has one automatic retry in total,
+whatever the cause: a degraded or failed reviewer with a recorded session and
+no earlier attempt makes `nextStep` return `retry-launch`, which relaunches
+it in the same round with the same lens assignment and artifact snapshot.
+Once that retry is spent, or when the launch returned no identity, `nextStep`
+stops at `awaiting-user` before triage. The orchestrator tells the user which
+lenses lack independent evidence. The user then chooses a `retry-launch` with
+an `authorizationSource`, or an exact `waiver` of each
+`<role>:review-evidence` gate with `requestedAction` `triage`. A degraded
+reviewer is retried only before its round is triaged.
 
 The replacement alone owns the worktree; every earlier attempt stays in the
 worker's attempt history. Until the workflow finishes, each tick checks
@@ -340,12 +348,11 @@ Thermonuclear review is the architecture reviewer's code-quality-review depth, n
 Bind reports to the inspected source and base. Require a complete nonempty
 report from every model when available. A reviewer timeout, provider error,
 malformed report, truncated response, or unavailable reviewer records degraded
-evidence; it never becomes a pass. Only established non-delivery earns a
-reviewer its one fresh retry. The
-orchestrator must assess every missing assigned lens inline and record
-one structured outcome per lens,
-and resolve every fallback finding before advancing. Incomplete lens coverage
-is rejected. A valid `blocked` outcome remains unresolved until repaired, answered,
+evidence; it never becomes a pass. Each reviewer gets one automatic fresh
+retry. The orchestrator never assesses a missing lens inline: degraded
+evidence stops for the user until an authorized `retry-launch` completes the
+reviewer or an exact scoped waiver covers its review-evidence gate. `triage`
+refuses fallback assessments. Incomplete lens coverage is rejected. A valid `blocked` outcome remains unresolved until repaired, answered,
 or covered by an exact scoped user waiver. Never treat an exit code alone as
 review evidence.
 
@@ -408,7 +415,7 @@ Consults are advisory and create no gates. A tick records a valid envelope as
 malformed envelope, fingerprint mismatch, timeout, or provider error records
 `degraded (advice unavailable)`; the orchestrator reports it to the user in the
 same turn. Running consults never block `review`, `handoff`, or `repair`, and
-never require triage, fallback assessment, or a waiver. When only consults are
+never require triage or a waiver. When only consults are
 in flight, `nextStep` names the ready phase step and lists them as
 `consulting`. They still count as monitored work: the watcher stays live
 until each is recorded, and `finish` and `cleanup` refuse while one runs.
@@ -565,11 +572,11 @@ is the only full-state read.
 | `author` | `briefPath`; optional `author` (`default` or `deep`) and `riskFlags` (distinct values from `migration`, `cross-component-contract`, `rehearsal`). Launches one fresh plan author and returns; `tick` records its plan report. Refuses on a finished workflow, a state without author routes, after handoff, while an author or implementer is in flight, or before the current planning round is triaged. |
 | `consult` | `briefPath` and optional `planners` (`consult-primary`, `consult-secondary`; default both, distinct, nonempty). Launches one fresh planner per name and returns; advice is recorded by `tick` and never gates. Refuses on a finished workflow, a state without planner routes, or a current consult with a planner not yet `complete` or `degraded`. |
 | `tick` | No input. Records completions and one hosted probe, starts, keeps, or stops the watcher, and returns the compact result. |
-| `triage` | `phase`, `decisions` containing each finding's `id`, `action` (fix/dismiss/question) and `reason`; for each degraded reviewer, `assessments` with its `role` and complete per-lens `outcomes` using the review outcome shape. |
+| `triage` | `phase`, `decisions` containing each finding's `id`, `action` (fix/dismiss/question) and `reason`. Refuses `assessments`, and refuses while a degraded or failed reviewer has no waiver of its `<role>:review-evidence` gate. |
 | `waiver` | `phase`, exact current `target`, exact `requestedAction`, nonempty `failedGates`, and `reason`. Records failed evidence without granting the action itself. |
 | `handoff` | `briefPath`, `planResolution`; launches the fresh implementer and returns. |
 | `adopt` | `worker` (`handoff`, `implementation-repair`, or `hosted-repair`), its recorded `agentId` (the terminal address), expected `branch` and full `head`, and an `authorizationSource` when both conflicted sessions reported the head. Records a verified report from a failed, ambiguous, undelivered, or conflicted attempt. |
-| `retry-launch` | `worker` (a name from `status`, such as `handoff` or `planning:review-contract`), its recorded `agentId`, and an `authorizationSource` once the automatic retry is spent or for a conflict with no matching report. Relaunches established non-delivery in one fresh session. |
+| `retry-launch` | `worker` (a name from `status`, such as `handoff` or `planning:review-contract`), its recorded `agentId`, and an `authorizationSource` once the automatic retry is spent or for a conflict with no matching report. Relaunches established non-delivery, or a degraded or failed reviewer before triage, in one fresh session. A degraded reviewer whose launch returned no identity omits `agentId` and needs an `authorizationSource`. |
 | `retry-handoff` | Exact `previousAgentId`, immutable authorization source, target `branch` and `head`, exact porcelain `dirtyStatus`, and `noWritesEvidence`. Recovers only an inactive known wrong-cwd implementation handoff with unused implementation/review phases. |
 | `repair` | `phase` (implementation/hosted) and `stage`. `start` needs `briefPath` and launches one fresh implementer for the current round or hosted batch; a hosted `start` with a new `targetBase` reconciles a moved base. `complete` needs the exact verified `head` from the tick-recorded repair report and named `verification`. |
 | `publication` | Observed `artifactUrl`, `head`, exact `targetBase` SHA, optional policy-required `reviewer`, `ready: true`, `evidence`, and the unchanged policy-source fingerprint. When a hosted gate is required, also the Finish `probeCommand` argv and optional `deadlineMs`. After a hosted repair's clean local round, the same action records the republication of that head. |
@@ -656,8 +663,9 @@ private read-only snapshots beside its state. Launch prompts carry snapshot path
 and digests instead of full documents. Preserve these snapshots with the task;
 editing an original document does not change an already-dispatched assignment.
 
-Continue past degraded reviewer evidence only after a complete per-required-lens
-owner fallback assessment or an exact scoped waiver. Failed, timed-out,
+Continue past degraded reviewer evidence only after an authorized retry
+completes the reviewer or an exact scoped waiver covers its review-evidence
+gate; an assessment recorded by an earlier runner still counts. Failed, timed-out,
 awaiting-user, waiting, and missing hosted gates remain explicit failed evidence
 that can receive an exact-action waiver; no waiver changes their recorded status
 to passed. Terminal owners consume the gate disposition against the current

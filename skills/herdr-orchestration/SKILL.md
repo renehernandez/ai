@@ -53,3 +53,7 @@ The contract's runner interface lists every action and its input. When a
 worker's assignment delivery is ambiguous, undelivered, or in conflict, or a
 worker failed after reporting, take the action the `awaiting-user` gate names
 (`tick`, `adopt`, or `retry-launch`). Never edit or replace state.
+
+You never assess a missing review lens yourself. A degraded reviewer gets one
+automatic `retry-launch`; after that, tell the user which lenses lack
+independent evidence and wait for their authorized retry or exact waiver.

@@ -753,6 +753,16 @@ function openQuestions(
       !waiverFor(state, phase, requestedAction, decision.id),
   );
 }
+// Degraded or failed reviewers whose missing evidence has no waiver; each blocks triage.
+function unwaivedDegraded(state: Workflow, phase: Phase) {
+  return reviewRoles[phase].filter((role) => {
+    const status = state.rounds[phase]?.reviews[role].status;
+    return (
+      (status === "degraded" || status === "failed") &&
+      !waiverFor(state, phase, undefined, `${role}:review-evidence`)
+    );
+  });
+}
 export function pendingFixes(
   state: Workflow,
   phase: Phase | "hosted",
@@ -782,6 +792,8 @@ export const gates = {
     `${name} failed; \`adopt\` its session's verified report, or \`retry-handoff\` a verified no-write misroute, after inspecting the saved error`,
   ambiguous: (name: string, implementer: boolean) =>
     `${name} assignment delivery is ambiguous past the reviewer timeout; run \`tick\` for new evidence, ${implementer ? "`adopt` its verified report, " : ""}or \`retry-launch\` once non-delivery is established`,
+  degradedReview: (names: string) =>
+    `${names} degraded with its automatic retry spent or unavailable, so their lenses have no independent evidence; tell the user which lenses are missing, then \`retry-launch\` each with an authorizationSource carrying the user's statement, or record the user's exact \`waiver\` of each review-evidence gate with requestedAction \`triage\``,
   spent: (name: string) =>
     `${name} was not delivered after its automatic retry; \`retry-launch\` needs an authorizationSource carrying the user's statement`,
   conflict: (name: string, reports: string[]) =>
@@ -856,13 +868,24 @@ function phaseStep(state: Workflow): Step {
   const awaiting = (gate: string): Step => ({ result: "awaiting-user", gate });
   const reviewed = (phase: Phase, requestedAction: string) => {
     if (!state.decisions[phase]) {
-      const degraded = reviewRoles[phase].filter(
-        (role) => state.rounds[phase]?.reviews[role].status === "degraded",
-      );
-      return changed(
-        "triage",
-        `Triage the ${phase} review round${degraded.length ? `; ${degraded.join(", ")} degraded with reduced independence: record the inline fallback assessment and report the reduced independence to the user this turn` : ""}`,
-      );
+      // A degraded reviewer with a known session gets one automatic fresh retry, then stops for the user unless its evidence gate is waived.
+      const missing = unwaivedDegraded(state, phase);
+      const retry = missing.find((role) => {
+        const review = roundOf(state, phase).reviews[role];
+        return review.agentId && !review.attempts?.length;
+      });
+      if (retry)
+        return changed(
+          "retry-launch",
+          `Relaunch ${phase}:${retry} once in a fresh session; its review degraded`,
+        );
+      if (missing.length)
+        return awaiting(
+          gates.degradedReview(
+            missing.map((role) => `${phase}:${role}`).join(", "),
+          ),
+        );
+      return changed("triage", `Triage the ${phase} review round`);
     }
     if (openQuestions(state, phase, requestedAction).length)
       return awaiting(gates.questions(phase));
@@ -1343,8 +1366,8 @@ export function settled(
           (item) =>
             item.role === role &&
             validOutcomes(item.outcomes, assignedLenses(state, phase, role)),
-        ) || waiverFor(state, phase, requestedAction, gate),
-        `${role} degraded evidence needs a complete per-lens owner fallback assessment or exact scoped waiver`,
+        ) || waiverFor(state, phase, undefined, gate),
+        `${role} degraded evidence needs an exact scoped waiver of its review-evidence gate`,
       );
     }
   }
@@ -1631,33 +1654,18 @@ export async function transition(path: string, action: string, input: Input) {
             : state.repairs.hosted),
         "Triage is already consumed by the next phase",
       );
-      let assessments: FallbackAssessment[] = [];
+      requireThat(
+        input.assessments === undefined,
+        "Triage takes no fallback assessments; a degraded reviewer needs `retry-launch` or an exact `waiver` of its review-evidence gate",
+      );
       if (phase !== "hosted") {
-        const degradedRoles = reviewRoles[phase].filter((role) => {
-          const status = roundOf(state, phase).reviews[role].status;
-          return status === "degraded" || status === "failed";
-        });
-        assessments = input.assessments ?? [];
+        const missing = unwaivedDegraded(state, phase);
         requireThat(
-          new Set(assessments.map((item) => item.role)).size ===
-            assessments.length &&
-            assessments.every(
-              (item) =>
-                degradedRoles.includes(item.role) &&
-                validOutcomes(
-                  item.outcomes,
-                  assignedLenses(state, phase, item.role),
-                ),
-            ) &&
-            degradedRoles.every(
-              (role) =>
-                assessments.some((item) => item.role === role) ||
-                waiverFor(state, phase, undefined, `${role}:review-evidence`),
-            ),
-          "Every degraded reviewer needs one complete per-lens owner fallback assessment or exact scoped waiver, and its reduced independence is reported to the user",
+          !missing.length,
+          `${missing.join(", ")} degraded; \`retry-launch\` it or record an exact \`waiver\` of its review-evidence gate before triage`,
         );
       }
-      const ids = reviewGates(state, phase, assessments).filter(
+      const ids = reviewGates(state, phase, []).filter(
         (id) => !id.endsWith(":review-evidence"),
       );
       requireThat(
@@ -1674,10 +1682,6 @@ export async function transition(path: string, action: string, input: Input) {
         "Every finding needs one explicit decision and reason",
       );
       state.decisions[phase] = input.decisions;
-      if (phase !== "hosted") {
-        state.assessments ??= {};
-        state.assessments[phase] = assessments;
-      }
     } else if (action === "waiver") {
       const phase = input.phase === "hosted" ? "hosted" : phaseOf(input.phase);
       const target = currentTarget(state, phase);
