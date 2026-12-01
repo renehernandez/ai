@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -12,8 +13,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import enforcement from "../../hooks/pi/enforcement.ts";
 import {
   encodeSideQuestion,
@@ -1293,6 +1295,9 @@ test("RED charter-gate: side reads stay inside the worktree after following syml
       ["read", { path: "src/../src/a.ts" }],
       ["read", { path: "src/not-yet.ts" }],
       ["read", { path: "inner/a.ts" }],
+      ["read", { path: "@src/a.ts" }],
+      ["read", { path: `file://${tree}/src/a.ts` }],
+      ["read", { path: `@file://${tree}/src/a.ts` }],
       ["ls", {}],
       ["ls", { path: "." }],
       ["ls", { path: tree }],
@@ -1310,6 +1315,17 @@ test("RED charter-gate: side reads stay inside the worktree after following syml
       ["read", { path: "~" }],
       ["read", { path: "../outside/secret" }],
       ["read", { path: "escape/secret" }],
+      // Pi strips a leading `@` and reads `file://` URLs before resolving.
+      ["read", { path: "@/etc/hosts" }],
+      ["read", { path: "@~/x" }],
+      ["read", { path: "@~" }],
+      ["read", { path: "file:///etc/hosts" }],
+      ["read", { path: `file://${tree}/../outside/secret` }],
+      ["read", { path: `file://${tree}/escape/secret` }],
+      ["read", { path: "file://host/etc/hosts" }],
+      ["ls", { path: "@.." }],
+      ["grep", { pattern: "x", path: "@/etc" }],
+      ["find", { pattern: "*", path: "file:///etc" }],
       ["ls", { path: "escape" }],
       ["ls", { path: ".." }],
       ["grep", { pattern: "x", path: "/etc" }],
@@ -1320,12 +1336,89 @@ test("RED charter-gate: side reads stay inside the worktree after following syml
       ["find", { pattern: "src/../../outside/*" }],
       ["find", { pattern: "/tmp/*" }],
       ["find", { pattern: "~/x" }],
+      ["find", { pattern: "@/etc/*" }],
+      ["find", { pattern: "file:///etc/*" }],
+      ["grep", { pattern: "x", glob: "@~/x" }],
     ] as const)
       assert.match(
         toolDenial("side", name, { ...input }, tree) ?? "",
         /^Side policy: /u,
         `${name} ${JSON.stringify(input)}`,
       );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The installed Pi on PATH, when present, so the policy can be compared with the resolver Pi's tools use.
+function installedPiPackage(): string | undefined {
+  for (const directory of (process.env.PATH ?? "").split(":")) {
+    const bin = join(directory, "pi");
+    if (!directory || !existsSync(bin)) continue;
+    for (let dir = dirname(realpathSync(bin)); ; dir = dirname(dir)) {
+      const manifest = join(dir, "package.json");
+      if (
+        existsSync(manifest) &&
+        JSON.parse(readFileSync(manifest, "utf8")).name ===
+          "@earendil-works/pi-coding-agent"
+      )
+        return dir;
+      if (dirname(dir) === dir) break;
+    }
+  }
+  return undefined;
+}
+
+test("side read policy allows exactly the paths Pi's own resolver keeps inside the worktree", async (t) => {
+  const pkg = installedPiPackage();
+  const utils = pkg && join(pkg, "dist/core/tools/path-utils.js");
+  if (!utils || !existsSync(utils)) {
+    t.skip("no installed Pi on PATH");
+    return;
+  }
+  const { resolveReadPath, resolveToCwd } = (await import(
+    pathToFileURL(utils).href
+  )) as {
+    resolveReadPath(path: string, cwd: string): string;
+    resolveToCwd(path: string, cwd: string): string;
+  };
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "ax-side-pi-")));
+  const tree = join(root, "tree");
+  mkdirSync(join(tree, "src"), { recursive: true });
+  mkdirSync(join(root, "outside"));
+  writeFileSync(join(tree, "src/a.ts"), "a");
+  writeFileSync(join(root, "outside/secret"), "s");
+  symlinkSync(join(root, "outside"), join(tree, "escape"));
+  try {
+    for (const path of [
+      "src/a.ts",
+      "@src/a.ts",
+      "@/etc/hosts",
+      "@~/x",
+      "~",
+      "file:///etc/hosts",
+      `file://${tree}/src/a.ts`,
+      `file://${tree}/../outside/secret`,
+      `@file://${tree}/escape/secret`,
+      "src/a\u00a0b.ts",
+      "@escape/secret",
+      "../outside/secret",
+    ])
+      for (const name of ["read", "ls", "grep", "find"]) {
+        const resolved =
+          name === "read"
+            ? resolveReadPath(path, tree)
+            : resolveToCwd(path, tree);
+        let real = resolved;
+        while (!existsSync(real)) real = dirname(real);
+        real = join(realpathSync(real), resolved.slice(real.length));
+        const inside = real === tree || real.startsWith(`${tree}/`);
+        assert.equal(
+          toolDenial("side", name, { path, pattern: "x" }, tree) === undefined,
+          inside,
+          `${name} ${path} -> ${real}`,
+        );
+      }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -1500,8 +1593,10 @@ function driveSideAdapter(
   writeFileSync(
     driver,
     `import enforcement from ${JSON.stringify(join(f.root, "hooks/pi/enforcement.ts"))};
-const handlers = new Map();
 const events = [];
+// Pi's /reload constructs the adapter again in the same process.
+const load = () => {
+const handlers = new Map();
 enforcement({
   on: (name, handler) => handlers.set(name, handler),
   getThinkingLevel: () => "medium",
@@ -1511,11 +1606,16 @@ enforcement({
   registerCommand: (name) => events.push("command:" + name),
   exec: async () => ({ code: 1, stdout: "", stderr: "" }),
 });
+return handlers;
+};
+const handlers = load();
 const ctx = { cwd: process.cwd(), model: { provider: "claude-bridge", id: ${JSON.stringify(model)} } };
 handlers.get("session_start")({}, ctx);
 events.push("handshake-written");
 setImmediate(() => {
   handlers.get("session_start")({}, ctx);
+  events.push("reload");
+  load().get("session_start")({}, ctx);
   setImmediate(() => process.stdout.write(JSON.stringify(events)));
 });
 `,
@@ -1552,13 +1652,17 @@ test("the side adapter registers /side, sends the question as the first prompt o
     assert.equal(ok.status, 0, ok.stderr);
     assert.equal(
       ok.output[3],
-      `${JSON.stringify({ ready: true, nonce: "n1" })}\n`.repeat(2),
+      `${JSON.stringify({ ready: true, nonce: "n1" })}\n`.repeat(3),
     );
+    // A second session_start and a /reload never resend the question.
     assert.deepEqual(JSON.parse(ok.stdout), [
       "command:side",
       "tools:read,grep,find,ls,web_search",
       "handshake-written",
       ["prompt", question, null],
+      "tools:read,grep,find,ls,web_search",
+      "reload",
+      "command:side",
       "tools:read,grep,find,ls,web_search",
     ]);
     const idle = driveSideAdapter(f, "claude-opus-5-5", undefined);

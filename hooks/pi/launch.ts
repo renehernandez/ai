@@ -26,7 +26,7 @@ export const launchPackages = [
   webSearchPackage,
 ];
 // The side session's search backend; the package re-reads it on every search.
-export const webSearchConfig = join(directory, "web-search.json");
+const webSearchConfig = join(directory, "web-search.json");
 // A side question travels as base64 in argv and reaches the adapter, never a shell, as this variable.
 export const sideQuestionVariable = "AX_PI_SIDE_QUESTION";
 const sideQuestionFlag = "--side-question";

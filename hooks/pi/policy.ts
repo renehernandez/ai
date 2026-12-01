@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { findForcePush } from "../block-agent-force-push.ts";
 import { evaluateCommand } from "../block-delete-outside-cwd.ts";
 import {
@@ -457,10 +458,36 @@ function insideGitWorkTree(path: string): boolean {
   }
 }
 
+// Pi's tools normalize Unicode spaces, strip one leading `@`, then expand `~` or a `file://` URL
+// (Pi `resolveToCwd`); the policy resolves the same way so it judges the path the tool opens.
+function piPath(raw: string): string {
+  const path = raw
+    .replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/gu, " ")
+    .replace(/^@/u, "");
+  if (path === "~" || path.startsWith("~/"))
+    return join(homedir(), path.slice(2));
+  return /^file:\/\//u.test(path) ? fileURLToPath(path) : path;
+}
+
 function writeTarget(input: Record<string, unknown>, cwd: string) {
   const raw = input.path ?? input.file_path;
   if (typeof raw !== "string" || raw.length === 0) return undefined;
-  return resolve(cwd, raw.replace(/^~(?=$|\/)/u, homedir()));
+  return resolve(cwd, piPath(raw));
+}
+
+// Pi's `read` retries macOS filename variants when the resolved path is missing (Pi `resolveReadPath`).
+function readVariant(path: string): string {
+  const nfd = path.normalize("NFD");
+  const curly = (value: string) => value.replace(/'/gu, "\u2019");
+  return (
+    [
+      path,
+      path.replace(/ (AM|PM)\./giu, "\u202f$1."),
+      nfd,
+      curly(path),
+      curly(nfd),
+    ].find((candidate) => existsSync(candidate)) ?? path
+  );
 }
 
 // The orchestrator writes only private task files; plans belong to a fresh author and implementation to a fresh implementer.
@@ -483,11 +510,13 @@ function realTarget(path: string): string {
 }
 
 function escapingPattern(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const pattern = value.replace(/^@/u, "");
   return (
-    typeof value === "string" &&
-    (value.startsWith("/") ||
-      value.startsWith("~") ||
-      value.split(/[\\/]/u).includes(".."))
+    pattern.startsWith("/") ||
+    pattern.startsWith("~") ||
+    pattern.startsWith("file:") ||
+    pattern.split(/[\\/]/u).includes("..")
   );
 }
 
@@ -499,14 +528,23 @@ function sideReadDenial(
 ): string | undefined {
   if (!readTools.includes(name)) return undefined;
   const root = realpathSync(cwd);
-  const target = realTarget(writeTarget(input, cwd) ?? root);
+  let path: string | undefined;
+  try {
+    path = writeTarget(input, cwd);
+  } catch (error) {
+    // Pi's tools reject the same malformed `file://` URL.
+    return `Side policy: unreadable path: ${(error as Error).message}`;
+  }
+  const target = realTarget(
+    path && name === "read" ? readVariant(path) : (path ?? root),
+  );
   if (target !== root && !target.startsWith(`${root}${sep}`))
     return `Side policy: ${target} is outside the worktree ${root}; side sessions read only inside it`;
   if (
     (name === "grep" && escapingPattern(input.glob)) ||
     (name === "find" && escapingPattern(input.pattern))
   )
-    return "Side policy: a pattern that is absolute, starts with `~`, or has a `..` segment can leave the worktree";
+    return "Side policy: a pattern that is absolute, starts with `~` or `file:`, or has a `..` segment can leave the worktree";
 }
 
 function authorWriteDenial(

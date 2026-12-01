@@ -54,7 +54,8 @@ for agent shell calls is unchanged.
    focus. The launcher accepts `--side-question` only for `side`, decodes
    it, and hands it to the adapter as `AX_PI_SIDE_QUESTION`; the adapter
    sends it as the first prompt right after it writes the verified
-   handshake, once. A failed handshake or launch never sends it, and it never
+   handshake, once; the adapter clears the variable when it reads it, so a
+   Pi `/reload` never resends the question. A failed handshake or launch never sends it, and it never
    reaches a shell (see the first objective proof).
 5. A failed `tab.new` shows its first error line and opens nothing. A
    successful `tab.new` shows `Opened tab "<name>"`. That notice means the
@@ -104,9 +105,13 @@ every managed role gets.
   other tool, including the package's `url_context`, nested MCP calls, and a
   person's own `!` shell commands.
 - Worktree-only reads: for `side`, a read tool's `path` must resolve, after
-  following symlinks, to the session cwd or a path below it. A missing `path`
-  means the cwd. A `grep` glob or `find` pattern that is absolute, starts
-  with `~`, or has a `..` segment is denied. The worktree boundary is the cwd
+  following symlinks, to the session cwd or a path below it. The policy
+  resolves `path` the way Pi's tools do: Unicode spaces become spaces, one
+  leading `@` is stripped, then `~` or a `file://` URL is expanded, and
+  `read` takes the same macOS filename variants Pi retries; a malformed
+  `file://` URL is denied. A missing `path` means the cwd. A `grep` glob or
+  `find` pattern that, after one leading `@`, is absolute, starts with `~`
+  or `file:`, or has a `..` segment is denied. The worktree boundary is the cwd
   of the session that ran `/side`.
 - Prompt: the side role gets a short `ax-side` section instead of the
   orchestration workflow text. It states the read-only worktree boundary,
@@ -250,8 +255,10 @@ Unit tests, RED then GREEN:
   tools; `edit`, `write`, `bash`, `mcp`, a nested `mcp__server__tool`,
   `url_context`, and a person's `!` command are denied; reads of the cwd, a
   relative path inside it, and an absent `path` pass; reads of an absolute
-  path outside, `~`, a `..` escape, a symlink that leaves the worktree, and an
-  escaping glob or pattern are denied; reviewer, consult, and author tool
+  path outside, `~`, a `..` escape, a symlink that leaves the worktree, an
+  `@`-prefixed or `file://` path outside, and an escaping glob or pattern are
+  denied; when Pi is on `PATH`, the policy allows exactly the paths Pi's own
+  resolver keeps inside the worktree; reviewer, consult, and author tool
   lists and MCP loading are unchanged.
 - Launcher (`tests/unit/pi-enforcement.test.ts`, `pi-routes.test.ts`): the
   side argv holds the fixed route, `--no-extensions`, `--no-session`,

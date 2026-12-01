@@ -6,21 +6,19 @@ import { encodeSideQuestion, parseRoute, readRoutes } from "./launch.ts";
 
 const directory = dirname(fileURLToPath(import.meta.url));
 
-export type Exec = (
-  command: string,
-  args: string[],
-) => Promise<{ stdout: string; stderr: string; code: number }>;
+type ExecResult = { stdout: string; stderr: string; code: number };
+export type Exec = (command: string, args: string[]) => Promise<ExecResult>;
 type Level = "info" | "warning" | "error";
 type CommandContext = {
   cwd: string;
   ui: { notify(message: string, level?: Level): void };
 };
-type SidePi = {
+export type SidePi = {
   exec(
     command: string,
     args: string[],
     options?: { timeout?: number },
-  ): Promise<{ stdout: string; stderr: string; code: number }>;
+  ): Promise<ExecResult>;
   registerCommand(
     name: string,
     options: {
@@ -60,21 +58,32 @@ async function herdrSpace(
   }
 }
 
-function firstErrorLine(stdout: string, stderr: string): string {
+const firstLine = (text: string) =>
+  text
+    .split("\n")
+    .map((line) => line.trim())
+    .find(Boolean);
+
+// herdr-app prints `{ "error": ... }` on failure.
+function jsonError(stdout: string): string | undefined {
   try {
     const error = JSON.parse(stdout)?.error;
-    if (typeof error === "string" && error.trim())
-      return error.trim().split("\n")[0];
-  } catch {}
+    return typeof error === "string" ? firstLine(error) : undefined;
+  } catch {
+    // Output that is not JSON is reported as raw text by the caller.
+    return undefined;
+  }
+}
+
+function firstErrorLine(stdout: string, stderr: string): string {
   return (
-    `${stderr}\n${stdout}`
-      .split("\n")
-      .map((line) => line.trim())
-      .find(Boolean) ?? "herdr-app exited without output"
+    jsonError(stdout) ??
+    firstLine(`${stderr}\n${stdout}`) ??
+    "herdr-app exited without output"
   );
 }
 
-export type SideRequest = {
+type SideRequest = {
   question: string;
   cwd: string;
   terminal: string | undefined;
@@ -98,7 +107,12 @@ export async function openSide(
   let spec: string | undefined;
   try {
     spec = readRoutes(join(hooks, "routes.json")).side?.routes[0];
-  } catch {}
+  } catch (error) {
+    return {
+      level: "error",
+      message: `/side cannot read the installed routes.json: ${firstLine((error as Error).message) ?? "unknown error"}; run \`ax sync\``,
+    };
+  }
   if (!spec)
     return {
       level: "error",

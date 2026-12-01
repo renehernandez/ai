@@ -7,7 +7,7 @@ import {
   toolDenial,
   usesMcp,
 } from "./policy.ts";
-import { registerSide } from "./side.ts";
+import { registerSide, type SidePi } from "./side.ts";
 import { startWake, wakeDirectory, wakeRoot } from "./wake.ts";
 
 type Context = {
@@ -30,7 +30,7 @@ type Pi = {
     content: string,
     options?: { deliverAs?: "steer" | "followUp" },
   ): unknown;
-} & Parameters<typeof registerSide>[0];
+} & SidePi;
 
 // Only the orchestrator, and its planner alias, receives workflow ticks.
 const ticked = (role: string) => role === "orchestrator" || role === "planner";
@@ -65,6 +65,8 @@ export default function enforcement(pi: Pi): void {
   registerSide(pi, contract.role);
   let question =
     contract.role === "side" ? process.env[sideQuestionVariable] : undefined;
+  // Pi's /reload constructs this adapter again in the same process; the question belongs to the first.
+  delete process.env[sideQuestionVariable];
   let wake: ReturnType<typeof startWake> | undefined;
   pi.on("session_start", (_event, ctx) => {
     verify(ctx);

@@ -227,6 +227,20 @@ test("/side refuses without a Herdr terminal or space label and without an insta
     assert.equal(missing.level, "error");
     assert.match(missing.message, /run `ax sync`/u);
     assert.ok(!calls.some((call) => call.command === "herdr-app"));
+    // An unreadable route table names its own error beside the sync hint.
+    writeFileSync(join(hooks, "routes.json"), "{ not json");
+    const broken = await openSide({
+      question: "q",
+      cwd: "/w",
+      terminal: "t8",
+      exec,
+      used: new Map(),
+      hooks,
+    });
+    assert.equal(broken.level, "error");
+    assert.match(broken.message, /routes\.json: .*JSON.*; run `ax sync`/u);
+    assert.ok(!broken.message.includes("\n"));
+    assert.ok(!calls.some((call) => call.command === "herdr-app"));
   } finally {
     rmSync(hooks, { recursive: true, force: true });
   }
