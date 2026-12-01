@@ -122,6 +122,20 @@ test("Opus is the subscription-backed default and five focused reviewers span So
   assert.equal(env.CLAUDE_CODE_USE_BEDROCK, undefined);
 });
 
+test("plan authors have purpose names: Opus writes by default and Fable is the deep author", () => {
+  for (const table of ["personal", "work"]) {
+    const profile = readRoutes(`hooks/pi/routes/${table}.json`);
+    assert.deepEqual(profile["author-default"], {
+      label: "Opus · Default Author",
+      routes: ["claude-bridge/claude-opus-5-5:medium"],
+    });
+    assert.deepEqual(profile["author-deep"], {
+      label: "Fable · Deep Author",
+      routes: ["claude-bridge/claude-fable-5-2:medium"],
+    });
+  }
+});
+
 test("primary and secondary consult planners have purpose names and fixed medium routes", () => {
   assert.equal(routes["planner-astra"], undefined);
   assert.equal(routes["planner-fable"], undefined);
@@ -158,7 +172,7 @@ test("the Orchestrator is always Opus and worker roles keep one fixed model", ()
     () => launchArguments([...orchestrator, "--model=gpt-6-astra"], routes),
     /Model override rejected/,
   );
-  assert.equal(workers.length, 8);
+  assert.equal(workers.length, 10);
   for (const spec of Object.values(routes).flatMap((route) => route.routes)) {
     assert.match(spec, /^(?:claude-bridge|openai-codex)\//u);
   }

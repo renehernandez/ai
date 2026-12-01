@@ -7,6 +7,14 @@
     "label": "Opus 5.5 · Implement",
     "routes": ["claude-bridge/claude-opus-5-5:medium"]
   },
+  "author-default": {
+    "label": "Opus · Default Author",
+    "routes": ["claude-bridge/claude-opus-5-5:medium"]
+  },
+  "author-deep": {
+    "label": "Fable · Deep Author",
+    "routes": ["claude-bridge/claude-fable-5-2:medium"]
+  },
   "review-correctness": {
     "label": "Sol · Correctness Review",
     "routes": ["openai-codex/gpt-6.1-sol:medium"]

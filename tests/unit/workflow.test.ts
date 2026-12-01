@@ -13,7 +13,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import test from "node:test";
 import { read } from "../../scripts/charter-validator-reader.ts";
 import {
@@ -35,6 +35,7 @@ import {
   bindOrchestrator,
   cleanup,
   createWatcher,
+  dispatchAuthor,
   dispatchConsult,
   dispatchReview,
   followEvents,
@@ -74,7 +75,36 @@ process.env.XDG_STATE_HOME = await mkdtemp(join(tmpdir(), "herdr-wake-state-"));
 
 // Each fixture's fake worktree stands in for `git rev-parse` when a round binds its head.
 const worktrees = new Map<string, WorktreeReader>();
-const dispatchFixtureReview = (
+// Tests about review, not authoring, bind their artifact as the latest authored plan before a planning round.
+async function seedAuthoredPlan(path: string, artifactPath: string) {
+  const content = await readFile(artifactPath, "utf8").catch(() => undefined);
+  if (content === undefined) return;
+  const sha256 = createHash("sha256").update(content).digest("hex");
+  await locked(path, (state) => {
+    if (
+      !state.routes["author-default"] ||
+      state.author?.session.plan?.sha256 === sha256
+    )
+      return;
+    state.author = {
+      fingerprint: "seeded",
+      brief: { path: artifactPath, sha256 },
+      role: "author-default",
+      riskFlags: [],
+      reason: "default",
+      session: {
+        status: "complete",
+        plan: {
+          path: relative(state.cwd, artifactPath),
+          sha256,
+          summary: "Seeded fixture plan.",
+          openQuestions: [],
+        },
+      },
+    };
+  });
+}
+const dispatchFixtureReview = async (
   path: string,
   input: {
     phase: "planning" | "implementation";
@@ -82,7 +112,11 @@ const dispatchFixtureReview = (
     head?: string;
   },
   transport: Transport,
-) => dispatchReview(path, input, transport, worktrees.get(path));
+) => {
+  if (input.phase === "planning")
+    await seedAuthoredPlan(path, input.artifactPath);
+  return dispatchReview(path, input, transport, worktrees.get(path));
+};
 const handoff = (
   path: string,
   input: Parameters<typeof runnerHandoff>[1],
@@ -171,6 +205,8 @@ const notFound = (id: string) =>
   });
 const fakeRoles = [
   "implementer",
+  "author-default",
+  "author-deep",
   "review-correctness",
   "review-quality",
   "review-architecture",
@@ -1800,6 +1836,7 @@ test("GREEN pi-workflow: a planning-bound continuation binds the planning finger
 test("GREEN pi-workflow: a transient wait error during inert startup still releases the round", async () => {
   const f = await fixture();
   const failedOnce = new Set<string>();
+  await seedAuthoredPlan(f.path, f.artifactPath);
   await dispatchReview(
     f.path,
     { phase: "planning", artifactPath: f.artifactPath },
@@ -1833,6 +1870,7 @@ test("RED pi-workflow: a reviewer still at its startup reply keeps its round in 
       f.transport,
       worktrees.get(f.path),
     );
+  await seedAuthoredPlan(f.path, f.artifactPath);
   await dispatch();
   for (const [id, session] of f.sessions) {
     session.prompt = "Start inertly.";
@@ -1852,7 +1890,7 @@ test("RED pi-workflow: a reviewer still at its startup reply keeps its round in 
 
 test("GREEN pi-workflow: every awaiting-user gate names the supported action that clears it", () => {
   const actions =
-    /`(tick|adopt|retry-launch|retry-handoff|continuation|triage|waiver|handoff)`|Finish/;
+    /`(tick|adopt|retry-launch|retry-handoff|continuation|triage|waiver|handoff|author)`|Finish/;
   const texts = Object.values(gates).flatMap((gate) =>
     typeof gate === "string"
       ? [gate]
@@ -3124,6 +3162,8 @@ test("GREEN pi-workflow: init needs no orchestrator route, and orchestrator and 
   const state = await f.read();
   assert.equal(state.orchestration, "planner-v2");
   assert.deepEqual(Object.keys(state.routes).sort(), [
+    "author-deep",
+    "author-default",
     "consult-primary",
     "consult-secondary",
     "implementer",
@@ -3347,7 +3387,7 @@ test("GREEN pi-workflow: planning fixes need a revised plan and a fresh planning
       },
     ],
   });
-  assert.equal(await nextAction(f), "review");
+  assert.equal(await nextAction(f), "author");
   await assert.rejects(
     handoff(
       f.path,
@@ -3890,7 +3930,10 @@ test("GREEN pi-workflow: runner actions print one compact line and status stays 
     recorded: ["standingOrders"],
     ids: { order: "visibility" },
     result: "changed",
-    next: { action: "review", detail: "Dispatch the planning review round" },
+    next: {
+      action: "author",
+      detail: "Dispatch a plan author with an orchestrator-written brief",
+    },
     watcher: { status: "stopped" },
   });
   await dispatchFixtureReview(
@@ -4854,7 +4897,7 @@ test("GREEN pi-workflow: consult launches both planners concurrently on a sorted
   for (const role of ["consult-primary", "consult-secondary"] as const)
     assert.deepEqual(recorded.consult?.sessions[role]?.advice, consultAdvice);
   // Complete advice never yields triage or a user gate.
-  assert.equal(actionOf(ticked), "review");
+  assert.equal(actionOf(ticked), "author");
   assert.equal("consulting" in ticked, false);
   assert.equal(f.watchers().length, 0);
 
@@ -5059,7 +5102,7 @@ test("RED pi-workflow: malformed, mismatched, timed-out, and erroring consults d
     degraded.consult?.sessions["consult-secondary"]?.error ?? "",
     /fingerprint mismatch/,
   );
-  assert.equal(actionOf(ticked), "review");
+  assert.equal(actionOf(ticked), "author");
 
   const g = await fixture();
   await dispatchConsult(g.path, { briefPath }, g.transport);
@@ -5091,7 +5134,7 @@ test("RED pi-workflow: malformed, mismatched, timed-out, and erroring consults d
   assert.ok(
     g.calls.some((args) => args[0] === "kill" && args.at(-1) === astra),
   );
-  assert.equal(actionOf(timedOut), "review");
+  assert.equal(actionOf(timedOut), "author");
 });
 
 test("RED pi-workflow: an undelivered planner gets one retry-launch, and a second non-delivery degrades it", async () => {
@@ -5160,7 +5203,7 @@ test("RED pi-workflow: an undelivered planner gets one retry-launch, and a secon
   assert.deepEqual(second.recorded, [
     "consult:consult-secondary: degraded (advice unavailable)",
   ]);
-  assert.equal(actionOf(second), "review");
+  assert.equal(actionOf(second), "author");
   assert.equal(runs(f), 2);
 });
 
@@ -5416,4 +5459,262 @@ test("the watcher's hc calls and event stream use the filtered environment", () 
   const watch = read("skills/herdr-orchestration/scripts/watch.ts");
   assert.match(watch, /hc: herdr,/u);
   assert.doesNotMatch(watch, /(?:execFile|execute|spawn)\("hc"/u);
+});
+
+const sha256 = (text: string) =>
+  createHash("sha256").update(text).digest("hex");
+const planPath = (f: { dir: string }) =>
+  join(f.dir, ".agents/plans/authored.md");
+const authorAgent = (state: Workflow) => state.author?.session.agentId ?? "";
+const planEnvelope = (
+  fingerprint: string,
+  report: Record<string, unknown> = {},
+) =>
+  `AX_PLAN_BEGIN${JSON.stringify({ fingerprint, path: ".agents/plans/authored.md", summary: "One atomic plan.", openQuestions: [], ...report })}AX_PLAN_END`;
+async function authorBrief(f: { dir: string }) {
+  const path = join(f.dir, "author-brief.md");
+  await writeFile(path, "Write the plan for the accepted runner change.");
+  return path;
+}
+// Dispatches a real author, writes the plan its session would write, and ticks its report in.
+async function authorPlan(
+  f: Flow,
+  input: { author?: string; riskFlags?: string[] } = {},
+  plan = "Objective: test the accepted behavior. Exact target evidence: test fixture.",
+  report: Record<string, unknown> = {},
+) {
+  await mkdir(dirname(planPath(f)), { recursive: true });
+  await dispatchAuthor(
+    f.path,
+    { briefPath: await authorBrief(f), ...input },
+    f.transport,
+  );
+  await writeFile(planPath(f), plan);
+  const state = await f.read();
+  f.replies.set(
+    authorAgent(state),
+    planEnvelope(state.author?.fingerprint ?? "", report),
+  );
+  return f.step();
+}
+const reviewAuthoredPlan = (f: Flow) =>
+  dispatchReview(
+    f.path,
+    { phase: "planning", artifactPath: planPath(f) },
+    f.transport,
+    worktrees.get(f.path),
+  );
+
+test("GREEN pi-workflow: author selects deep on request or risk flags, records why, and tick binds the plan digest", async () => {
+  const f = await fixture();
+  assert.equal(actionOf(nextStep(await f.read())), "author");
+  const ticked = await authorPlan(f, { riskFlags: ["migration"] });
+  const state = await f.read();
+  assert.equal(state.author?.role, "author-deep");
+  assert.equal(state.author?.reason, "risk-flags");
+  assert.deepEqual(state.author?.riskFlags, ["migration"]);
+  const session = f.sessions.get(authorAgent(state));
+  assert.equal(session?.labels["ax.role"], "author-deep");
+  assert.deepEqual(session?.argv.slice(2, 6), [
+    "author-deep",
+    "openai-codex",
+    "model-author-deep",
+    "low",
+  ]);
+  const assignment = await readFile(
+    /assignment is (\S+?); /.exec(session?.prompt ?? "")?.[1] ?? "",
+    "utf8",
+  );
+  assert.ok(assignment.includes(state.author?.brief.path ?? "-"));
+  assert.match(assignment, /AX_PLAN_BEGIN/);
+  assert.match(assignment, /only Markdown plan files inside \.agents\/plans\//);
+  assert.deepEqual(ticked.recorded, ["author: complete"]);
+  assert.deepEqual(state.author?.session.plan, {
+    path: ".agents/plans/authored.md",
+    sha256: sha256(await readFile(planPath(f), "utf8")),
+    summary: "One atomic plan.",
+    openQuestions: [],
+  });
+  assert.equal(actionOf(ticked), "review");
+  await reviewAuthoredPlan(f);
+  assert.equal(
+    (await f.read()).rounds.planning?.planSha,
+    state.author?.session.plan?.sha256,
+  );
+
+  // A named author wins over risk flags; neither selects the default author.
+  for (const [input, role, reason] of [
+    [
+      { author: "default", riskFlags: ["rehearsal"] },
+      "author-default",
+      "requested",
+    ],
+    [{ author: "deep" }, "author-deep", "requested"],
+    [{}, "author-default", "default"],
+  ] as const) {
+    const g = await fixture();
+    await authorPlan(g, input as { author?: string; riskFlags?: string[] });
+    const selected = await g.read();
+    assert.equal(selected.author?.role, role);
+    assert.equal(selected.author?.reason, reason);
+  }
+});
+
+test("RED pi-workflow: author refusals record nothing, and a state without author routes names init", async () => {
+  const f = await fixture();
+  const briefPath = await authorBrief(f);
+  const before = await readFile(f.path, "utf8");
+  for (const [input, message] of [
+    [{ briefPath, author: "fable" }, /author must be `default` or `deep`/],
+    [{ briefPath, riskFlags: ["urgent"] }, /riskFlags must be distinct values/],
+    [
+      { briefPath, riskFlags: ["migration", "migration"] },
+      /riskFlags must be distinct values/,
+    ],
+  ] as const)
+    await assert.rejects(dispatchAuthor(f.path, input, f.transport), message);
+  assert.equal(await readFile(f.path, "utf8"), before);
+  assert.equal(runs(f), 0);
+
+  await dispatchAuthor(f.path, { briefPath }, f.transport);
+  await assert.rejects(
+    dispatchAuthor(f.path, { briefPath }, f.transport),
+    /cannot start while author is in flight/,
+  );
+  const g = await fixture();
+  await authorPlan(g);
+  await reviewAuthoredPlan(g);
+  await g.step();
+  await assert.rejects(
+    dispatchAuthor(g.path, { briefPath }, g.transport),
+    /Triage the current planning round/,
+  );
+  await transition(g.path, "triage", { phase: "planning", decisions: [] });
+  await g.accept();
+  await assert.rejects(
+    dispatchAuthor(g.path, { briefPath }, g.transport),
+    /ends at the implementation handoff/,
+  );
+
+  const legacy = await fixture();
+  const state = await legacy.read();
+  const routes = state.routes as Partial<Workflow["routes"]>;
+  delete routes["author-default"];
+  delete routes["author-deep"];
+  await writeFile(legacy.path, JSON.stringify(state));
+  await assert.rejects(
+    dispatchAuthor(legacy.path, { briefPath }, legacy.transport),
+    /no author routes; run `init`/,
+  );
+  await assert.rejects(
+    dispatchReview(
+      legacy.path,
+      { phase: "planning", artifactPath: legacy.artifactPath },
+      legacy.transport,
+      worktrees.get(legacy.path),
+    ),
+    /predates plan authors; run `init`/,
+  );
+  assert.equal(runs(legacy), 0);
+});
+
+test("RED pi-workflow: a plan report outside .agents/plans, for another brief, or for a missing plan fails the author", async () => {
+  for (const [report, message] of [
+    [{ path: "README.md" }, /Malformed plan report/],
+    [{ path: "/tmp/plan.md" }, /Malformed plan report/],
+    [{ path: ".agents/plans/../escape.md" }, /Malformed plan report/],
+    [{ path: ".agents/plans/notes.txt" }, /Malformed plan report/],
+    [{ summary: "" }, /Malformed plan report/],
+    [{ fingerprint: "0".repeat(64) }, /fingerprint mismatch/],
+    [{ path: ".agents/plans/missing.md" }, /ENOENT/],
+  ] as const) {
+    const f = await fixture();
+    const ticked = await authorPlan(f, {}, undefined, report);
+    const state = await f.read();
+    assert.equal(state.author?.session.status, "failed", message.source);
+    assert.match(state.author?.session.error ?? "", message);
+    assert.equal(gateOf(ticked), gates.authorFailed);
+  }
+
+  const asked = await fixture();
+  const questions = await authorPlan(asked, {}, undefined, {
+    openQuestions: ["Which owner keeps the contract?"],
+  });
+  assert.equal(gateOf(questions), gates.authorQuestions);
+  await assert.rejects(reviewAuthoredPlan(asked), /open questions/);
+  await authorPlan(asked);
+  assert.equal(actionOf(nextStep(await asked.read())), "review");
+  assert.equal((await asked.read()).priorAuthors?.length, 1);
+});
+
+test("RED pi-workflow: a planning round reviews only the latest authored plan, unchanged since its report", async () => {
+  const f = await fixture();
+  await assert.rejects(
+    dispatchReview(
+      f.path,
+      { phase: "planning", artifactPath: f.artifactPath },
+      f.transport,
+      worktrees.get(f.path),
+    ),
+    /complete plan-author report; run `author` first/,
+  );
+  await authorPlan(f);
+  await assert.rejects(
+    dispatchReview(
+      f.path,
+      { phase: "planning", artifactPath: f.artifactPath },
+      f.transport,
+      worktrees.get(f.path),
+    ),
+    /reads only the latest authored plan/,
+  );
+  await writeFile(planPath(f), "A plan the orchestrator edited.");
+  await assert.rejects(
+    reviewAuthoredPlan(f),
+    /reads only the latest authored plan/,
+  );
+  assert.equal((await f.read()).rounds.planning, undefined);
+  assert.equal(runs(f), 1);
+});
+
+test("GREEN pi-workflow: kept planning fixes and later plan changes go to a fresh author, and each authored plan gets its own round", async () => {
+  const f = await fixture();
+  await authorPlan(f, {}, "Plan v1.");
+  await reviewAuthoredPlan(f);
+  await f.step(
+    withReviewOutcome(f.transport, "implementation-readiness", {
+      status: "finding",
+      evidence: "The plan leaves the owner unnamed.",
+      findings: [{ id: "owner", evidence: "No canonical owner is named." }],
+    }),
+  );
+  await transition(f.path, "triage", {
+    phase: "planning",
+    decisions: [
+      {
+        id: "review-correctness:implementation-readiness:owner",
+        action: "fix",
+        reason: "Name the owner.",
+      },
+    ],
+  });
+  assert.equal(await nextAction(f), "author");
+  const first = authorAgent(await f.read());
+  // An unchanged plan from the fresh author still needs another revision.
+  await authorPlan(f, {}, "Plan v1.");
+  assert.equal(await nextAction(f), "author");
+  await authorPlan(f, {}, "Plan v2 names the runner as owner.");
+  const revised = await f.read();
+  assert.notEqual(authorAgent(revised), first);
+  assert.equal(revised.priorAuthors?.length, 2);
+  assert.equal(await nextAction(f), "review");
+  await reviewAuthoredPlan(f);
+  await f.step();
+  await transition(f.path, "triage", { phase: "planning", decisions: [] });
+  assert.equal(await nextAction(f), "awaiting-user");
+  // A change the person asks for after a clean round also goes through a fresh author and round.
+  await authorPlan(f, {}, "Plan v3 adds the person's change.");
+  assert.equal(await nextAction(f), "review");
+  await reviewAuthoredPlan(f);
+  assert.equal((await f.read()).priorRounds?.planning?.length, 2);
 });

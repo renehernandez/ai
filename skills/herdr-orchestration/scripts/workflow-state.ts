@@ -22,8 +22,11 @@ export type Role =
   | "review-architecture"
   | "review-simplification"
   | "review-contract"
+  | AuthorRole
   | PlannerRole;
 export type PlannerRole = "consult-primary" | "consult-secondary";
+export type AuthorRole = "author-default" | "author-deep";
+export type RiskFlag = "migration" | "cross-component-contract" | "rehearsal";
 export type Lens = { id: string; objective: string; [key: string]: unknown };
 export type Route = { provider: string; model: string; thinking: string };
 export type Outcome = {
@@ -49,6 +52,23 @@ export type Advice = {
   risks: string[];
   questions: string[];
   draft?: string;
+};
+// A plan author's parsed envelope; the runner hashes the plan file when a tick records it.
+export type PlanReport = {
+  path: string;
+  sha256: string;
+  summary: string;
+  openQuestions: string[];
+};
+// One plan-author assignment; every plan and revision gets a fresh one.
+export type Authoring = {
+  fingerprint: string;
+  brief: Snapshot;
+  role: AuthorRole;
+  riskFlags: RiskFlag[];
+  // Why this author: the person asked, a risk flag selected deep, or the default.
+  reason: "requested" | "risk-flags" | "default";
+  session: Review;
 };
 export type Consult = {
   fingerprint: string;
@@ -101,6 +121,7 @@ export type Review = {
   outcomes?: Record<string, Outcome>;
   report?: ImplementerReport;
   advice?: Advice;
+  plan?: PlanReport;
   error?: string;
   // Implementer worktree at the original reservation; a relaunch requires it unchanged.
   baseline?: WorktreeState;
@@ -203,6 +224,8 @@ export type Round = {
   uncommitted?: string[];
   // 0 before publication; n for the local rounds of hosted feedback batch n.
   cycle?: number;
+  // The authored plan's digest a planning round reviewed.
+  planSha?: string;
   reviews: Record<string, Review>;
 };
 export type Repair = {
@@ -287,6 +310,8 @@ export type Workflow = {
   // Advisory planner consults; they never gate phase progression.
   consult?: Consult;
   priorConsults?: Consult[];
+  author?: Authoring;
+  priorAuthors?: Authoring[];
   repairs: Partial<Record<"implementation" | "hosted", Repair>>;
   deliveryPolicy?: DeliveryPolicy;
   publication?: Receipt;
@@ -350,8 +375,19 @@ export const plannerRoles: PlannerRole[] = [
   "consult-primary",
   "consult-secondary",
 ];
+export const authorRoles: AuthorRole[] = ["author-default", "author-deep"];
+export const riskFlags: RiskFlag[] = [
+  "migration",
+  "cross-component-contract",
+  "rehearsal",
+];
+// States initialized before plan authors have no author routes; their orchestrator wrote the plan.
+export function authored(state: Workflow) {
+  return authorRoles.every((role) => state.routes[role]);
+}
 export const roles: Role[] = [
   "implementer",
+  ...authorRoles,
   "review-correctness",
   "review-quality",
   "review-architecture",
@@ -498,7 +534,7 @@ export function ordersBlock(state: Workflow) {
     ? `Standing orders (effective set; follow each verbatim):\n${orders.map((order) => `- ${order.id}: ${order.constraint}`).join("\n")}`
     : "Standing orders: none recorded.";
 }
-export type WorkerKind = "implementer" | "review" | "consult";
+export type WorkerKind = "implementer" | "author" | "review" | "consult";
 // The one owner of per-kind worker behavior; call sites read it instead of inferring from phase or role prefix.
 export const capabilities: Record<
   WorkerKind,
@@ -524,6 +560,17 @@ export const capabilities: Record<
     retriesLaunchFailure: false,
     degradesAfterRetry: false,
     adoptable: true,
+    degradesWhenAmbiguousPastTimeout: false,
+    blocksProgression: true,
+  },
+  // A failed author stops for the orchestrator; a fresh `author` call is its recovery.
+  author: {
+    baseline: false,
+    conflictWatch: false,
+    degrades: false,
+    retriesLaunchFailure: false,
+    degradesAfterRetry: false,
+    adoptable: false,
     degradesWhenAmbiguousPastTimeout: false,
     blocksProgression: true,
   },
@@ -570,6 +617,13 @@ export function workers(state: Workflow): Worker[] {
       role: "implementer",
       kind: "implementer",
       worker: state.handoff,
+    });
+  if (state.author)
+    entries.push({
+      name: "author",
+      role: state.author.role,
+      kind: "author",
+      worker: state.author.session,
     });
   for (const phase of ["planning", "implementation"] as Phase[])
     for (const role of reviewRoles[phase]) {
@@ -718,6 +772,10 @@ export const gates = {
     `${phase} review bound of ${maxReviewRounds} reached with open fixes; report the findings, reviewed heads, and repairs, and open another batch only through a user-authorized \`continuation\``,
   noNewHead: (phase: "implementation" | "hosted") =>
     `The ${phase} repair reported no new head; resolve the open fixes through a user-authorized \`continuation\``,
+  authorFailed:
+    "The plan author failed; inspect its saved error, then run a fresh `author` with a corrected brief",
+  authorQuestions:
+    "The plan author reported open questions; answer them with the user, then run a fresh `author` with the answers in its brief",
   acceptance:
     "Plan acceptance is required before implementation; run `handoff` once the user accepts the plan",
   failed: (name: string) =>
@@ -849,6 +907,24 @@ function phaseStep(state: Workflow): Step {
         "Dispatch a fresh implementation round on the repaired head",
       );
   };
+  // Before handoff, a fresh author writes every plan and revision, and each authored plan gets its own round.
+  const authoring = authored(state) && !state.handoff;
+  if (authoring) {
+    const author = state.author;
+    if (!author)
+      return changed(
+        "author",
+        "Dispatch a plan author with an orchestrator-written brief",
+      );
+    if (author.session.status === "failed") return awaiting(gates.authorFailed);
+    const plan = author.session.plan;
+    if (plan?.openQuestions.length) return awaiting(gates.authorQuestions);
+    if (plan && state.rounds.planning?.planSha !== plan.sha256)
+      return changed(
+        "review",
+        `Dispatch a planning round on the authored plan ${plan.path}`,
+      );
+  }
   if (!state.rounds.planning)
     return changed("review", "Dispatch the planning review round");
   const planning = reviewed("planning", "handoff");
@@ -856,10 +932,15 @@ function phaseStep(state: Workflow): Step {
   if (pendingFixes(state, "planning", "handoff"))
     return roundCount(state, "planning") >= maxReviewRounds
       ? bounded("planning")
-      : changed(
-          "review",
-          "Revise the plan from the triaged findings and dispatch a fresh planning round on the changed plan",
-        );
+      : authoring
+        ? changed(
+            "author",
+            "Dispatch a fresh plan author with a revision brief from the triaged findings",
+          )
+        : changed(
+            "review",
+            "Revise the plan from the triaged findings and dispatch a fresh planning round on the changed plan",
+          );
   if (!state.handoff) return awaiting(gates.acceptance);
   if (state.handoff.status === "failed")
     return awaiting(gates.failed("handoff"));

@@ -363,8 +363,14 @@ table, give advice at medium thinking: `consult-primary`, shown as
 **Astra · Primary Consult** (GPT-6 Astra), and `consult-secondary`, shown as
 **Fable · Secondary Consult** (Fable 5.2 through the Claude bridge). Ask the
 orchestrator to "ask the primary consult", "get both planners' take", or name a
-model such as "ask Fable"; it runs the runner's `consult` action and folds the
-advice into its own plan revision. Consults never block progress. You can also
+model such as "ask Fable"; it runs the runner's `consult` action and passes the
+advice to a plan author. Consults never block progress.
+
+The orchestrator never writes plans. A fresh plan author writes every plan and
+revision under `.agents/plans/`: **Opus · Default Author** by default, or
+**Fable · Deep Author** when you ask for the deep author or the work carries
+migration, cross-component contract, or rehearsal risk. Authors have no shell
+and write nowhere else; each authored plan gets its own five-reviewer round. You can also
 start either planner as a standalone consultant with
 `hc run ax-consult-primary "question"` or
 `hc run ax-consult-secondary "question"`.
