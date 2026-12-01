@@ -524,7 +524,7 @@ const behaviorScenarioContracts = {
     greenName: "GREEN hook-registration:",
     owns: (change: Change) =>
       change.path === "hooks/README.md" ||
-      /^hooks\/pi\/routes\/[^/]+\.json$/.test(change.path) ||
+      /^hooks\/pi\/(?:routes\/[^/]+|web-search)\.json$/.test(change.path) ||
       (change.path.startsWith("hooks/") && change.path.endsWith(".ts")) ||
       change.path === "scripts/ax/hook-registration.ts" ||
       (change.path === "ax.config.json" &&

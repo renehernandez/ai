@@ -5162,6 +5162,60 @@ test("RED pi-workflow: init fails naming a missing planner route", async () => {
   );
 });
 
+// A person's `/side` command starts the side role in a Herdr tab; the runner never launches or reviews it.
+const sideRoute = {
+  label: "Opus · Side",
+  routes: ["claude-bridge/claude-opus-5-5:medium"],
+};
+
+test("GREEN pi-workflow: a route table that lists the person-started side role leaves the runner's roles unchanged", async () => {
+  const f = await fixture();
+  await writeFile(
+    f.routesPath,
+    JSON.stringify({ ...f.table, side: sideRoute }),
+  );
+  const path = join(f.dir, "side", "state.json");
+  await mkdir(dirname(path), { recursive: true });
+  await initialize(path, { cwd: f.dir, routesPath: f.routesPath });
+  const state = await transition(path, "policy", {
+    deliveryPolicy: {
+      provider: "github",
+      repository: "owner/repo",
+      ci: "not-required",
+      reviewer: "not-required",
+      source: "fixture policy",
+      sourceFingerprint: policySourceFingerprint,
+    },
+  });
+  assert.equal(Object.hasOwn(state.routes, "side"), false);
+  assert.equal(
+    Object.keys(state.routes).sort().join(","),
+    [...fakeRoles].sort().join(","),
+  );
+});
+
+test("RED pi-workflow: the runner has no side phase, so a review naming side is refused and launches nothing", async () => {
+  const f = await fixture();
+  await writeFile(
+    f.routesPath,
+    JSON.stringify({ ...f.table, side: sideRoute }),
+  );
+  const before = f.calls.length;
+  await assert.rejects(
+    dispatchReview(
+      f.path,
+      { phase: "side" as never, artifactPath: f.artifactPath },
+      f.transport,
+      worktrees.get(f.path),
+    ),
+    /Expected planning or implementation phase/,
+  );
+  assert.equal(
+    f.calls.slice(before).some((args) => args[0] === "run"),
+    false,
+  );
+});
+
 test("RED pi-workflow: malformed, mismatched, timed-out, and erroring consults degrade without gating", async () => {
   const f = await fixture();
   const briefPath = await consultBrief(f);

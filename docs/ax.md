@@ -174,10 +174,12 @@ AX rejects alternate targets, symlinked config paths, unsafe parent paths,
 ambiguous TOML representations, validator failures, and concurrent target
 changes without replacing the original file.
 
-Only the `personal` profile manages Pi: `profiles.personal.configs` sets
-`~/.pi/agent/settings.json` and `~/.pi/agent/claude-bridge.json` for the Claude
-bridge on the Max plan. The `work` profile declares neither, so each work
-workstation owns its Pi provider and model settings, such as Claude through
+Only the `personal` profile manages Pi providers and models:
+`profiles.personal.configs` sets `~/.pi/agent/settings.json` and
+`~/.pi/agent/claude-bridge.json` for the Claude bridge on the Max plan. The
+`work` profile manages one Pi settings leaf, the plain-Pi `/side` entry in
+`extensions` (see [Side sessions](#side-sessions)), so each work workstation
+still owns its Pi provider and model settings, such as Claude through
 Cloudflare AI Gateway. Switching a machine to `work` leaves earlier bridge
 values in place.
 
@@ -302,8 +304,9 @@ app. Authenticate Pi's
 `openai-codex` provider with your ChatGPT account. This repository does not
 supply or synchronize credentials. The managed launcher targets Pi 1.7.0 with
 the pinned pi-mcp-adapter 7.0.0 and pi-claude-bridge 0.13.0. Older adapter releases do not support Pi 1.x.
+Side sessions also load the pinned pi-web-search 1.7.0.
 
-Bootstrap pre-downloads both packages, so a cold download does not consume the
+Bootstrap pre-downloads these packages, so a cold download does not consume the
 wrapper's 60-second startup deadline. After changing a pin, run
 `pnpm run pi:packages-install` before the next managed session.
 
@@ -407,6 +410,59 @@ A worker that meets an unanswered question fails its launch after 60 seconds.
 
 Direct unmanaged `pi` launches outside Herdr do not acquire the managed
 wrapper's guarantees.
+
+### Side sessions
+
+From any Pi session in a Herdr desktop terminal, `/side <question>` opens a
+disposable, read-only Pi session in a new tab of the current space, named
+`side: <slug>` after the question's first words. `/side` alone opens an idle
+side session in a tab named `side`; repeated names get ` 2`, ` 3`. The side
+session runs **Opus · Side** (Opus 5.5 at medium thinking through the Claude
+bridge) in the same folder. It answers from the worktree and from web search,
+and its answer stays in its tab. Close the tab when you are done; it saves no
+session and cannot be resumed.
+
+A side session can only `read`, `grep`, `find`, and `ls` inside the worktree,
+after following symlinks, and use `web_search`. It has no shell, edits, MCP, or
+browser tools, refuses your own `!` commands, and refuses `/side` itself. Its
+terminal is labelled `ax.role=side` without `ax.workflow`, so the workflow
+runner never treats it as a worker. The question reaches the side session as a
+launcher argument that the adapter sends as the first prompt after its
+handshake; it is never typed into the tab, where a shell could read it.
+
+`/side` reports `Opened tab "<name>"` once Herdr creates the tab. That does not
+mean the session started: a launch failure shows its error line in the side
+tab, which stays open, and a fast failure also shows a Herdr error toast.
+
+Web search uses `pi-web-search` with AX's own config,
+`~/.agents/hooks/pi/web-search.json` (installed from `hooks/pi/web-search.json`),
+which the launcher passes through `PI_WEB_SEARCH_CONFIG`. It names a fixed
+backend, `openai-codex/gpt-6.1-sol`, independent of the conversation model. To
+switch backend, edit `provider` and `model` there and run `pnpm ax sync`. AX
+never reads or writes `~/.pi/agent/web-search.json`. When search fails, the
+side session says so and answers from the repository.
+
+Search can carry text out of the machine. A prompt injection in a file or web
+page could put worktree content, including an untracked `.env`, into a query.
+The side prompt forbids it, but nothing enforces it. Do not open a side session
+in a worktree whose secrets must not leave the machine.
+
+Managed sessions register `/side` through the adapter. Plain Pi sessions load
+`~/.agents/hooks/pi/side.ts` from `extensions` in `~/.pi/agent/settings.json`,
+which both the `personal` and `work` profiles append with `append-unique`,
+keeping `-builtin:mcp` and every other entry. `/side` appears in sessions started
+after `pnpm ax sync`.
+
+To roll back, run no `ax sync` between steps 1 and 3:
+
+1. Merge the revert through a normal PR. The installed `side.ts` and the
+   settings entry both remain, so plain Pi keeps working.
+2. Delete the `~/.agents/hooks/pi/side.ts` line from `extensions` in
+   `~/.pi/agent/settings.json` by hand. Config sync never removes it.
+3. Fast-forward the clean `main` worktree to the revert, then run
+   `pnpm ax sync` and `pnpm ax validate` from it. Hook sync then removes
+   `side.ts`, `web-search.json`, and the `side` route.
+4. Close open side tabs.
 
 A successful config validation does not prove model availability or subscription
 eligibility: the workflow rejects authentication, quota, provider, model-identity,

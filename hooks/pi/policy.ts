@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { findForcePush } from "../block-agent-force-push.ts";
@@ -28,6 +28,8 @@ export const roles = [
   "review-astra",
   "consult-primary",
   "consult-secondary",
+  // A person's `/side` command starts this role in a Herdr tab; the workflow runner never launches it.
+  "side",
 ];
 export type Contract = {
   role: string;
@@ -42,6 +44,8 @@ export const writeTools = [...readTools, "bash", "edit", "write", "mcp"];
 export const consultTools = [...readTools, "mcp"];
 // Plan authors write only inside .agents/plans and get no shell, so the implementer commits the plan.
 export const authorTools = [...consultTools, "edit", "write"];
+// Side sessions read only inside their worktree and search the web through pi-web-search; no shell, edits, or MCP.
+export const sideTools = [...readTools, "web_search"];
 
 export function parseContract(value: unknown): Contract {
   const c = value as Contract;
@@ -66,7 +70,13 @@ export function parseContract(value: unknown): Contract {
 export function allowedTools(role: string): string[] {
   if (role.startsWith("review-")) return readTools;
   if (role.startsWith("author-")) return authorTools;
+  if (role === "side") return sideTools;
   return role.startsWith("consult-") ? consultTools : writeTools;
+}
+
+// Only roles whose tool list holds `mcp` load the pinned MCP adapter or accept an MCP config.
+export function usesMcp(role: string): boolean {
+  return allowedTools(role).includes("mcp");
 }
 
 // herdr-core and the Herdr app are default-deny: only these read-only forms run for managed roles.
@@ -464,6 +474,41 @@ function orchestratorWriteDenial(
   return `Orchestrator policy: ${target} is inside a Git work tree; the orchestrator writes only private task files outside every Git work tree, plans go to a fresh author through the runner \`author\`, and implementation goes to a fresh implementer through the runner handoff or repair`;
 }
 
+// The realpath of a target that may not exist yet: its deepest existing ancestor, resolved, plus the rest.
+function realTarget(path: string): string {
+  let existing = path;
+  while (!existsSync(existing) && dirname(existing) !== existing)
+    existing = dirname(existing);
+  return join(realpathSync(existing), path.slice(existing.length));
+}
+
+function escapingPattern(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    (value.startsWith("/") ||
+      value.startsWith("~") ||
+      value.split(/[\\/]/u).includes(".."))
+  );
+}
+
+// A side session reads only its worktree: the session cwd or below it, after following symlinks.
+function sideReadDenial(
+  name: string,
+  input: Record<string, unknown>,
+  cwd: string,
+): string | undefined {
+  if (!readTools.includes(name)) return undefined;
+  const root = realpathSync(cwd);
+  const target = realTarget(writeTarget(input, cwd) ?? root);
+  if (target !== root && !target.startsWith(`${root}${sep}`))
+    return `Side policy: ${target} is outside the worktree ${root}; side sessions read only inside it`;
+  if (
+    (name === "grep" && escapingPattern(input.glob)) ||
+    (name === "find" && escapingPattern(input.pattern))
+  )
+    return "Side policy: a pattern that is absolute, starts with `~`, or has a `..` segment can leave the worktree";
+}
+
 function authorWriteDenial(
   input: Record<string, unknown>,
   cwd: string,
@@ -523,6 +568,7 @@ export function toolDenial(
     return orchestratorWriteDenial(input, cwd);
   if (role.startsWith("author-") && (name === "edit" || name === "write"))
     return authorWriteDenial(input, cwd);
+  if (role === "side") return sideReadDenial(name, input, cwd);
   if (name === "mcp" && input.action !== undefined)
     return "MCP configuration and authentication actions require explicit operator handling";
   const mcpTool = nestedMcp ? name : name === "mcp" ? input.tool : undefined;

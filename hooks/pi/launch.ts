@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { accessSync, constants, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -6,13 +6,45 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { withoutSessionEnvironment } from "../../skills/herdr-orchestration/scripts/session-environment.ts";
-import { allowedTools, type Contract, parseContract, roles } from "./policy.ts";
+import {
+  allowedTools,
+  type Contract,
+  parseContract,
+  roles,
+  usesMcp,
+} from "./policy.ts";
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const mcpPackage = "npm:pi-mcp-adapter@7.0.0";
 const claudeBridgePackage = "npm:pi-claude-bridge@0.13.0";
+// Only the side role loads web search.
+const webSearchPackage = "npm:pi-web-search@1.7.0";
 // Packages managed launches load explicitly; bootstrap pre-downloads them.
-export const launchPackages = [claudeBridgePackage, mcpPackage];
+export const launchPackages = [
+  claudeBridgePackage,
+  mcpPackage,
+  webSearchPackage,
+];
+// The side session's search backend; the package re-reads it on every search.
+export const webSearchConfig = join(directory, "web-search.json");
+// A side question travels as base64 in argv and reaches the adapter, never a shell, as this variable.
+export const sideQuestionVariable = "AX_PI_SIDE_QUESTION";
+const sideQuestionFlag = "--side-question";
+
+export function encodeSideQuestion(question: string): string {
+  return Buffer.from(question, "utf8").toString("base64");
+}
+
+export function decodeSideQuestion(encoded: string): string {
+  const question = Buffer.from(encoded, "base64").toString("utf8");
+  if (
+    encodeSideQuestion(question) !== encoded ||
+    !question.trim() ||
+    question.includes("\0")
+  )
+    throw new Error("Invalid side question");
+  return question;
+}
 const alternateBillingEnvironment = [
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
@@ -29,6 +61,7 @@ export function launchEnvironment(
 ): NodeJS.ProcessEnv {
   // A dirty herdr-core holder can carry another session's variables; prepare sets this launch's own.
   const env = withoutSessionEnvironment(source);
+  delete env[sideQuestionVariable];
   if (provider === "claude-bridge")
     for (const name of alternateBillingEnvironment) delete env[name];
   return env;
@@ -150,6 +183,7 @@ export function launchArguments(
 ): {
   contract: Contract;
   args: string[];
+  question?: string;
 } {
   const [role, ...rest] = argv;
   if (!roles.includes(role))
@@ -168,7 +202,8 @@ export function launchArguments(
     "-e",
     "--append-system-prompt",
   ]);
-  if (!role.startsWith("review-")) valueFlags.add("--mcp-config");
+  if (usesMcp(role)) valueFlags.add("--mcp-config");
+  let question: string | undefined;
   const booleanFlags = new Set([
     "--offline",
     "--no-session",
@@ -185,12 +220,19 @@ export function launchArguments(
       continue;
     }
     // Managed Pi runs only interactively in a herdr-core terminal, so --mode is unsupported.
-    if (!Object.hasOwn(requested, flag) && !valueFlags.has(flag))
+    if (
+      !Object.hasOwn(requested, flag) &&
+      !valueFlags.has(flag) &&
+      !(role === "side" && flag === sideQuestionFlag)
+    )
       throw new Error(`Unsupported managed Pi argument: ${flag}`);
     const value = equals < 0 ? tail[++i] : token.slice(equals + 1);
     if (!value || value.startsWith("--"))
       throw new Error(`Missing value for ${flag}`);
-    if (Object.hasOwn(requested, flag)) requested[flag].push(value);
+    if (flag === sideQuestionFlag) {
+      if (question !== undefined) throw new Error("Duplicate side question");
+      question = decodeSideQuestion(value);
+    } else if (Object.hasOwn(requested, flag)) requested[flag].push(value);
     else args.push(flag, value);
   }
   const { provider, model, thinking } = selectRoute(routes, requested);
@@ -213,15 +255,20 @@ export function launchArguments(
     // The launcher decides trust because a worker cannot answer Pi's trust prompt.
     trusted ? "--approve" : "--no-approve",
   );
+  // A side session is disposable: no saved session, skills, or prompt templates.
+  if (role === "side")
+    for (const flag of ["--no-session", "--no-skills", "--no-prompt-templates"])
+      if (!args.includes(flag)) args.push(flag);
   if (provider === "claude-bridge") args.push("-e", claudeBridgePackage);
-  if (!role.startsWith("review-")) args.push("-e", mcpPackage);
+  if (usesMcp(role)) args.push("-e", mcpPackage);
+  if (role === "side") args.push("-e", webSearchPackage);
   args.push(
     "-e",
     join(directory, "enforcement.ts"),
     "--tools",
     allowedTools(role).join(","),
   );
-  return { contract, args };
+  return { contract, args, question };
 }
 
 function prepare(argv: string[]) {
@@ -233,17 +280,35 @@ function prepare(argv: string[]) {
   accessSync(join(directory, "enforcement.ts"), constants.R_OK);
   if (!readFileSync(workflow, "utf8").trim())
     throw new Error("Mandatory Pi workflow is empty");
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     ...launchEnvironment(launch.contract.provider),
     AX_PI_CONTRACT: JSON.stringify(launch.contract),
     AX_PI_WORKFLOW_FILE: workflow,
   };
+  if (launch.contract.role === "side") {
+    // Without its config the package would search with the conversation model.
+    accessSync(webSearchConfig, constants.R_OK);
+    env.PI_WEB_SEARCH_CONFIG = webSearchConfig;
+    if (launch.question) env[sideQuestionVariable] = launch.question;
+  }
   return { ...launch, env };
+}
+
+// `tab.new` takes no labels, so a side session labels its own terminal; a failure does not stop it.
+function labelSideTerminal(env: NodeJS.ProcessEnv): void {
+  const terminal = env.HC_TERMINAL_ID?.trim();
+  if (terminal)
+    spawnSync("hc", ["label", terminal, "ax.role=side"], {
+      env,
+      stdio: "ignore",
+      timeout: 5000,
+    });
 }
 
 // Interactive Pi owns the herdr-core terminal; the launcher only enforces the adapter handshake and relays signals.
 export function launch(argv: string[]): void {
   const { contract, args, env } = prepare(argv);
+  if (contract.role === "side") labelSideTerminal(env);
   const child = spawn("pi", args, {
     env,
     stdio: ["inherit", "inherit", "inherit", "pipe"],

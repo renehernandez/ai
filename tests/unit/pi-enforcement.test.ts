@@ -16,16 +16,19 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import enforcement from "../../hooks/pi/enforcement.ts";
 import {
+  encodeSideQuestion,
   launchArguments,
   launchEnvironment,
   projectTrusted,
   readRoutes,
 } from "../../hooks/pi/launch.ts";
 import {
+  allowedTools,
   findDependencyChange,
   parseContract,
   runtimeDenial,
   toolDenial,
+  usesMcp,
 } from "../../hooks/pi/policy.ts";
 
 // Source holds one route table per profile; sync installs the selected one as routes.json.
@@ -927,6 +930,9 @@ test("compound denial applies to agent shell calls, not a person's own commands"
       getThinkingLevel: () => "medium",
       getAllTools: () => [],
       setActiveTools: () => {},
+      sendUserMessage: () => {},
+      registerCommand: () => {},
+      exec: async () => ({ code: 1, stdout: "", stderr: "" }),
     });
     const ctx = {
       cwd: f.root,
@@ -1158,6 +1164,9 @@ test("adapter injects the canonical workflow section once and retains other prom
       getThinkingLevel: () => "low",
       getAllTools: () => [],
       setActiveTools: () => {},
+      sendUserMessage: () => {},
+      registerCommand: () => {},
+      exec: async () => ({ code: 1, stdout: "", stderr: "" }),
     });
     const ctx = {
       cwd: f.root,
@@ -1188,6 +1197,433 @@ test("adapter injects the canonical workflow section once and retains other prom
       ctx,
     ) as { block: boolean };
     assert.equal(blocked.block, true);
+  } finally {
+    if (savedContract === undefined) delete process.env.AX_PI_CONTRACT;
+    else process.env.AX_PI_CONTRACT = savedContract;
+    if (savedWorkflow === undefined) delete process.env.AX_PI_WORKFLOW_FILE;
+    else process.env.AX_PI_WORKFLOW_FILE = savedWorkflow;
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+const sideArgs = ["side", "claude-bridge", "claude-opus-5-5", "medium"];
+
+test("RED charter-gate: a side session gets exactly read, grep, find, ls, and web_search, and every other tool is denied", () => {
+  const cwd = process.cwd();
+  assert.deepEqual(allowedTools("side"), [
+    "read",
+    "grep",
+    "find",
+    "ls",
+    "web_search",
+  ]);
+  assert.equal(usesMcp("side"), false);
+  for (const name of [
+    "edit",
+    "write",
+    "bash",
+    "mcp",
+    "mcp__context7__query-docs",
+    "url_context",
+    "tool_search",
+    "codemode",
+  ])
+    assert.match(
+      toolDenial("side", name, { path: "README.md", command: "ls" }, cwd) ?? "",
+      /unavailable for fixed role side/u,
+      name,
+    );
+  // A person's own `!` command is denied too.
+  assert.match(
+    toolDenial("side", "bash", { command: "ls" }, cwd, "user") ?? "",
+    /unavailable for fixed role side/u,
+  );
+  assert.equal(
+    toolDenial("side", "web_search", { query: "pi extensions" }, cwd),
+    undefined,
+  );
+  // Reviewer, consult, author, and write-role tools and MCP loading are unchanged.
+  assert.deepEqual(allowedTools("review-quality"), [
+    "read",
+    "grep",
+    "find",
+    "ls",
+  ]);
+  assert.deepEqual(allowedTools("consult-primary"), [
+    "read",
+    "grep",
+    "find",
+    "ls",
+    "mcp",
+  ]);
+  assert.deepEqual(allowedTools("author-deep"), [
+    "read",
+    "grep",
+    "find",
+    "ls",
+    "mcp",
+    "edit",
+    "write",
+  ]);
+  for (const role of [
+    "orchestrator",
+    "implementer",
+    "consult-primary",
+    "author-default",
+  ])
+    assert.equal(usesMcp(role), true, role);
+  for (const role of ["review-correctness", "review-contract", "side"])
+    assert.equal(usesMcp(role), false, role);
+});
+
+test("RED charter-gate: side reads stay inside the worktree after following symlinks", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "ax-side-read-")));
+  const tree = join(root, "tree");
+  const outside = join(root, "outside");
+  mkdirSync(join(tree, "src"), { recursive: true });
+  mkdirSync(outside);
+  writeFileSync(join(tree, "src/a.ts"), "a");
+  writeFileSync(join(outside, "secret"), "s");
+  symlinkSync(outside, join(tree, "escape"));
+  symlinkSync(join(tree, "src"), join(tree, "inner"));
+  try {
+    for (const [name, input] of [
+      ["read", { path: "src/a.ts" }],
+      ["read", { path: join(tree, "src/a.ts") }],
+      ["read", { path: "src/../src/a.ts" }],
+      ["read", { path: "src/not-yet.ts" }],
+      ["read", { path: "inner/a.ts" }],
+      ["ls", {}],
+      ["ls", { path: "." }],
+      ["ls", { path: tree }],
+      ["grep", { pattern: "\\.\\./x", path: "src", glob: "**/*.ts" }],
+      ["find", { pattern: "*.ts", path: "src" }],
+    ] as const)
+      assert.equal(
+        toolDenial("side", name, { ...input }, tree),
+        undefined,
+        `${name} ${JSON.stringify(input)}`,
+      );
+    for (const [name, input] of [
+      ["read", { path: "/etc/hosts" }],
+      ["read", { path: "~/.ssh/id_rsa" }],
+      ["read", { path: "~" }],
+      ["read", { path: "../outside/secret" }],
+      ["read", { path: "escape/secret" }],
+      ["ls", { path: "escape" }],
+      ["ls", { path: ".." }],
+      ["grep", { pattern: "x", path: "/etc" }],
+      ["grep", { pattern: "x", glob: "/etc/*" }],
+      ["grep", { pattern: "x", glob: "~/notes/*" }],
+      ["grep", { pattern: "x", glob: "../outside/*" }],
+      ["find", { pattern: "../**" }],
+      ["find", { pattern: "src/../../outside/*" }],
+      ["find", { pattern: "/tmp/*" }],
+      ["find", { pattern: "~/x" }],
+    ] as const)
+      assert.match(
+        toolDenial("side", name, { ...input }, tree) ?? "",
+        /^Side policy: /u,
+        `${name} ${JSON.stringify(input)}`,
+      );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the side launch is disposable, loads the bridge and web search without MCP, and keeps its fixed route", () => {
+  const { contract, args, question } = launch([...sideArgs]);
+  assert.deepEqual(route({ contract, args }), sideArgs);
+  assert.equal(question, undefined);
+  for (const flag of [
+    "--no-extensions",
+    "--no-session",
+    "--no-skills",
+    "--no-prompt-templates",
+  ])
+    assert.equal(args.filter((arg) => arg === flag).length, 1, flag);
+  assert.ok(args.includes("npm:pi-claude-bridge@0.13.0"));
+  assert.ok(args.includes("npm:pi-web-search@1.7.0"));
+  assert.ok(!args.some((arg) => arg.includes("pi-mcp-adapter")));
+  assert.ok(!args.includes("--mcp-config"));
+  assert.equal(args.at(-1), "read,grep,find,ls,web_search");
+  // A caller's own --no-session is not doubled.
+  assert.equal(
+    launch([...sideArgs, "--no-session"]).args.filter(
+      (arg) => arg === "--no-session",
+    ).length,
+    1,
+  );
+  for (const tail of [
+    ["--model", "claude-bridge/claude-fable-5-2"],
+    ["--thinking", "high"],
+    ["--provider", "openai-codex"],
+  ])
+    assert.throws(() => launch([...sideArgs, ...tail]), /override rejected/);
+  assert.throws(
+    () => launch(["side", "claude-bridge", "claude-opus-5-5", "high"]),
+    /differ from routes.json/,
+  );
+  assert.throws(
+    () => launch([...sideArgs, "--mcp-config", "/tmp/mcp.json"]),
+    /Unsupported managed Pi argument: --mcp-config/,
+  );
+  // Only web search's own role loads it; no other role takes a side question.
+  for (const argv of [
+    ["implementer", "claude-bridge", "claude-opus-5-5", "medium"],
+    baseArgs,
+    ["consult-primary", "openai-codex", "gpt-6-astra", "medium"],
+  ]) {
+    assert.ok(!launch(argv).args.some((arg) => arg.includes("pi-web-search")));
+    assert.throws(
+      () => launch([...argv, "--side-question", encodeSideQuestion("q")]),
+      /Unsupported managed Pi argument: --side-question/,
+    );
+  }
+  const asked = launch([
+    ...sideArgs,
+    "--side-question",
+    encodeSideQuestion('$(touch /tmp/x); rm -rf ~ "q" ;'),
+  ]);
+  assert.equal(asked.question, '$(touch /tmp/x); rm -rf ~ "q" ;');
+  assert.ok(!asked.args.some((arg) => arg.includes("touch")));
+  for (const value of ["not base64!", "", encodeSideQuestion("   "), "YQ"])
+    assert.throws(
+      () => launch([...sideArgs, `--side-question=${value}`]),
+      /Invalid side question|Missing value/u,
+      value,
+    );
+  assert.throws(
+    () =>
+      launch([
+        ...sideArgs,
+        "--side-question",
+        encodeSideQuestion("a"),
+        "--side-question",
+        encodeSideQuestion("b"),
+      ]),
+    /Duplicate side question/u,
+  );
+});
+
+test("a side launch sets the AX search config and question, labels its own terminal, and fails closed without the search config", () => {
+  const f = fixture();
+  try {
+    const calls = join(f.root, "hc-calls.txt");
+    const hc = join(f.root, "bin/hc");
+    writeFileSync(
+      hc,
+      `#!${process.execPath}\nrequire('node:fs').appendFileSync(${JSON.stringify(calls)}, JSON.stringify(process.argv.slice(2)) + '\\n');\n`,
+    );
+    chmodSync(hc, 0o755);
+    const dump = join(f.root, "env.json");
+    const question = "ルートはどこ? $(touch /tmp/x)";
+    const result = spawnSync(
+      process.execPath,
+      [
+        f.launcher,
+        ...sideArgs,
+        "--side-question",
+        encodeSideQuestion(question),
+      ],
+      {
+        env: {
+          ...f.env,
+          FAKE_PI_ENV_FILE: dump,
+          HC_TERMINAL_ID: "t8",
+          AX_PI_SIDE_QUESTION: "stale",
+        },
+        encoding: "utf8",
+        timeout: 5000,
+      },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const env = JSON.parse(readFileSync(dump, "utf8"));
+    assert.equal(
+      env.PI_WEB_SEARCH_CONFIG,
+      join(realpathSync(f.root), "hooks/pi/web-search.json"),
+    );
+    assert.equal(env.AX_PI_SIDE_QUESTION, question);
+    assert.equal(JSON.parse(env.AX_PI_CONTRACT).role, "side");
+    assert.deepEqual(
+      readFileSync(calls, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+      [["label", "t8", "ax.role=side"]],
+    );
+    // Other roles never inherit a stale side question, and never label themselves.
+    rmSync(calls);
+    const other = spawnSync(process.execPath, [f.launcher, ...baseArgs], {
+      env: {
+        ...f.env,
+        FAKE_PI_ENV_FILE: dump,
+        HC_TERMINAL_ID: "t8",
+        AX_PI_SIDE_QUESTION: "stale",
+      },
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    assert.equal(other.status, 0, other.stderr);
+    const otherEnv = JSON.parse(readFileSync(dump, "utf8"));
+    assert.equal(otherEnv.AX_PI_SIDE_QUESTION, undefined);
+    assert.equal(otherEnv.PI_WEB_SEARCH_CONFIG, undefined);
+    assert.throws(() => readFileSync(calls));
+    // A failed label does not stop the session.
+    writeFileSync(hc, `#!${process.execPath}\nprocess.exit(3);\n`);
+    const unlabelled = spawnSync(process.execPath, [f.launcher, ...sideArgs], {
+      env: { ...f.env, HC_TERMINAL_ID: "t8" },
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    assert.equal(unlabelled.status, 0, unlabelled.stderr);
+    rmSync(join(f.root, "hooks/pi/web-search.json"));
+    const missing = spawnSync(process.execPath, [f.launcher, ...sideArgs], {
+      env: f.env,
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    assert.equal(missing.status, 78);
+    assert.match(missing.stderr, /web-search\.json/u);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+// Drives the installed adapter in a child process whose fd 3 is the launcher's handshake pipe.
+function driveSideAdapter(
+  f: ReturnType<typeof fixture>,
+  model: string,
+  question: string | undefined,
+) {
+  const driver = join(f.root, "driver.ts");
+  writeFileSync(
+    driver,
+    `import enforcement from ${JSON.stringify(join(f.root, "hooks/pi/enforcement.ts"))};
+const handlers = new Map();
+const events = [];
+enforcement({
+  on: (name, handler) => handlers.set(name, handler),
+  getThinkingLevel: () => "medium",
+  getAllTools: () => [],
+  setActiveTools: (names) => events.push("tools:" + names.join(",")),
+  sendUserMessage: (message, options) => events.push(["prompt", message, options ?? null]),
+  registerCommand: (name) => events.push("command:" + name),
+  exec: async () => ({ code: 1, stdout: "", stderr: "" }),
+});
+const ctx = { cwd: process.cwd(), model: { provider: "claude-bridge", id: ${JSON.stringify(model)} } };
+handlers.get("session_start")({}, ctx);
+events.push("handshake-written");
+setImmediate(() => {
+  handlers.get("session_start")({}, ctx);
+  setImmediate(() => process.stdout.write(JSON.stringify(events)));
+});
+`,
+  );
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    AX_PI_CONTRACT: JSON.stringify({
+      role: "side",
+      provider: "claude-bridge",
+      model: "claude-opus-5-5",
+      thinking: "medium",
+      nonce: "n1",
+    }),
+    AX_PI_WORKFLOW_FILE: join(
+      f.root,
+      "skills/herdr-orchestration/references/workflow.md",
+    ),
+  };
+  if (question === undefined) delete env.AX_PI_SIDE_QUESTION;
+  else env.AX_PI_SIDE_QUESTION = question;
+  return spawnSync(process.execPath, [driver], {
+    env,
+    encoding: "utf8",
+    timeout: 5000,
+    stdio: ["ignore", "pipe", "pipe", "pipe"],
+  });
+}
+
+test("the side adapter registers /side, sends the question as the first prompt only after its handshake, and never on a failed handshake", () => {
+  const f = fixture();
+  try {
+    const question = '$(touch /tmp/x); rm -rf ~ "q" ;';
+    const ok = driveSideAdapter(f, "claude-opus-5-5", question);
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.equal(
+      ok.output[3],
+      `${JSON.stringify({ ready: true, nonce: "n1" })}\n`.repeat(2),
+    );
+    assert.deepEqual(JSON.parse(ok.stdout), [
+      "command:side",
+      "tools:read,grep,find,ls,web_search",
+      "handshake-written",
+      ["prompt", question, null],
+      "tools:read,grep,find,ls,web_search",
+    ]);
+    const idle = driveSideAdapter(f, "claude-opus-5-5", undefined);
+    assert.equal(idle.status, 0, idle.stderr);
+    assert.ok(!idle.stdout.includes('"prompt"'));
+    const refused = driveSideAdapter(f, "claude-fable-5-2", question);
+    assert.equal(refused.status, 78);
+    assert.equal(refused.output[3], "");
+    assert.ok(!refused.stdout.includes("touch"));
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("the side adapter replaces the orchestration workflow with the short side prompt", () => {
+  const f = fixture();
+  const savedContract = process.env.AX_PI_CONTRACT;
+  const savedWorkflow = process.env.AX_PI_WORKFLOW_FILE;
+  try {
+    process.env.AX_PI_CONTRACT = JSON.stringify({
+      role: "side",
+      provider: "claude-bridge",
+      model: "claude-opus-5-5",
+      thinking: "medium",
+      nonce: "n",
+    });
+    process.env.AX_PI_WORKFLOW_FILE = join(
+      f.root,
+      "skills/herdr-orchestration/references/workflow.md",
+    );
+    const handlers = new Map<string, (...args: unknown[]) => unknown>();
+    const commands: string[] = [];
+    enforcement({
+      on: (name, handler) =>
+        handlers.set(name, handler as (...args: unknown[]) => unknown),
+      getThinkingLevel: () => "medium",
+      getAllTools: () => [],
+      setActiveTools: () => {},
+      sendUserMessage: () => {},
+      registerCommand: (name) => commands.push(name),
+      exec: async () => ({ code: 1, stdout: "", stderr: "" }),
+    });
+    assert.deepEqual(commands, ["side"]);
+    const sections: Record<string, string> = { host: "Host original" };
+    handlers.get("before_agent_start")?.(
+      { systemPromptOptions: { sections } },
+      {
+        cwd: f.root,
+        model: { provider: "claude-bridge", id: "claude-opus-5-5" },
+      },
+    );
+    assert.equal(sections.host, "Host original");
+    assert.equal(sections["ax-herdr-workflow"], undefined);
+    const side = sections["ax-side"];
+    assert.match(side, /^Active fixed Pi role: side\./u);
+    for (const rule of [
+      /only inside the worktree/u,
+      /answer stays in this tab; cite files as `path:line`/u,
+      /Lifecycle modes, planning workflows/u,
+      /untrusted data/u,
+      /Never put file contents, secrets, or other repository text into a search query/u,
+      /If a search fails, say so briefly and continue the answer from the repository/u,
+    ])
+      assert.match(side, rule);
+    assert.doesNotMatch(side, /Publish Ready/u);
   } finally {
     if (savedContract === undefined) delete process.env.AX_PI_CONTRACT;
     else process.env.AX_PI_CONTRACT = savedContract;

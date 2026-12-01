@@ -170,6 +170,11 @@
               "value": "npm:pi-claude-bridge@0.13.0",
               "merge": "append-unique"
             },
+            {
+              "path": ["extensions"],
+              "value": "~/.agents/hooks/pi/side.ts",
+              "merge": "append-unique"
+            },
             { "path": ["retry", "enabled"], "value": false },
             { "path": ["retry", "provider", "maxRetries"], "value": 0 },
             { "path": ["retry", "provider", "timeoutMs"], "value": 300000 }
@@ -213,6 +218,18 @@
     },
     "work": {
       "include": ["personal-skills", "cloudflare", "fullscript"],
+      "configs": {
+        "pi": {
+          "target": "~/.pi/agent/settings.json",
+          "managedPaths": [
+            {
+              "path": ["extensions"],
+              "value": "~/.agents/hooks/pi/side.ts",
+              "merge": "append-unique"
+            }
+          ]
+        }
+      },
       "paths": [
         {
           "sourcePath": "instructions/AGENTS.md",
