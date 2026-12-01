@@ -391,7 +391,8 @@ roles on personal (Opus, Sonnet, and Fable) also load the pinned bridge despite 
 require package download. On the managed Max plan, every Claude bridge route
 uses its 1M context, included in the plan without Extra Usage. Bridge authentication remains in the operator's
 Claude profile. Bridge launches reject alternate billing environment settings.
-Work bootstrap skips Claude Code and the bridge. Work Pi needs a local
+Work bootstrap skips the Claude Code cask and the managed bridge preload.
+Pi still updates packages already configured by the operator. Work Pi needs a local
 `~/.pi/agent/models.json` with the `fs-gateway` Converse provider and the exact
 Bedrock IDs in the work map. The Fullscript gateway authenticates via Cloudflare
 WARP. Set each model's Pi context to 1,000,000 tokens and output limit to

@@ -195,6 +195,18 @@ test("hook sync installs only the selected profile's Pi route table as routes.js
       /Invalid Pi model mapping: work\/opus/,
     );
     writeFileSync(join(routes, "work.json"), '{"opus":"example/work"}');
+    writeFileSync(
+      join(routes, "roles.json"),
+      '{"orchestrator":{"label":"Orchestrator"}}',
+    );
+    assert.throws(
+      () => syncRuntime({ ...input, profile: "work" }),
+      /Invalid Pi family assignment: orchestrator/,
+    );
+    writeFileSync(
+      join(routes, "roles.json"),
+      '{"orchestrator":{"label":"Orchestrator","routes":["opus:medium"]}}',
+    );
     const installed = join(input.installRoot, "agents/hooks/pi");
     for (const profile of ["personal", "work"]) {
       syncRuntime({ ...input, profile });

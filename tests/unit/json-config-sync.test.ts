@@ -245,6 +245,10 @@ test("GREEN pi-config: config sync owns only the generated herdr-core ax templat
   ]);
   const orchestrator = join(directory, "ax-orchestrator.md");
   const generated = readFileSync(orchestrator, "utf8");
+  assert.equal(
+    generated.includes("--provider claude-bridge --model claude-opus-5-5"),
+    true,
+  );
   writeFileSync(orchestrator, "edited\n");
   assert.deepEqual(inspectManagedConfigs(input).findings, [
     "managed_config_drift: herdrTemplates/ax-orchestrator.md.content is different",
@@ -255,6 +259,25 @@ test("GREEN pi-config: config sync owns only the generated herdr-core ax templat
     readFileSync(join(directory, "reviewer.md"), "utf8"),
     "person-owned\n",
   );
+});
+
+test("RED pi-config: malformed family assignments leave the generated templates intact", (t) => {
+  const input = templateOptions(t);
+  syncManagedConfigs(input);
+  const path = join(
+    input.home,
+    ".config/herdr-core/templates/ax-orchestrator.md",
+  );
+  const before = readFileSync(path, "utf8");
+  writeFileSync(
+    join(input.sourceRoot, "hooks/pi/routes/roles.json"),
+    '{"orchestrator":{"label":"Orchestrator"}}',
+  );
+  assert.throws(
+    () => syncManagedConfigs(input),
+    /Invalid Pi family assignment: orchestrator/,
+  );
+  assert.equal(readFileSync(path, "utf8"), before);
 });
 
 function profileOptions(t: TestContext, profile?: string) {

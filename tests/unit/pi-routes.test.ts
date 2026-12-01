@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
-import { launchArguments, launchEnvironment } from "../../hooks/pi/launch.ts";
+import {
+  launchArguments,
+  launchEnvironment,
+  launchPackages,
+  packagesForRoutes,
+} from "../../hooks/pi/launch.ts";
 import {
   resolveJsonPaths,
   updateJsonDocument,
@@ -14,6 +19,11 @@ const routes = resolvePiRoutes("personal");
 
 test("work Claude roles use the gateway without the bridge or ambient AWS credentials", () => {
   const work = resolvePiRoutes("work");
+  assert.deepEqual(packagesForRoutes(routes), launchPackages);
+  assert.deepEqual(packagesForRoutes(work), [
+    "npm:pi-mcp-adapter@7.0.0",
+    "npm:pi-web-search@1.7.0",
+  ]);
   for (const [role, entry] of Object.entries(routes)) {
     const spec = entry.routes[0];
     if (!spec.startsWith("claude-bridge/")) {

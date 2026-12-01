@@ -2,7 +2,7 @@
 // explicit extensions, so a first managed launch does not spend its startup
 // deadline downloading them.
 import { spawnSync } from "node:child_process";
-import { launchPackages } from "../hooks/pi/launch.ts";
+import { launchPackages, packagesForRoutes } from "../hooks/pi/launch.ts";
 import { resolvePiRoutes } from "./ax/pi-routes.ts";
 
 function run(args: string[]): void {
@@ -14,15 +14,10 @@ function run(args: string[]): void {
 }
 
 const profile = process.argv[2];
-const routes = profile ? resolvePiRoutes(profile) : undefined;
-const includesBridge =
-  !routes ||
-  Object.values(routes).some((entry) =>
-    entry.routes.some((route) => route.startsWith("claude-bridge/")),
-  );
-if (includesBridge) run(["update", "--extensions"]);
+const packages = profile
+  ? packagesForRoutes(resolvePiRoutes(profile))
+  : launchPackages;
+run(["update", "--extensions"]);
 // Listing models loads the extension without credentials or a model request.
-for (const pkg of launchPackages.filter(
-  (pkg) => includesBridge || !pkg.startsWith("npm:pi-claude-bridge@"),
-))
+for (const pkg of packages)
   run(["--no-extensions", "-e", pkg, "--list-models", "ax-no-model"]);
