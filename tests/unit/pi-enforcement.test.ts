@@ -1350,21 +1350,39 @@ test("RED charter-gate: side reads stay inside the worktree after following syml
   }
 });
 
-// The installed Pi on PATH, when present, so the policy can be compared with the resolver Pi's tools use.
+// The Pi package that owns `file`: a symlinked bin's target, or an aube shim's recorded target.
+function piPackageOf(file: string): string | undefined {
+  const shim = /^# aube-bin-shim v\d+ target=(.+)$/mu.exec(
+    readFileSync(file, "utf8").slice(0, 4096),
+  )?.[1];
+  const target = shim ? resolve(dirname(file), shim) : file;
+  if (!existsSync(target)) return undefined;
+  for (let dir = dirname(realpathSync(target)); ; dir = dirname(dir)) {
+    const manifest = join(dir, "package.json");
+    if (
+      existsSync(manifest) &&
+      JSON.parse(readFileSync(manifest, "utf8")).name ===
+        "@earendil-works/pi-coding-agent"
+    )
+      return dir;
+    if (dirname(dir) === dir) return undefined;
+  }
+}
+
+// The installed Pi, when present, so the policy can be compared with the resolver Pi's tools use.
+// AX_PI_PACKAGE_ROOT overrides discovery; a mise shim resolves through `mise which pi`.
 function installedPiPackage(): string | undefined {
+  if (process.env.AX_PI_PACKAGE_ROOT) return process.env.AX_PI_PACKAGE_ROOT;
   for (const directory of (process.env.PATH ?? "").split(":")) {
-    const bin = join(directory, "pi");
+    let bin = join(directory, "pi");
     if (!directory || !existsSync(bin)) continue;
-    for (let dir = dirname(realpathSync(bin)); ; dir = dirname(dir)) {
-      const manifest = join(dir, "package.json");
-      if (
-        existsSync(manifest) &&
-        JSON.parse(readFileSync(manifest, "utf8")).name ===
-          "@earendil-works/pi-coding-agent"
-      )
-        return dir;
-      if (dirname(dir) === dir) break;
+    if (realpathSync(bin).endsWith("/mise")) {
+      const which = spawnSync("mise", ["which", "pi"], { encoding: "utf8" });
+      if (which.status !== 0) continue;
+      bin = which.stdout.trim();
     }
+    const pkg = piPackageOf(bin);
+    if (pkg) return pkg;
   }
   return undefined;
 }
@@ -1373,7 +1391,7 @@ test("side read policy allows exactly the paths Pi's own resolver keeps inside t
   const pkg = installedPiPackage();
   const utils = pkg && join(pkg, "dist/core/tools/path-utils.js");
   if (!utils || !existsSync(utils)) {
-    t.skip("no installed Pi on PATH");
+    t.skip("no installed Pi package found");
     return;
   }
   const { resolveReadPath, resolveToCwd } = (await import(
