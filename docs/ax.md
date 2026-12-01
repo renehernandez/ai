@@ -36,7 +36,7 @@ first failing step, naming it. In order, it:
    `~/.config/mise/config.toml`.
 5. installs those global mise tools.
 6. installs Pi's configured packages and pre-downloads the managed launcher's
-   pinned extensions (`pnpm run pi:packages-install`).
+   pinned extensions (`pnpm run pi:packages-install <profile>`).
 7. runs `ax validate` and checks that Node, pnpm, Pi, and OpenSpec run at
    their pinned versions. It fails when another copy shadows a pin, such as a
    global npm package inside a mise Node install, and lists any other copy on
@@ -308,7 +308,7 @@ Side sessions also load the pinned pi-web-search 1.7.0.
 
 Bootstrap pre-downloads these packages, so a cold download does not consume the
 wrapper's 60-second startup deadline. After changing a pin, run
-`pnpm run pi:packages-install` before the next managed session.
+`pnpm run pi:packages-install <profile>` before the next managed session.
 
 On its first start the adapter adds `-builtin:mcp` to `extensions` in
 `~/.pi/agent/settings.json`, so Pi's built-in MCP does not run next to it.
@@ -324,17 +324,21 @@ pnpm ax sync --profile personal
 pnpm ax validate
 ```
 
-Use `work` instead of `personal` for work instructions. Both profiles default
-planning and implementation to exact-model Opus 5.5 through the pinned Claude
-subscription bridge. Astra remains a selectable orchestrator model. Five
+Use `work` instead of `personal` for work instructions. Shared role assignments
+in `hooks/pi/routes/roles.json` reference model families. Each profile map
+at `hooks/pi/routes/<profile>.json` resolves families to exact provider and model
+IDs. Editing a family mapping upgrades every role that uses it in that profile.
+Both profiles default planning and implementation to Opus 5.5. Five
 focused reviewer sessions provide automatic reviews at medium thinking: GPT-6.1
 Sol for correctness, Sonnet 5.5 for risk and quality, GPT-6.1 Sol for
 architecture, GPT-6.1 Terra for simplification, and Sonnet 5.5 for contract
-alignment. Every managed route uses Anthropic models through the Claude bridge
-or OpenAI models through `openai-codex`. Sonnet reviewers use the
-same pinned Claude bridge as Opus, stay read-only, and receive no MCP. Route
+alignment. Personal uses the Claude subscription bridge. Work uses the
+`fs-gateway` Bedrock provider. Both use `openai-codex` for OpenAI models.
+Sonnet reviewers stay read-only and receive no MCP. Route
 changes apply to new sessions; existing sessions keep their launch
 configuration.
+If a saved workflow still points to a previous route, initialize a new workflow
+before launching more workers.
 
 A new Herdr space starts the orchestrator. From a terminal,
 `hc run ax-orchestrator "task"` does the same. Both open Opus 5.5 at medium
@@ -383,11 +387,19 @@ research-only use is an instruction, not an enforced read-only boundary.
 
 Managed launches require Node 26, Pi on PATH, and the synchronized mandatory
 adapter. Nonreview roles explicitly load the pinned MCP adapter, and Claude-model
-roles (Opus, Sonnet, and Fable) also load the pinned bridge despite disabled extension discovery; a first launch can
+roles on personal (Opus, Sonnet, and Fable) also load the pinned bridge despite disabled extension discovery; a first launch can
 require package download. On the managed Max plan, every Claude bridge route
 uses its 1M context, included in the plan without Extra Usage. Bridge authentication remains in the operator's
-Claude profile. AX does not manage credentials, enable paid extra usage, or
-permit API-key, gateway, Bedrock, Vertex, or Foundry environment redirects.
+Claude profile. Bridge launches reject alternate billing environment settings.
+Work bootstrap skips the Claude Code cask and the managed bridge preload.
+Pi still updates packages already configured by the operator. Work Pi needs a local
+`~/.pi/agent/models.json` with the `fs-gateway` Converse provider and the exact
+Bedrock IDs in the work map. The Fullscript gateway authenticates via Cloudflare
+WARP. Use the literal `gateway` as the Pi provider's placeholder key.
+Managed gateway launches preserve AWS settings for shell tools and MCP servers.
+Set each model's Pi context to 1,000,000 tokens and output limit to
+64,000 tokens. Pi uses its normal context compaction when the context fills.
+AX manages no credentials.
 Reviewers only receive read/search tools.
 
 Managed launches follow the project trust you save with Pi's `/trust`, kept in

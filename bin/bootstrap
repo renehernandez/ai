@@ -92,6 +92,9 @@ plutil -extract "profiles.$profile" json -o - "$repo/ax.config.json" >/dev/null 
 
 begin "Homebrew bundle"
 command -v brew >/dev/null || fail "Homebrew is required: https://brew.sh"
+if [[ "$profile" == work ]]; then
+  export HOMEBREW_BUNDLE_CASK_SKIP="${HOMEBREW_BUNDLE_CASK_SKIP:-} claude-code"
+fi
 brew bundle --file "$repo/Brewfile"
 
 begin "herdr-core"
@@ -126,7 +129,7 @@ begin "Global mise tools"
 mise -C "$HOME" install
 
 begin "Pi packages"
-mise -C "$repo" exec -- pnpm run pi:packages-install
+mise -C "$repo" exec -- pnpm run pi:packages-install "$profile"
 
 begin "Validation"
 mise -C "$repo" exec -- pnpm ax validate
@@ -159,5 +162,10 @@ Remaining manual steps:
   - After a PATH change, run \`hc server restart\`; running terminals keep going.
   - Open the Herdr app and start orchestrators from it, or run
     \`hc run ax-orchestrator "task"\`.
-  - Sign in where needed: claude (Claude Code), codex login, and Pi's /login.
+  - Sign in where needed with codex login and Pi's /login.
 EOF
+if [[ "$profile" == work ]]; then
+  echo '  - Configure the local fs-gateway provider in Pi and connect Cloudflare WARP. See docs/ax.md.'
+else
+  echo '  - Sign in to Claude Code with claude.'
+fi

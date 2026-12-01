@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import test from "node:test";
 import {
   decodeSideQuestion,
@@ -14,6 +14,7 @@ import {
   registerSide,
   sideSlug,
 } from "../../hooks/pi/side.ts";
+import { resolvePiRoutes } from "../../scripts/ax/pi-routes.ts";
 
 type Call = { command: string; args: string[] };
 
@@ -38,7 +39,7 @@ function hooksDirectory(): string {
   const hooks = mkdtempSync(join(tmpdir(), "ax-side-hooks-"));
   writeFileSync(
     join(hooks, "routes.json"),
-    JSON.stringify(readRoutes(resolve("hooks/pi/routes/personal.json"))),
+    JSON.stringify(resolvePiRoutes("personal")),
   );
   return hooks;
 }

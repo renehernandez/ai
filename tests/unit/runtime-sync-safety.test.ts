@@ -180,18 +180,40 @@ test("hook sync installs only the selected profile's Pi route table as routes.js
     };
     const routes = join(input.sourceRoot, "hooks/pi/routes");
     mkdirSync(routes, { recursive: true });
-    writeFileSync(join(routes, "personal.json"), '{"table":"personal"}');
+    writeFileSync(
+      join(routes, "roles.json"),
+      '{"orchestrator":{"label":"Orchestrator","routes":["opus:medium"]}}',
+    );
+    writeFileSync(join(routes, "personal.json"), '{"opus":"example/personal"}');
     assert.throws(
       () => syncRuntime({ ...input, profile: "work" }),
       /pi_routes_missing: pi\/routes\/work.json/,
     );
-    writeFileSync(join(routes, "work.json"), '{"table":"work"}');
+    writeFileSync(join(routes, "work.json"), "{}");
+    assert.throws(
+      () => syncRuntime({ ...input, profile: "work" }),
+      /Invalid Pi model mapping: work\/opus/,
+    );
+    writeFileSync(join(routes, "work.json"), '{"opus":"example/work"}');
+    writeFileSync(
+      join(routes, "roles.json"),
+      '{"orchestrator":{"label":"Orchestrator"}}',
+    );
+    assert.throws(
+      () => syncRuntime({ ...input, profile: "work" }),
+      /Invalid Pi family assignment: orchestrator/,
+    );
+    writeFileSync(
+      join(routes, "roles.json"),
+      '{"orchestrator":{"label":"Orchestrator","routes":["opus:medium"]}}',
+    );
     const installed = join(input.installRoot, "agents/hooks/pi");
     for (const profile of ["personal", "work"]) {
       syncRuntime({ ...input, profile });
       assert.equal(
-        readFileSync(join(installed, "routes.json"), "utf-8"),
-        `{"table":"${profile}"}`,
+        JSON.parse(readFileSync(join(installed, "routes.json"), "utf-8"))
+          .orchestrator.routes[0],
+        `example/${profile}:medium`,
       );
       assert.deepEqual(readdirSync(installed), ["routes.json"]);
     }

@@ -1,50 +1,8 @@
 {
-  "orchestrator": {
-    "label": "Orchestrator",
-    "routes": ["claude-bridge/claude-opus-5-5:medium"]
-  },
-  "implementer": {
-    "label": "Opus 5.5 · Implement",
-    "routes": ["claude-bridge/claude-opus-5-5:medium"]
-  },
-  "author-default": {
-    "label": "Opus · Default Author",
-    "routes": ["claude-bridge/claude-opus-5-5:medium"]
-  },
-  "author-deep": {
-    "label": "Fable · Deep Author",
-    "routes": ["claude-bridge/claude-fable-5-2:medium"]
-  },
-  "review-correctness": {
-    "label": "Sol · Correctness Review",
-    "routes": ["openai-codex/gpt-6.1-sol:medium"]
-  },
-  "review-quality": {
-    "label": "Sonnet · Risk & Quality Review",
-    "routes": ["claude-bridge/claude-sonnet-5-5:medium"]
-  },
-  "review-architecture": {
-    "label": "Sol · Architecture Review",
-    "routes": ["openai-codex/gpt-6.1-sol:medium"]
-  },
-  "review-simplification": {
-    "label": "Terra · Simplification Review",
-    "routes": ["openai-codex/gpt-6.1-terra:medium"]
-  },
-  "review-contract": {
-    "label": "Sonnet · Contract Review",
-    "routes": ["claude-bridge/claude-sonnet-5-5:medium"]
-  },
-  "consult-primary": {
-    "label": "Astra · Primary Consult",
-    "routes": ["openai-codex/gpt-6-astra:medium"]
-  },
-  "consult-secondary": {
-    "label": "Fable · Secondary Consult",
-    "routes": ["claude-bridge/claude-fable-5-2:medium"]
-  },
-  "side": {
-    "label": "Opus · Side",
-    "routes": ["claude-bridge/claude-opus-5-5:medium"]
-  }
+  "opus": "fs-gateway/global.anthropic.claude-opus-5-5",
+  "fable": "fs-gateway/global.anthropic.claude-fable-5-2",
+  "sol": "openai-codex/gpt-6.1-sol",
+  "sonnet": "fs-gateway/global.anthropic.claude-sonnet-5-5",
+  "terra": "openai-codex/gpt-6.1-terra",
+  "astra": "openai-codex/gpt-6-astra"
 }

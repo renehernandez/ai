@@ -19,12 +19,9 @@ const mcpPackage = "npm:pi-mcp-adapter@7.0.0";
 const claudeBridgePackage = "npm:pi-claude-bridge@0.13.0";
 // Only the side role loads web search.
 const webSearchPackage = "npm:pi-web-search@1.7.0";
-// Packages managed launches load explicitly; bootstrap pre-downloads them.
-export const launchPackages = [
-  claudeBridgePackage,
-  mcpPackage,
-  webSearchPackage,
-];
+function providerPackage(provider: string): string | undefined {
+  return provider === "claude-bridge" ? claudeBridgePackage : undefined;
+}
 // The side session's search backend; the package re-reads it on every search.
 const webSearchConfig = join(directory, "web-search.json");
 // A side question travels as base64 in argv and reaches the adapter, never a shell, as this variable.
@@ -70,9 +67,22 @@ export function launchEnvironment(
 type Route = { provider: string; model: string; thinking: string };
 export type RouteTable = Record<string, { label: string; routes: string[] }>;
 
+export function packagesForRoutes(table: RouteTable): string[] {
+  const packages = Object.values(table)
+    .flatMap(({ routes }) =>
+      routes.map((spec) => providerPackage(parseRoute(spec).provider)),
+    )
+    .filter((pkg) => pkg !== undefined);
+  return [...new Set([...packages, mcpPackage, webSearchPackage])];
+}
+
 // The tracked route table installed beside the launcher; every launch must name a route it lists.
 export function readRoutes(path = join(directory, "routes.json")): RouteTable {
   const table = JSON.parse(readFileSync(path, "utf8")) as RouteTable;
+  return validateRoutes(table);
+}
+
+export function validateRoutes(table: RouteTable): RouteTable {
   for (const [role, entry] of Object.entries(table ?? {})) {
     if (
       !roles.includes(role) ||
@@ -259,7 +269,8 @@ export function launchArguments(
   if (role === "side")
     for (const flag of ["--no-session", "--no-skills", "--no-prompt-templates"])
       if (!args.includes(flag)) args.push(flag);
-  if (provider === "claude-bridge") args.push("-e", claudeBridgePackage);
+  const extension = providerPackage(provider);
+  if (extension) args.push("-e", extension);
   if (usesMcp(role)) args.push("-e", mcpPackage);
   if (role === "side") args.push("-e", webSearchPackage);
   args.push(

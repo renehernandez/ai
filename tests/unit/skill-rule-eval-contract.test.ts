@@ -40,8 +40,8 @@ import {
   simulatedCoverageGap,
   uncoveredManagedSkills,
 } from "../../evals/skills-rules/scenarios.ts";
-import { readRoutes } from "../../hooks/pi/launch.ts";
 import { herdrTemplates } from "../../scripts/ax/herdr-templates.ts";
+import { resolvePiRoutes } from "../../scripts/ax/pi-routes.ts";
 import { read } from "../../scripts/charter-validator-reader.ts";
 import {
   bindWake,
@@ -456,9 +456,9 @@ test("GREEN skill-rule-evals: Pi reuses the managed handoff and review skills", 
 
 test("GREEN skill-rule-evals: the workflow contract and docs name only orchestrator templates AX generates", () => {
   for (const profile of Object.keys(axConfig.profiles)) {
-    const generated = herdrTemplates(
-      readRoutes(`hooks/pi/routes/${profile}.json`),
-    ).map(({ file }) => file.replace(/\.md$/, ""));
+    const generated = herdrTemplates(resolvePiRoutes(profile)).map(({ file }) =>
+      file.replace(/\.md$/, ""),
+    );
     for (const path of [
       "skills/herdr-orchestration/references/workflow.md",
       "docs/ax.md",
@@ -535,9 +535,7 @@ test("RED skill-rule-evals: consult planners take purpose names, so a model swap
     /`consult-primary`, shown as\s+\*\*Astra · Primary Consult\*\*[\s\S]*`consult-secondary`, shown as\s+\*\*Fable · Secondary Consult\*\*/,
   );
   assert.match(docs, /hc run ax-consult-primary "question"/);
-  const routes: Record<string, { routes: string[] }> = JSON.parse(
-    read("hooks/pi/routes/personal.json"),
-  );
+  const routes = resolvePiRoutes("personal");
   const [, major, minor] =
     /^claude-bridge\/claude-fable-(\d+)-(\d+):/.exec(
       routes["consult-secondary"].routes[0],

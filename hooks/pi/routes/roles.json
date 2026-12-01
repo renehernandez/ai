@@ -1,0 +1,50 @@
+{
+  "orchestrator": {
+    "label": "Orchestrator",
+    "routes": ["opus:medium"]
+  },
+  "implementer": {
+    "label": "Opus 5.5 · Implement",
+    "routes": ["opus:medium"]
+  },
+  "author-default": {
+    "label": "Opus · Default Author",
+    "routes": ["opus:medium"]
+  },
+  "author-deep": {
+    "label": "Fable · Deep Author",
+    "routes": ["fable:medium"]
+  },
+  "review-correctness": {
+    "label": "Sol · Correctness Review",
+    "routes": ["sol:medium"]
+  },
+  "review-quality": {
+    "label": "Sonnet · Risk & Quality Review",
+    "routes": ["sonnet:medium"]
+  },
+  "review-architecture": {
+    "label": "Sol · Architecture Review",
+    "routes": ["sol:medium"]
+  },
+  "review-simplification": {
+    "label": "Terra · Simplification Review",
+    "routes": ["terra:medium"]
+  },
+  "review-contract": {
+    "label": "Sonnet · Contract Review",
+    "routes": ["sonnet:medium"]
+  },
+  "consult-primary": {
+    "label": "Astra · Primary Consult",
+    "routes": ["astra:medium"]
+  },
+  "consult-secondary": {
+    "label": "Fable · Secondary Consult",
+    "routes": ["fable:medium"]
+  },
+  "side": {
+    "label": "Opus · Side",
+    "routes": ["opus:medium"]
+  }
+}

@@ -121,10 +121,10 @@ another author or implementer is in flight, or before the current planning
 round is triaged. A state initialized before author routes existed refuses
 `author` and planning `review`, naming `init`.
 
-Opus orchestrator and implementer routes use the pinned subscription bridge and exact
-model identity. They do not accept API-key, auth-token, gateway, Bedrock, Vertex,
-or Foundry environment redirects, paid long-context fallback, AskClaude
-delegation, or model fallback. Authentication and account billing controls remain
+Opus orchestrator and implementer routes use exact model identity. Personal
+uses the pinned subscription bridge with alternate billing redirects, paid
+long-context fallback, and AskClaude delegation disabled. Work uses the
+Fullscript Bedrock gateway. Authentication and account billing controls remain
 operator-owned. Quota, authentication, and model-availability failures stop the
 workflow instead of changing provider or model.
 

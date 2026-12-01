@@ -200,7 +200,7 @@ test("RED pi-config: invalid JSON leaves every target unchanged", (t) => {
 function templateOptions(t: TestContext) {
   const input = fixture(t);
   mkdirSync(join(input.sourceRoot, "hooks/pi/routes"), { recursive: true });
-  for (const table of ["personal.json", "work.json"])
+  for (const table of ["personal.json", "work.json", "roles.json"])
     copyFileSync(
       join(import.meta.dirname, "../../hooks/pi/routes", table),
       join(input.sourceRoot, "hooks/pi/routes", table),
@@ -222,6 +222,10 @@ function templateOptions(t: TestContext) {
 
 test("GREEN pi-config: config sync owns only the generated herdr-core ax templates, repairs their drift and prunes stale ones", (t) => {
   const input = templateOptions(t);
+  input.config.profiles = {
+    ...input.config.profiles,
+    work: input.config.profiles.personal,
+  };
   const directory = join(input.home, ".config/herdr-core/templates");
   mkdirSync(directory, { recursive: true });
   writeFileSync(join(directory, "reviewer.md"), "person-owned\n");
@@ -245,6 +249,18 @@ test("GREEN pi-config: config sync owns only the generated herdr-core ax templat
   ]);
   const orchestrator = join(directory, "ax-orchestrator.md");
   const generated = readFileSync(orchestrator, "utf8");
+  assert.equal(
+    generated.includes("--provider claude-bridge --model claude-opus-5-5"),
+    true,
+  );
+  syncManagedConfigs({ ...input, profile: "work" });
+  assert.equal(
+    readFileSync(orchestrator, "utf8").includes(
+      "--provider fs-gateway --model global.anthropic.claude-opus-5-5",
+    ),
+    true,
+  );
+  syncManagedConfigs(input);
   writeFileSync(orchestrator, "edited\n");
   assert.deepEqual(inspectManagedConfigs(input).findings, [
     "managed_config_drift: herdrTemplates/ax-orchestrator.md.content is different",
@@ -255,6 +271,34 @@ test("GREEN pi-config: config sync owns only the generated herdr-core ax templat
     readFileSync(join(directory, "reviewer.md"), "utf8"),
     "person-owned\n",
   );
+});
+
+test("RED pi-config: malformed family assignments leave the generated templates intact", (t) => {
+  const input = templateOptions(t);
+  syncManagedConfigs(input);
+  const path = join(
+    input.home,
+    ".config/herdr-core/templates/ax-orchestrator.md",
+  );
+  const before = readFileSync(path, "utf8");
+  writeFileSync(
+    join(input.sourceRoot, "hooks/pi/routes/roles.json"),
+    '{"orchestrator":{"label":"Orchestrator"}}',
+  );
+  assert.throws(
+    () => syncManagedConfigs(input),
+    /Invalid Pi family assignment: orchestrator/,
+  );
+  assert.equal(readFileSync(path, "utf8"), before);
+  writeFileSync(
+    join(input.sourceRoot, "hooks/pi/routes/roles.json"),
+    '{"orchestrator":{"label":"Orchestrator","routes":[5]}}',
+  );
+  assert.throws(
+    () => syncManagedConfigs(input),
+    /Invalid Pi family assignment: orchestrator/,
+  );
+  assert.equal(readFileSync(path, "utf8"), before);
 });
 
 function profileOptions(t: TestContext, profile?: string) {
