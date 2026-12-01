@@ -222,8 +222,10 @@ Once that retry is spent, or when the launch returned no identity, `nextStep`
 stops at `awaiting-user` before triage. The orchestrator tells the user which
 lenses lack independent evidence. The user then chooses a `retry-launch` with
 an `authorizationSource`, or an exact `waiver` of each
-`<role>:review-evidence` gate with `requestedAction` `triage`. A degraded
-reviewer is retried only before its round is triaged.
+`<role>:review-evidence` gate with `requestedAction` `triage`, which covers
+every later action on that target; an evidence waiver scoped to another action
+covers only that action. A degraded reviewer is retried only before its round
+is triaged.
 
 The replacement alone owns the worktree; every earlier attempt stays in the
 worker's attempt history. Until the workflow finishes, each tick checks

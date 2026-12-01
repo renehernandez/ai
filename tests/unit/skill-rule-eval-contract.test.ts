@@ -843,6 +843,10 @@ test("RED skill-rule-evals: a degraded reviewer stops for the user after one aut
     /The user then chooses a `retry-launch` with\s+an `authorizationSource`, or an exact `waiver`/,
   );
   assert.match(workflow, /`triage`\s+refuses fallback assessments/);
+  assert.match(
+    workflow,
+    /evidence waiver scoped to another action\s+covers only that action/,
+  );
   for (const surface of [skill, workflow])
     assert.doesNotMatch(
       surface,

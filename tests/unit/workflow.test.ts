@@ -1232,6 +1232,23 @@ test("RED pi-workflow: a degraded reviewer stops for the user instead of an inli
     ),
     /triage|waiver/,
   );
+  // An evidence waiver scoped to another action unblocks triage but never settles handoff.
+  await transition(g.path, "waiver", {
+    phase: "planning",
+    target: (await g.read()).rounds.planning?.fingerprint,
+    requestedAction: "publication",
+    failedGates: roles.map((role) => `${role}:review-evidence`),
+    reason: "User: waive the missing reviewers for publication only.",
+  });
+  await transition(g.path, "triage", { phase: "planning", decisions: [] });
+  await assert.rejects(
+    handoff(
+      g.path,
+      { briefPath: g.artifactPath, planResolution: "Wrong-action waiver." },
+      g.transport,
+    ),
+    /exact scoped waiver of its review-evidence gate/,
+  );
   // A state triaged with an inline assessment before this change still settles.
   const legacy = await g.read();
   legacy.assessments = {

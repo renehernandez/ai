@@ -1351,10 +1351,11 @@ export async function retryLaunch(
         (conflict && worker.conflictReports?.length === 0)),
     "retry-launch needs the recorded ambiguous, undelivered, or degraded review attempt, or a quiet conflict with no report at the worktree head",
   );
-  requireThat(
-    !ended || !state.decisions[input.worker.split(":")[0] as Phase],
-    "The review round is already triaged; a degraded reviewer is retried only before triage",
-  );
+  const untriaged = (current: Workflow) =>
+    !ended || !current.decisions[input.worker.split(":")[0] as Phase];
+  const triaged =
+    "The review round is already triaged; a degraded reviewer is retried only before triage";
+  requireThat(untriaged(state), triaged);
   requireThat(
     !(conflict || worker.attempts?.length) ||
       nonempty(input.authorizationSource),
@@ -1389,6 +1390,7 @@ export async function retryLaunch(
         ),
       "Worker or conflict state changed before the relaunch reservation",
     );
+    requireThat(untriaged(current), triaged);
     for (const item of target.attempts ?? [])
       if (item.status === "conflict") item.status = "superseded";
     supersede(

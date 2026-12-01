@@ -61,8 +61,9 @@ person's explicit authority. This follows plan-author workers (PR #52).
   with a message naming `retry-launch` and `waiver`.
 - `triage` refuses while any degraded or failed reviewer lacks a waiver of its
   `<role>:review-evidence` gate. The gate text asks for `requestedAction`
-  `triage`, and an evidence waiver counts for every later action on the same
-  target, so it never collides with a later finding waiver for `handoff`.
+  `triage`. A `triage`-scoped evidence waiver counts for every later action on
+  the same target, so it never collides with a later finding waiver for
+  `handoff`; an evidence waiver scoped to another action stays exact.
 - `settled` keeps honoring assessments already recorded in a state, so a
   workflow that triaged with an assessment before this change still advances.
   [confidence: 0.8 - likely]

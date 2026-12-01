@@ -1366,7 +1366,9 @@ export function settled(
           (item) =>
             item.role === role &&
             validOutcomes(item.outcomes, assignedLenses(state, phase, role)),
-        ) || waiverFor(state, phase, undefined, gate),
+        ) ||
+          waiverFor(state, phase, "triage", gate) ||
+          waiverFor(state, phase, requestedAction, gate),
         `${role} degraded evidence needs an exact scoped waiver of its review-evidence gate`,
       );
     }
