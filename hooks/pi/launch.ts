@@ -68,9 +68,6 @@ export function launchEnvironment(
   delete env[sideQuestionVariable];
   if (provider === "claude-bridge")
     for (const name of alternateBillingEnvironment) delete env[name];
-  if (provider === "fs-gateway")
-    for (const name of Object.keys(env))
-      if (/^(?:AWS_|ANTHROPIC_|CLAUDE_CODE_USE_)/u.test(name)) delete env[name];
   return env;
 }
 

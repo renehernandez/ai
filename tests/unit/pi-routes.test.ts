@@ -17,7 +17,7 @@ const config = JSON.parse(readFileSync("ax.config.json", "utf8"));
 const personal = config.profiles.personal.configs;
 const routes = resolvePiRoutes("personal");
 
-test("work Claude roles use the gateway without the bridge or ambient AWS credentials", () => {
+test("work Claude roles use the gateway without the bridge and keep AWS tool settings", () => {
   const work = resolvePiRoutes("work");
   assert.deepEqual(packagesForRoutes(routes), launchPackages);
   assert.deepEqual(packagesForRoutes(work), [
@@ -41,13 +41,10 @@ test("work Claude roles use the gateway without the bridge or ambient AWS creden
   assert.ok(!launch.args.some((arg) => arg.includes("pi-claude-bridge")));
   assert.deepEqual(
     launchEnvironment("fs-gateway", {
-      AWS_ENDPOINT_URL_BEDROCK_RUNTIME: "https://example.test",
-      AWS_BEARER_TOKEN_BEDROCK: "example",
-      ANTHROPIC_API_KEY: "example",
-      CLAUDE_CODE_USE_BEDROCK: "1",
-      HTTPS_PROXY: "https://proxy.example.test",
+      AWS_PROFILE: "work",
+      AWS_REGION: "us-east-1",
     }),
-    { HTTPS_PROXY: "https://proxy.example.test" },
+    { AWS_PROFILE: "work", AWS_REGION: "us-east-1" },
   );
 });
 

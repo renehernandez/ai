@@ -395,7 +395,9 @@ Work bootstrap skips the Claude Code cask and the managed bridge preload.
 Pi still updates packages already configured by the operator. Work Pi needs a local
 `~/.pi/agent/models.json` with the `fs-gateway` Converse provider and the exact
 Bedrock IDs in the work map. The Fullscript gateway authenticates via Cloudflare
-WARP. Set each model's Pi context to 1,000,000 tokens and output limit to
+WARP. Use the literal `gateway` as the Pi provider's placeholder key.
+Managed gateway launches preserve AWS settings for shell tools and MCP servers.
+Set each model's Pi context to 1,000,000 tokens and output limit to
 64,000 tokens. Pi uses its normal context compaction when the context fills.
 AX manages no credentials.
 Reviewers only receive read/search tools.

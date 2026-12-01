@@ -65,6 +65,7 @@ test("RED hook-registration: MCP and Pi runtime configuration, including the her
       ".pi/agent/mcp-adapter.json",
       ".pi/agent/claude-bridge.json",
       ".pi/agent/models.json",
+      ".pi/agent/auth.json",
       ".pi/agent/settings.json",
       ".config/mise/config.toml",
     ])
@@ -256,7 +257,7 @@ test("GREEN hook-registration: registration renders the declared hook", () => {
         },
       },
     }),
-    /hooks\/pi\/launch\.ts|--mode|pi-claude-bridge|fs-gateway/u,
+    /hooks\/pi\/launch\.ts|--mode|pi-claude-bridge|fs-gateway|AWS_PROFILE/u,
   );
   // Wake delivery runs inside the managed Pi extension; it is never rendered as a harness hook either.
   assert.doesNotMatch(
