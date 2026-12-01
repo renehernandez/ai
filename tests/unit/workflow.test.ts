@@ -2528,14 +2528,13 @@ test("large plan, implementation and handoff use private snapshots with bounded 
     await transition(f.path, "triage", { phase, decisions: [] });
   };
   await review("planning");
+  // Handoff needs the reviewed plan back in place; the brief is a separate file.
+  await writeFile(f.artifactPath, `planning\n${large}`);
   const brief = `Accepted implementation brief\n${large}`;
   const planResolution = `Plan decisions\n${large}`;
-  await writeFile(f.artifactPath, brief);
-  await handoff(
-    f.path,
-    { briefPath: f.artifactPath, planResolution },
-    transport,
-  );
+  const briefPath = join(f.dir, "implementation-brief.md");
+  await writeFile(briefPath, brief);
+  await handoff(f.path, { briefPath, planResolution }, transport);
   const handed = (await f.read()).handoff;
   assert.ok(handed);
   await verify(handed.brief, brief);
@@ -5717,4 +5716,34 @@ test("GREEN pi-workflow: kept planning fixes and later plan changes go to a fres
   assert.equal(await nextAction(f), "review");
   await reviewAuthoredPlan(f);
   assert.equal((await f.read()).priorRounds?.planning?.length, 2);
+});
+
+test("RED pi-workflow: handoff refuses a plan that changed after its clean round, or a newer authored plan without one", async () => {
+  const f = await fixture();
+  await authorPlan(f, {}, "Plan v1.");
+  await reviewAuthoredPlan(f);
+  await f.step();
+  await transition(f.path, "triage", { phase: "planning", decisions: [] });
+  const accept = () =>
+    handoff(
+      f.path,
+      { briefPath: planPath(f), planResolution: "Settled." },
+      f.transport,
+    );
+  await writeFile(planPath(f), "Plan v1 with an unreviewed edit.");
+  await assert.rejects(
+    accept(),
+    /clean planning round on the latest authored plan/,
+  );
+  await authorPlan(f, {}, "Plan v2.");
+  await assert.rejects(
+    accept(),
+    /clean planning round on the latest authored plan/,
+  );
+  assert.equal((await f.read()).handoff, undefined);
+  await reviewAuthoredPlan(f);
+  await f.step();
+  await transition(f.path, "triage", { phase: "planning", decisions: [] });
+  await f.accept();
+  assert.equal((await f.read()).handoff?.status, "complete");
 });

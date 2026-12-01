@@ -976,17 +976,34 @@ export async function handoff(
     nonempty(brief) && nonempty(input.planResolution),
     "A nonempty implementation brief and plan finding resolution are required",
   );
+  const authoredPath = initial.author?.session.plan?.path;
+  const planText = authoredPath
+    ? await readFile(resolve(initial.cwd, authoredPath), "utf8").catch(
+        () => undefined,
+      )
+    : undefined;
   const baseline = await worktree(initial.cwd);
   await locked(path, async (state) => {
     requireThat(!state.finished, "Workflow already finished");
     clean(state, "planning", "handoff");
+    requireThat(!state.handoff, "Implementation handoff already dispatched");
+    // Only the latest authored plan, unchanged since its clean round, goes to implementation.
+    const plan = state.author?.session.plan;
+    requireThat(
+      !authored(state) ||
+        (state.author?.session.status === "complete" &&
+          plan?.path === authoredPath &&
+          !plan.openQuestions.length &&
+          state.rounds.planning?.planSha === plan.sha256 &&
+          digest(planText ?? "") === plan.sha256),
+      "Handoff needs a clean planning round on the latest authored plan, unchanged since its author reported it",
+    );
     requireThat(
       state.deliveryPolicy &&
         state.deliveryPolicy.ci !== "unknown" &&
         state.deliveryPolicy.reviewer !== "unknown",
       "Resolved delivery policy is required before handoff",
     );
-    requireThat(!state.handoff, "Implementation handoff already dispatched");
     const snapshots = await createSnapshots(path, {
       "brief.md": brief,
       "plan-resolution.md": input.planResolution,

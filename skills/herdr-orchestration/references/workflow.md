@@ -114,7 +114,9 @@ answers. A planning `review` needs that complete report, the reported plan as
 its `artifactPath`, and an unchanged digest; the round records it. Every later
 change, including consult advice or a person's request after a clean round,
 goes through a fresh `author`, which archives the previous one to
-`priorAuthors`, and then a fresh round. `author` refuses after handoff, while
+`priorAuthors`, and then a fresh round. `handoff` refuses unless the clean
+planning round reviewed the latest authored plan and the file still matches
+its digest. `author` refuses after handoff, while
 another author or implementer is in flight, or before the current planning
 round is triaged. A state initialized before author routes existed refuses
 `author` and planning `review`, naming `init`.

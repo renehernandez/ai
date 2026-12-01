@@ -427,6 +427,10 @@ test("RED skill-rule-evals: the orchestrator never writes the plan; a fresh defa
     contract.replace(/\s+/g, " "),
     /never substitutes the other author/,
   );
+  assert.match(
+    contract.replace(/\s+/g, " "),
+    /`handoff` refuses unless the clean planning round reviewed the latest authored plan and the file still matches its digest\./,
+  );
   assert.match(contract, /\| `author` \| `briefPath`; optional `author`/);
   assert.match(
     docs,
