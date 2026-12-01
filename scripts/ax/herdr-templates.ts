@@ -1,9 +1,6 @@
 import { join } from "node:path";
-import {
-  parseRoute,
-  type RouteTable,
-  readRoutes,
-} from "../../hooks/pi/launch.ts";
+import { parseRoute, type RouteTable } from "../../hooks/pi/launch.ts";
+import { resolvePiRoutes } from "./pi-routes.ts";
 
 export const HERDR_TEMPLATES_TARGET = "~/.config/herdr-core/templates";
 const LAUNCHER = "~/.agents/hooks/pi/launch.ts";
@@ -77,6 +74,6 @@ export function readHerdrTemplates(
   profile: string,
 ): HerdrTemplate[] {
   return herdrTemplates(
-    readRoutes(join(sourceRoot, "hooks/pi/routes", `${profile}.json`)),
+    resolvePiRoutes(profile, join(sourceRoot, "hooks/pi/routes")),
   );
 }

@@ -1,33 +1,61 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
-import {
-  launchArguments,
-  launchEnvironment,
-  readRoutes,
-} from "../../hooks/pi/launch.ts";
+import { launchArguments, launchEnvironment } from "../../hooks/pi/launch.ts";
 import {
   resolveJsonPaths,
   updateJsonDocument,
 } from "../../scripts/ax/json-config.ts";
+import { resolvePiRoutes } from "../../scripts/ax/pi-routes.ts";
 
 const config = JSON.parse(readFileSync("ax.config.json", "utf8"));
 const personal = config.profiles.personal.configs;
-const routes = readRoutes("hooks/pi/routes/personal.json");
+const routes = resolvePiRoutes("personal");
+
+test("work Claude roles use the gateway without the bridge or ambient AWS credentials", () => {
+  const work = resolvePiRoutes("work");
+  for (const [role, entry] of Object.entries(routes)) {
+    const spec = entry.routes[0];
+    if (!spec.startsWith("claude-bridge/")) {
+      assert.deepEqual(work[role], entry);
+      continue;
+    }
+    const expected = spec.replace(
+      "claude-bridge/",
+      "fs-gateway/global.anthropic.",
+    );
+    assert.deepEqual(work[role].routes, [expected]);
+  }
+  const launch = launchArguments(["orchestrator"], work);
+  assert.equal(launch.contract.model, "global.anthropic.claude-opus-5-5");
+  assert.ok(!launch.args.some((arg) => arg.includes("pi-claude-bridge")));
+  assert.deepEqual(
+    launchEnvironment("fs-gateway", {
+      AWS_ENDPOINT_URL_BEDROCK_RUNTIME: "https://example.test",
+      AWS_BEARER_TOKEN_BEDROCK: "example",
+      ANTHROPIC_API_KEY: "example",
+      CLAUDE_CODE_USE_BEDROCK: "1",
+      HTTPS_PROXY: "https://proxy.example.test",
+    }),
+    { HTTPS_PROXY: "https://proxy.example.test" },
+  );
+});
 
 test("every profile has a route table with the same roles and labels", () => {
-  const tables = readdirSync("hooks/pi/routes").sort();
+  const tables = readdirSync("hooks/pi/routes")
+    .filter((file) => file !== "roles.json")
+    .sort();
   assert.deepEqual(
     tables,
     Object.keys(config.profiles)
       .sort()
       .map((name) => `${name}.json`),
   );
-  const roles = (table: ReturnType<typeof readRoutes>) =>
+  const roles = (table: ReturnType<typeof resolvePiRoutes>) =>
     Object.entries(table).map(([role, entry]) => [role, entry.label]);
   for (const table of tables)
     assert.deepEqual(
-      roles(readRoutes(`hooks/pi/routes/${table}`)),
+      roles(resolvePiRoutes(table.replace(/\.json$/, ""))),
       roles(routes),
       table,
     );
@@ -93,9 +121,13 @@ test("both profiles append the /side extension to Pi settings without removing o
 
 test("both profile tables route the side role to Opus at medium thinking", () => {
   for (const table of ["personal", "work"])
-    assert.deepEqual(readRoutes(`hooks/pi/routes/${table}.json`).side, {
+    assert.deepEqual(resolvePiRoutes(table).side, {
       label: "Opus · Side",
-      routes: ["claude-bridge/claude-opus-5-5:medium"],
+      routes: [
+        table === "work"
+          ? "fs-gateway/global.anthropic.claude-opus-5-5:medium"
+          : "claude-bridge/claude-opus-5-5:medium",
+      ],
     });
 });
 
@@ -192,14 +224,22 @@ test("Opus is the subscription-backed default and five focused reviewers span So
 
 test("plan authors have purpose names: Opus writes by default and Fable is the deep author", () => {
   for (const table of ["personal", "work"]) {
-    const profile = readRoutes(`hooks/pi/routes/${table}.json`);
+    const profile = resolvePiRoutes(table);
     assert.deepEqual(profile["author-default"], {
       label: "Opus · Default Author",
-      routes: ["claude-bridge/claude-opus-5-5:medium"],
+      routes: [
+        table === "work"
+          ? "fs-gateway/global.anthropic.claude-opus-5-5:medium"
+          : "claude-bridge/claude-opus-5-5:medium",
+      ],
     });
     assert.deepEqual(profile["author-deep"], {
       label: "Fable · Deep Author",
-      routes: ["claude-bridge/claude-fable-5-2:medium"],
+      routes: [
+        table === "work"
+          ? "fs-gateway/global.anthropic.claude-fable-5-2:medium"
+          : "claude-bridge/claude-fable-5-2:medium",
+      ],
     });
   }
 });

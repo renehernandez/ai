@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import test from "node:test";
+import { resolvePiRoutes } from "../../scripts/ax/pi-routes.ts";
 import { read } from "../../scripts/charter-validator-reader.ts";
 import {
   sessionNames,
@@ -892,12 +893,17 @@ test("GREEN pi-workflow: init reads the installed route table of the selected pr
     for (const profile of ["personal", "work"]) {
       await writeFile(
         join(installed, "routes.json"),
-        read(`hooks/pi/routes/${profile}.json`),
+        JSON.stringify(resolvePiRoutes(profile)),
       );
       const tracked = join(home, `${profile}.json`);
       await initialize(tracked, { cwd: home });
       const { routes } = JSON.parse(await readFile(tracked, "utf8"));
-      assert.equal(routes.implementer.model, "claude-opus-5-5", profile);
+      assert.equal(
+        routes.implementer.model,
+        profile === "work"
+          ? "global.anthropic.claude-opus-5-5"
+          : "claude-opus-5-5",
+      );
     }
   } finally {
     process.env.HOME = previousHome;

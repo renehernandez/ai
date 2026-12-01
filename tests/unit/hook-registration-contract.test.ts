@@ -12,6 +12,7 @@ test("RED hook-registration: MCP and Pi runtime configuration, including the her
     for (const path of [
       ".agents/hooks/pi/routes.json",
       ".agents/hooks/pi/routes/personal.json",
+      ".agents/hooks/pi/routes/roles.json",
       ".agents/hooks/pi/routes/work.json",
       ".agents/hooks/pi/launch.ts",
       ".pi/agent/trust.json",

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import test from "node:test";
-import { launchArguments, readRoutes } from "../../hooks/pi/launch.ts";
+import { launchArguments } from "../../hooks/pi/launch.ts";
 import { herdrTemplates } from "../../scripts/ax/herdr-templates.ts";
+import { resolvePiRoutes } from "../../scripts/ax/pi-routes.ts";
 
 const repository = join(import.meta.dirname, "../..");
 
@@ -20,7 +21,10 @@ function frontmatter(content: string): Record<string, string> {
 }
 
 test("herdr-core templates are generated from a profile's route table and launch on a listed route", () => {
-  const table = readRoutes(join(repository, "hooks/pi/routes/personal.json"));
+  const table = resolvePiRoutes(
+    "personal",
+    join(repository, "hooks/pi/routes"),
+  );
   const templates = herdrTemplates(table);
   assert.deepEqual(
     templates.map((template) => template.file),

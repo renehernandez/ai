@@ -95,6 +95,7 @@ test("Pi config changes require their transaction behavior scenarios", () => {
 test("every profile's managed Pi route table and the side session's search config require their hook-registration behavior scenarios", () => {
   for (const path of [
     "hooks/pi/routes/personal.json",
+    "hooks/pi/routes/roles.json",
     "hooks/pi/routes/work.json",
     "hooks/pi/web-search.json",
   ]) {

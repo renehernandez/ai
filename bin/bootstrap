@@ -92,6 +92,9 @@ plutil -extract "profiles.$profile" json -o - "$repo/ax.config.json" >/dev/null 
 
 begin "Homebrew bundle"
 command -v brew >/dev/null || fail "Homebrew is required: https://brew.sh"
+if [[ "$profile" == work ]]; then
+  export HOMEBREW_BUNDLE_CASK_SKIP="${HOMEBREW_BUNDLE_CASK_SKIP:-} claude-code"
+fi
 brew bundle --file "$repo/Brewfile"
 
 begin "herdr-core"
@@ -126,7 +129,7 @@ begin "Global mise tools"
 mise -C "$HOME" install
 
 begin "Pi packages"
-mise -C "$repo" exec -- pnpm run pi:packages-install
+mise -C "$repo" exec -- pnpm run pi:packages-install "$profile"
 
 begin "Validation"
 mise -C "$repo" exec -- pnpm ax validate

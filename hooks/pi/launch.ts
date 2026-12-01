@@ -64,6 +64,9 @@ export function launchEnvironment(
   delete env[sideQuestionVariable];
   if (provider === "claude-bridge")
     for (const name of alternateBillingEnvironment) delete env[name];
+  if (provider === "fs-gateway")
+    for (const name of Object.keys(env))
+      if (/^(?:AWS_|ANTHROPIC_|CLAUDE_CODE_USE_)/u.test(name)) delete env[name];
   return env;
 }
 
@@ -73,6 +76,10 @@ export type RouteTable = Record<string, { label: string; routes: string[] }>;
 // The tracked route table installed beside the launcher; every launch must name a route it lists.
 export function readRoutes(path = join(directory, "routes.json")): RouteTable {
   const table = JSON.parse(readFileSync(path, "utf8")) as RouteTable;
+  return validateRoutes(table);
+}
+
+export function validateRoutes(table: RouteTable): RouteTable {
   for (const [role, entry] of Object.entries(table ?? {})) {
     if (
       !roles.includes(role) ||

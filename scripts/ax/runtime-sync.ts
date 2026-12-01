@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
 import {
-  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -34,6 +33,7 @@ import {
   renderHookRegistrationDocument,
   writeHookRegistrationCandidate,
 } from "./hook-registration.ts";
+import { resolvePiRoutes } from "./pi-routes.ts";
 import {
   readSelectedProfile,
   selectedProfilePath,
@@ -1017,9 +1017,9 @@ function registerCopiedCandidate(
 function installProfileRoutes(hooksCandidate: string, profile: string): void {
   const routesDir = join(hooksCandidate, PI_PROFILE_ROUTES_DIR);
   if (!existsSync(routesDir)) return;
-  copyFileSync(
-    join(routesDir, `${profile}.json`),
+  writeFileSync(
     join(hooksCandidate, "pi", "routes.json"),
+    `${JSON.stringify(resolvePiRoutes(profile, routesDir), null, 2)}\n`,
   );
   rmSync(routesDir, { recursive: true });
 }
@@ -1339,12 +1339,15 @@ function validateConfig(config: AxRuntimeConfig, sourceRoot: string): void {
       hookSource ?? "hooks",
       PI_PROFILE_ROUTES_DIR,
     );
-    if (existsSync(routesDir))
-      for (const profileName of Object.keys(config.profiles))
+    if (existsSync(routesDir)) {
+      for (const profileName of Object.keys(config.profiles)) {
         if (!existsSync(join(routesDir, `${profileName}.json`)))
           throw new Error(
             `pi_routes_missing: ${PI_PROFILE_ROUTES_DIR}/${profileName}.json`,
           );
+        resolvePiRoutes(profileName, routesDir);
+      }
+    }
   }
   for (const declaration of config.runtime.hooks?.registrations ?? []) {
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(declaration.id)) {

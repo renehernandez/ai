@@ -22,7 +22,6 @@ import {
   launchArguments,
   launchEnvironment,
   projectTrusted,
-  readRoutes,
 } from "../../hooks/pi/launch.ts";
 import {
   allowedTools,
@@ -32,9 +31,10 @@ import {
   toolDenial,
   usesMcp,
 } from "../../hooks/pi/policy.ts";
+import { resolvePiRoutes } from "../../scripts/ax/pi-routes.ts";
 
 // Source holds one route table per profile; sync installs the selected one as routes.json.
-const table = readRoutes(resolve("hooks/pi/routes/personal.json"));
+const table = resolvePiRoutes("personal");
 const launch = (argv: string[], routes = table) =>
   launchArguments(argv, routes, false);
 const orchestratorRoles = ["orchestrator", "planner"];
@@ -969,10 +969,7 @@ test("compound denial applies to agent shell calls, not a person's own commands"
 function fixture(): { root: string; launcher: string; env: NodeJS.ProcessEnv } {
   const root = mkdtempSync(join(tmpdir(), "pi-enforcement-"));
   cpSync(resolve("hooks"), join(root, "hooks"), { recursive: true });
-  cpSync(
-    resolve("hooks/pi/routes/personal.json"),
-    join(root, "hooks/pi/routes.json"),
-  );
+  writeFileSync(join(root, "hooks/pi/routes.json"), JSON.stringify(table));
   const references = join(root, "skills/herdr-orchestration/references");
   mkdirSync(references, { recursive: true });
   writeFileSync(

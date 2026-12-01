@@ -340,12 +340,16 @@ test("top-level sync applies the selected profile's configs and Pi route table",
       join(repoRoot, "hooks/pi/routes/personal.json"),
       "utf-8",
     );
-    const tables = {
+    const maps = {
       personal: personalRoutes,
       work: personalRoutes.replaceAll("claude-bridge/", "work-gateway/"),
     };
     mkdirSync(join(fixture.sourceRoot, "hooks/pi/routes"), { recursive: true });
-    for (const [profile, table] of Object.entries(tables))
+    writeFileSync(
+      join(fixture.sourceRoot, "hooks/pi/routes/roles.json"),
+      readFileSync(join(repoRoot, "hooks/pi/routes/roles.json")),
+    );
+    for (const [profile, table] of Object.entries(maps))
       writeFileSync(
         join(fixture.sourceRoot, "hooks/pi/routes", `${profile}.json`),
         table,
@@ -409,8 +413,11 @@ test("top-level sync applies the selected profile's configs and Pi route table",
         profile === "personal" ? "gpt-6.1-sol" : "workstation",
       );
       assert.equal(
-        readFileSync(join(installedPi, "routes.json"), "utf-8"),
-        tables[profile],
+        JSON.parse(readFileSync(join(installedPi, "routes.json"), "utf-8"))
+          .implementer.routes[0],
+        profile === "personal"
+          ? "claude-bridge/claude-opus-5-5:medium"
+          : "work-gateway/claude-opus-5-5:medium",
       );
       assert.equal(existsSync(join(installedPi, "routes")), false);
       assert.deepEqual(readdirSync(templates).sort(), [

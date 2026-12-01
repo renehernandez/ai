@@ -200,7 +200,7 @@ test("RED pi-config: invalid JSON leaves every target unchanged", (t) => {
 function templateOptions(t: TestContext) {
   const input = fixture(t);
   mkdirSync(join(input.sourceRoot, "hooks/pi/routes"), { recursive: true });
-  for (const table of ["personal.json", "work.json"])
+  for (const table of ["personal.json", "work.json", "roles.json"])
     copyFileSync(
       join(import.meta.dirname, "../../hooks/pi/routes", table),
       join(input.sourceRoot, "hooks/pi/routes", table),

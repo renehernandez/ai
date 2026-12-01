@@ -3,11 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import {
-  launchArguments,
-  parseRoute,
-  readRoutes,
-} from "../../hooks/pi/launch.ts";
+import { launchArguments, parseRoute } from "../../hooks/pi/launch.ts";
 import {
   wakeDirectory as extensionWakeDirectory,
   wakeRoot as extensionWakeRoot,
@@ -15,6 +11,7 @@ import {
   startWake,
   tickPromptPrefix,
 } from "../../hooks/pi/wake.ts";
+import { resolvePiRoutes } from "../../scripts/ax/pi-routes.ts";
 import {
   createWatcher,
   readSessionNonce,
@@ -116,7 +113,7 @@ test("a tick request the watcher writes is accepted and delivered once by the Pi
 });
 
 test("the runner reads every routes.json route as the launcher does, and the launcher accepts each worker launch argv", () => {
-  const table = readRoutes("hooks/pi/routes/personal.json");
+  const table = resolvePiRoutes("personal");
   for (const [role, entry] of Object.entries(table))
     for (const spec of entry.routes)
       assert.doesNotThrow(() => parseRoute(spec), `${role}: ${spec}`);

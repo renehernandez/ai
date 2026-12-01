@@ -3,6 +3,7 @@
 // deadline downloading them.
 import { spawnSync } from "node:child_process";
 import { launchPackages } from "../hooks/pi/launch.ts";
+import { resolvePiRoutes } from "./ax/pi-routes.ts";
 
 function run(args: string[]): void {
   const result = spawnSync("pi", args, { stdio: "inherit" });
@@ -12,7 +13,16 @@ function run(args: string[]): void {
     );
 }
 
-run(["update", "--extensions"]);
+const profile = process.argv[2];
+const routes = profile ? resolvePiRoutes(profile) : undefined;
+const includesBridge =
+  !routes ||
+  Object.values(routes).some((entry) =>
+    entry.routes.some((route) => route.startsWith("claude-bridge/")),
+  );
+if (includesBridge) run(["update", "--extensions"]);
 // Listing models loads the extension without credentials or a model request.
-for (const pkg of launchPackages)
+for (const pkg of launchPackages.filter(
+  (pkg) => includesBridge || !pkg.startsWith("npm:pi-claude-bridge@"),
+))
   run(["--no-extensions", "-e", pkg, "--list-models", "ax-no-model"]);
