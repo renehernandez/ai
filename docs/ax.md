@@ -358,13 +358,16 @@ Mobile:
 If a work-machine policy forbids Remote Login, desktop and orchestration still
 work; only mobile access is lost on that machine.
 
-Two consult planners, **Astra · Consult Planner** (GPT-6 Astra) and
-**Fable · Consult Planner** (Fable 5.2 through the Claude bridge), give advice
-at medium thinking. Ask the orchestrator to "ask Fable", "consult Astra", or
-"get both planners' take"; it runs the runner's `consult` action and folds the
+Two deep consult planners, named by role so a model swap only edits the route
+table, give advice at medium thinking: `consult-primary`, shown as
+**Astra · Primary Consult** (GPT-6 Astra), and `consult-secondary`, shown as
+**Fable · Secondary Consult** (Fable 5.2 through the Claude bridge). Ask the
+orchestrator to "ask the primary consult", "get both planners' take", or name a
+model such as "ask Fable"; it runs the runner's `consult` action and folds the
 advice into its own plan revision. Consults never block progress. You can also
 start either planner as a standalone consultant with
-`hc run ax-planner-astra "question"` or `hc run ax-planner-fable "question"`.
+`hc run ax-consult-primary "question"` or
+`hc run ax-consult-secondary "question"`.
 Planners read files and have no shell, edit, or write tools, and launch no
 workers. MCP servers from your own MCP configuration stay available;
 research-only use is an instruction, not an enforced read-only boundary.

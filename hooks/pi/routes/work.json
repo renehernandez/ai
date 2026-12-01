@@ -27,12 +27,12 @@
     "label": "Sonnet · Contract Review",
     "routes": ["claude-bridge/claude-sonnet-5-5:medium"]
   },
-  "planner-astra": {
-    "label": "Astra · Consult Planner",
+  "consult-primary": {
+    "label": "Astra · Primary Consult",
     "routes": ["openai-codex/gpt-6-astra:medium"]
   },
-  "planner-fable": {
-    "label": "Fable · Consult Planner",
+  "consult-secondary": {
+    "label": "Fable · Secondary Consult",
     "routes": ["claude-bridge/claude-fable-5-2:medium"]
   }
 }

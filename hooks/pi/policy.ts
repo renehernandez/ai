@@ -24,8 +24,8 @@ export const roles = [
   "review-simplification",
   "review-contract",
   "review-astra",
-  "planner-astra",
-  "planner-fable",
+  "consult-primary",
+  "consult-secondary",
 ];
 export type Contract = {
   role: string;
@@ -36,7 +36,7 @@ export type Contract = {
 };
 export const readTools = ["read", "grep", "find", "ls"];
 export const writeTools = [...readTools, "bash", "edit", "write", "mcp"];
-// Consult planners get no shell, edit, or write tools; their user-configured MCP stays available. `planner` without a suffix is the orchestrator alias.
+// Consult planners get no shell, edit, or write tools; their user-configured MCP stays available.
 export const consultTools = [...readTools, "mcp"];
 
 export function parseContract(value: unknown): Contract {
@@ -61,7 +61,7 @@ export function parseContract(value: unknown): Contract {
 
 export function allowedTools(role: string): string[] {
   if (role.startsWith("review-")) return readTools;
-  return role.startsWith("planner-") ? consultTools : writeTools;
+  return role.startsWith("consult-") ? consultTools : writeTools;
 }
 
 // herdr-core and the Herdr app are default-deny: only these read-only forms run for managed roles.

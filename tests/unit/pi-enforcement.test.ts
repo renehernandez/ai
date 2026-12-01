@@ -305,8 +305,8 @@ test("each focused reviewer is read-only without MCP and only Sonnet loads the C
 
 test("consult planners have read tools plus MCP and no shell, fixed to one route, and only Fable loads the Claude bridge", () => {
   for (const [role, provider, model] of [
-    ["planner-astra", "openai-codex", "gpt-6-astra"],
-    ["planner-fable", "claude-bridge", "claude-fable-5-2"],
+    ["consult-primary", "openai-codex", "gpt-6-astra"],
+    ["consult-secondary", "claude-bridge", "claude-fable-5-2"],
   ]) {
     const fixed = [role, provider, model, "medium"];
     const { contract, args } = launch([...fixed]);
@@ -360,6 +360,12 @@ test("consult planners have read tools plus MCP and no shell, fixed to one route
       undefined,
     );
   }
+  // The model-named planner roles are retired; a launch under one fails closed.
+  for (const role of ["planner-astra", "planner-fable"])
+    assert.throws(
+      () => launch([role, "openai-codex", "gpt-6-astra", "medium"]),
+      /Invalid mandatory Pi role contract/,
+    );
   // Orchestrator and implementer MCP behavior is unchanged.
   for (const role of ["planner", "implementer"])
     assert.equal(
@@ -1024,7 +1030,7 @@ test("MCP config reaches the pinned adapter only for nonreview roles", () => {
   for (const fixed of [
     ["planner", "claude-bridge", "claude-opus-5-5", "medium"],
     ["implementer", "claude-bridge", "claude-opus-5-5", "medium"],
-    ["planner-astra", "openai-codex", "gpt-6-astra", "medium"],
+    ["consult-primary", "openai-codex", "gpt-6-astra", "medium"],
   ]) {
     for (const tail of [
       ["--mcp-config", "/tmp/caller mcp.json"],

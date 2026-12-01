@@ -414,13 +414,13 @@ test("top-level sync applies the selected profile's configs and Pi route table",
       );
       assert.equal(existsSync(join(installedPi, "routes")), false);
       assert.deepEqual(readdirSync(templates).sort(), [
+        "ax-consult-primary.md",
+        "ax-consult-secondary.md",
         "ax-orchestrator.md",
-        "ax-planner-astra.md",
-        "ax-planner-fable.md",
         "reviewer.md",
       ]);
       assert.match(
-        readFileSync(join(templates, "ax-planner-fable.md"), "utf-8"),
+        readFileSync(join(templates, "ax-consult-secondary.md"), "utf-8"),
         profile === "personal"
           ? / claude-bridge claude-fable-/
           : / work-gateway claude-fable-/,

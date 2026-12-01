@@ -8,7 +8,7 @@ import {
 export const HERDR_TEMPLATES_TARGET = "~/.config/herdr-core/templates";
 const LAUNCHER = "~/.agents/hooks/pi/launch.ts";
 // Roles a person starts by name; workers are launched only by the workflow runner.
-const PERSON_ROLES = ["planner-astra", "planner-fable"];
+const PERSON_ROLES = ["consult-primary", "consult-secondary"];
 
 export type HerdrTemplate = { file: string; content: string };
 

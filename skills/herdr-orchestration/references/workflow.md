@@ -325,19 +325,22 @@ reviewed, degraded, waived, and repaired heads accurately.
 
 ## Consult planners
 
-Two planners give advice: Astra (`planner-astra`, GPT-6 Astra) and
-Fable (`planner-fable`, Fable 5.2 through the pinned Claude bridge). Both run at
+Two deep planners give advice, named by their place in the workflow so a model
+swap only edits the route table: `consult-primary` (GPT-6 Astra) and
+`consult-secondary` (Fable 5.2 through the pinned Claude bridge). Both run at
 medium thinking. They read, search, and list files. They have no shell, no
 edits, and launch no workers; the generic agent-creation tool denial applies to
 them as to every managed role. MCP servers from the user's own MCP
 configuration stay available; research-only use is an instruction, not an
 enforced read-only boundary.
 The orchestrator dispatches a consult when it chooses or when the user asks, for
-example "ask Fable", "consult Astra", or "get both planners' take". Planners do
+example "ask the primary consult", "get both planners' take", or a model
+name such as "ask Fable", which maps to the role whose route label shows that
+model. Planners do
 not review and do not write plans. Advice may inform the plan, but only the
 orchestrator's own revision changes it, and that revision still needs a fresh
 planning round. A person can also start either planner as a standalone
-consultant from its `ax-planner-astra` or `ax-planner-fable` herdr-core
+consultant from its `ax-consult-primary` or `ax-consult-secondary` herdr-core
 template.
 
 The orchestrator writes a consult brief that holds the question, the
@@ -359,7 +362,7 @@ AX_CONSULT_END
 is a nonempty string. The fingerprint must match the consult.
 
 Consults are advisory and create no gates. A tick records a valid envelope as
-`complete` with its advice, such as `consult:planner-fable: complete`. A
+`complete` with its advice, such as `consult:consult-secondary: complete`. A
 malformed envelope, fingerprint mismatch, timeout, or provider error records
 `degraded (advice unavailable)`; the orchestrator reports it to the user in the
 same turn. Running consults never block `review`, `handoff`, or `repair`, and
@@ -373,6 +376,9 @@ until each is recorded, and `finish` and `cleanup` refuse while one runs.
 undelivered planner gets the one automatic `retry-launch`, and a second
 non-delivery degrades it. An ambiguous planner past the reviewer timeout is not
 a gate: the runner stops it and records `degraded`. `adopt` refuses planners.
+A consult recorded under a retired planner name still settles through `tick`,
+`finish`, and `cleanup`; a new `consult` on a state whose route snapshot
+predates the current planner names refuses until `init` starts a new state.
 
 There is one current consult. A new `consult` refuses while a current planner
 is in flight; otherwise it archives the previous consult to `priorConsults`.
@@ -514,7 +520,7 @@ is the only full-state read.
 | `policy` | `deliveryPolicy` with provider/repository identity, independent CI and reviewer status, source, and source fingerprint. Unknown policy blocks handoff. |
 | `order` | `op` (add/amend/retire), stable `id`, `constraint` except on retire, and `authorizationSource`. |
 | `review` | `phase` and `artifactPath`; optional implementation `head`, which must equal the worktree head the runner reads. The artifact includes the exact diff/base or complete plan and original evidence references. Dispatches one round and returns; a later round needs a revised plan or a repaired head. |
-| `consult` | `briefPath` and optional `planners` (`planner-astra`, `planner-fable`; default both, distinct, nonempty). Launches one fresh planner per name and returns; advice is recorded by `tick` and never gates. Refuses on a finished workflow, a state without planner routes, or a current consult with a planner not yet `complete` or `degraded`. |
+| `consult` | `briefPath` and optional `planners` (`consult-primary`, `consult-secondary`; default both, distinct, nonempty). Launches one fresh planner per name and returns; advice is recorded by `tick` and never gates. Refuses on a finished workflow, a state without planner routes, or a current consult with a planner not yet `complete` or `degraded`. |
 | `tick` | No input. Records completions and one hosted probe, starts, keeps, or stops the watcher, and returns the compact result. |
 | `triage` | `phase`, `decisions` containing each finding's `id`, `action` (fix/dismiss/question) and `reason`; for each degraded reviewer, `assessments` with its `role` and complete per-lens `outcomes` using the review outcome shape. |
 | `waiver` | `phase`, exact current `target`, exact `requestedAction`, nonempty `failedGates`, and `reason`. Records failed evidence without granting the action itself. |

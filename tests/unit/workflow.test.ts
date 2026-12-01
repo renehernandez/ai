@@ -176,8 +176,8 @@ const fakeRoles = [
   "review-architecture",
   "review-simplification",
   "review-contract",
-  "planner-astra",
-  "planner-fable",
+  "consult-primary",
+  "consult-secondary",
 ];
 const fakeRouteTable = () =>
   Object.fromEntries(
@@ -253,7 +253,7 @@ async function fixture(
         `Implemented and committed through native hooks. Head: ${reportedHead}.\n${reportEnvelope(implementerReport(reportedHead))}`
       );
     const state = JSON.parse(await readFile(path, "utf8")) as Workflow;
-    if (role.startsWith("planner-"))
+    if (role.startsWith("consult-"))
       return consultEnvelope(state.consult?.fingerprint ?? "");
     const phase = Object.values(state.rounds.planning?.reviews ?? {}).some(
       (review) => review.agentId === id,
@@ -3078,8 +3078,8 @@ test("RED pi-workflow: managed workers cannot run orchestrator actions", async (
   for (const role of [
     "implementer",
     "review-correctness",
-    "planner-astra",
-    "planner-fable",
+    "consult-primary",
+    "consult-secondary",
     "unknown",
   ])
     await assert.rejects(
@@ -3124,9 +3124,9 @@ test("GREEN pi-workflow: init needs no orchestrator route, and orchestrator and 
   const state = await f.read();
   assert.equal(state.orchestration, "planner-v2");
   assert.deepEqual(Object.keys(state.routes).sort(), [
+    "consult-primary",
+    "consult-secondary",
     "implementer",
-    "planner-astra",
-    "planner-fable",
     "review-architecture",
     "review-contract",
     "review-correctness",
@@ -4777,7 +4777,7 @@ test("RED pi-workflow: a failed cleanup step stops without retry and reports rem
   }
 });
 
-const planners = ["consult:planner-astra", "consult:planner-fable"];
+const planners = ["consult:consult-primary", "consult:consult-secondary"];
 async function consultBrief(f: { dir: string }) {
   const path = join(f.dir, "consult-brief.md");
   await writeFile(
@@ -4788,7 +4788,7 @@ async function consultBrief(f: { dir: string }) {
 }
 const plannerAgent = (
   state: Workflow,
-  role: "planner-astra" | "planner-fable",
+  role: "consult-primary" | "consult-secondary",
 ) => state.consult?.sessions[role]?.agentId ?? "";
 const consultStatuses = (state: Workflow) =>
   Object.values(state.consult?.sessions ?? {}).map((session) => session.status);
@@ -4804,24 +4804,30 @@ test("GREEN pi-workflow: consult launches both planners concurrently on a sorted
   });
   await dispatchConsult(
     f.path,
-    { briefPath, planners: ["planner-fable", "planner-astra"] },
+    { briefPath, planners: ["consult-secondary", "consult-primary"] },
     f.transport,
   );
   const state = await f.read();
   const brief = await readFile(briefPath, "utf8");
-  assert.deepEqual(state.consult?.planners, ["planner-astra", "planner-fable"]);
+  assert.deepEqual(state.consult?.planners, [
+    "consult-primary",
+    "consult-secondary",
+  ]);
   assert.equal(
     state.consult?.fingerprint,
     createHash("sha256")
       .update(
-        JSON.stringify({ brief, planners: ["planner-astra", "planner-fable"] }),
+        JSON.stringify({
+          brief,
+          planners: ["consult-primary", "consult-secondary"],
+        }),
       )
       .digest("hex"),
   );
   assert.equal(await readFile(state.consult?.brief.path ?? "", "utf8"), brief);
   assert.deepEqual(consultStatuses(state), ["running", "running"]);
   assert.equal(runs(f), 2);
-  for (const role of ["planner-astra", "planner-fable"] as const) {
+  for (const role of ["consult-primary", "consult-secondary"] as const) {
     const session = f.sessions.get(plannerAgent(state, role));
     assert.equal(session?.labels["ax.role"], role);
     assert.deepEqual(session?.argv.slice(2, 6), [
@@ -4841,11 +4847,11 @@ test("GREEN pi-workflow: consult launches both planners concurrently on a sorted
   }
   const ticked = await f.step();
   assert.deepEqual(ticked.recorded.sort(), [
-    "consult:planner-astra: complete",
-    "consult:planner-fable: complete",
+    "consult:consult-primary: complete",
+    "consult:consult-secondary: complete",
   ]);
   const recorded = await f.read();
-  for (const role of ["planner-astra", "planner-fable"] as const)
+  for (const role of ["consult-primary", "consult-secondary"] as const)
     assert.deepEqual(recorded.consult?.sessions[role]?.advice, consultAdvice);
   // Complete advice never yields triage or a user gate.
   assert.equal(actionOf(ticked), "review");
@@ -4855,7 +4861,7 @@ test("GREEN pi-workflow: consult launches both planners concurrently on a sorted
   // A second consult archives the first.
   await dispatchConsult(
     f.path,
-    { briefPath, planners: ["planner-fable"] },
+    { briefPath, planners: ["consult-secondary"] },
     f.transport,
   );
   const second = await f.read();
@@ -4865,14 +4871,14 @@ test("GREEN pi-workflow: consult launches both planners concurrently on a sorted
     recorded.consult?.fingerprint,
   );
   assert.deepEqual(Object.keys(second.consult?.sessions ?? {}), [
-    "planner-fable",
+    "consult-secondary",
   ]);
   await assert.rejects(
     adopt(
       f.path,
       {
-        worker: "consult:planner-fable",
-        agentId: plannerAgent(second, "planner-fable"),
+        worker: "consult:consult-secondary",
+        agentId: plannerAgent(second, "consult-secondary"),
         branch: "feature",
         head: heads.first,
       },
@@ -4883,14 +4889,50 @@ test("GREEN pi-workflow: consult launches both planners concurrently on a sorted
   );
 });
 
+test("RED pi-workflow: a consult recorded under a retired planner name still settles, and a new consult on that state names init", async () => {
+  const f = await fixture();
+  const briefPath = await consultBrief(f);
+  await dispatchConsult(
+    f.path,
+    { briefPath, planners: ["consult-secondary"] },
+    f.transport,
+  );
+  // Rewrite the saved state and the session label as the runner wrote them before the rename.
+  const agent = plannerAgent(await f.read(), "consult-secondary");
+  const session = f.sessions.get(agent);
+  assert.ok(session);
+  session.labels["ax.role"] = "planner-fable";
+  session.argv[2] = "planner-fable";
+  f.replies.set(
+    agent,
+    consultEnvelope((await f.read()).consult?.fingerprint ?? ""),
+  );
+  const legacy = (await readFile(f.path, "utf8"))
+    .replaceAll('"consult-primary"', '"planner-astra"')
+    .replaceAll('"consult-secondary"', '"planner-fable"');
+  await writeFile(f.path, legacy);
+  assert.deepEqual((await f.read()).consult?.planners, ["planner-fable"]);
+  const running = nextStep(await f.read());
+  assert.deepEqual(running.result === "changed" && running.consulting, [
+    "consult:planner-fable",
+  ]);
+  const ticked = await f.step();
+  assert.deepEqual(ticked.recorded, ["consult:planner-fable: complete"]);
+  await assert.rejects(
+    dispatchConsult(f.path, { briefPath }, f.transport),
+    /no planner routes; run `init` on a new state/,
+  );
+});
+
 test("RED pi-workflow: consult refusals record nothing", async () => {
   const f = await fixture();
   const briefPath = await consultBrief(f);
   const before = await readFile(f.path, "utf8");
   for (const [planners, message] of [
     [[], /nonempty list of distinct names/],
-    [["planner-astra", "planner-astra"], /distinct names/],
-    [["planner-sol"], /planner-astra, planner-fable/],
+    [["consult-primary", "consult-primary"], /distinct names/],
+    [["planner-sol"], /consult-primary, consult-secondary/],
+    [["planner-astra"], /consult-primary, consult-secondary/],
     [["planner"], /distinct names/],
   ] as const)
     await assert.rejects(
@@ -4909,7 +4951,7 @@ test("RED pi-workflow: consult refusals record nothing", async () => {
   const running = await readFile(f.path, "utf8");
   await assert.rejects(
     dispatchConsult(f.path, { briefPath }, f.transport),
-    /has not settled: consult:planner-astra \(running; run `tick`\), consult:planner-fable/,
+    /has not settled: consult:consult-primary \(running; run `tick`\), consult:consult-secondary/,
   );
   assert.equal(await readFile(f.path, "utf8"), running);
   assert.equal(runs(f), 2);
@@ -4929,11 +4971,11 @@ test("GREEN pi-workflow: a state initialized before planner routes keeps working
   const f = await fixture();
   const legacy = await f.read();
   const routes = legacy.routes as Partial<Workflow["routes"]>;
-  delete routes["planner-astra"];
-  delete routes["planner-fable"];
+  delete routes["consult-primary"];
+  delete routes["consult-secondary"];
   await writeFile(f.path, JSON.stringify(legacy));
   const status = await captureStdout(() => main([f.path, "status"], {}));
-  assert.equal(JSON.parse(status).routes["planner-astra"], undefined);
+  assert.equal(JSON.parse(status).routes["consult-primary"], undefined);
   assert.equal("kind" in (JSON.parse(status).handoff ?? {}), false);
   await f.review("planning");
   await f.accept();
@@ -4954,36 +4996,39 @@ test("GREEN pi-workflow: a consult planner launches on the route recorded at ini
   const f = await fixture();
   const routesPath = join(f.dir, "routes.json");
   const changed = fakeRouteTable();
-  changed["planner-fable"].routes = ["claude-bridge/claude-fable-5-2:medium"];
+  changed["consult-secondary"].routes = [
+    "claude-bridge/claude-fable-5-2:medium",
+  ];
   await writeFile(routesPath, JSON.stringify(changed));
   await dispatchConsult(
     f.path,
-    { briefPath: await consultBrief(f), planners: ["planner-fable"] },
+    { briefPath: await consultBrief(f), planners: ["consult-secondary"] },
     f.transport,
   );
   const state = await f.read();
   assert.deepEqual(
-    f.sessions.get(plannerAgent(state, "planner-fable"))?.argv.slice(2, 6),
-    ["planner-fable", "openai-codex", "model-planner-fable", "low"],
+    f.sessions.get(plannerAgent(state, "consult-secondary"))?.argv.slice(2, 6),
+    ["consult-secondary", "openai-codex", "model-consult-secondary", "low"],
   );
   const renewed = join(f.dir, "renewed.json");
   await initialize(renewed, { cwd: f.dir, routesPath });
   assert.equal(
-    JSON.parse(await readFile(renewed, "utf8")).routes["planner-fable"].model,
+    JSON.parse(await readFile(renewed, "utf8")).routes["consult-secondary"]
+      .model,
     "claude-fable-5-2",
   );
 });
 
 test("RED pi-workflow: init fails naming a missing planner route", async () => {
   const f = await fixture();
-  const { "planner-fable": _, ...missing } = f.table;
+  const { "consult-secondary": _, ...missing } = f.table;
   await writeFile(f.routesPath, JSON.stringify(missing));
   await assert.rejects(
     initialize(join(f.dir, "next", "state.json"), {
       cwd: f.dir,
       routesPath: f.routesPath,
     }),
-    /Route table lacks the single planner-fable route/,
+    /Route table lacks the single consult-secondary route/,
   );
 });
 
@@ -4993,25 +5038,25 @@ test("RED pi-workflow: malformed, mismatched, timed-out, and erroring consults d
   await dispatchConsult(f.path, { briefPath }, f.transport);
   const state = await f.read();
   f.replies.set(
-    plannerAgent(state, "planner-astra"),
+    plannerAgent(state, "consult-primary"),
     "Advice without an envelope.",
   );
   f.replies.set(
-    plannerAgent(state, "planner-fable"),
+    plannerAgent(state, "consult-secondary"),
     consultEnvelope("0".repeat(64)),
   );
   const ticked = await f.step();
   assert.deepEqual(ticked.recorded.sort(), [
-    "consult:planner-astra: degraded (advice unavailable)",
-    "consult:planner-fable: degraded (advice unavailable)",
+    "consult:consult-primary: degraded (advice unavailable)",
+    "consult:consult-secondary: degraded (advice unavailable)",
   ]);
   const degraded = await f.read();
   assert.match(
-    degraded.consult?.sessions["planner-astra"]?.error ?? "",
+    degraded.consult?.sessions["consult-primary"]?.error ?? "",
     /Missing or ambiguous final consult envelope/,
   );
   assert.match(
-    degraded.consult?.sessions["planner-fable"]?.error ?? "",
+    degraded.consult?.sessions["consult-secondary"]?.error ?? "",
     /fingerprint mismatch/,
   );
   assert.equal(actionOf(ticked), "review");
@@ -5019,8 +5064,8 @@ test("RED pi-workflow: malformed, mismatched, timed-out, and erroring consults d
   const g = await fixture();
   await dispatchConsult(g.path, { briefPath }, g.transport);
   const running = await g.read();
-  const astra = plannerAgent(running, "planner-astra");
-  const fable = plannerAgent(running, "planner-fable");
+  const astra = plannerAgent(running, "consult-primary");
+  const fable = plannerAgent(running, "consult-secondary");
   const session = g.sessions.get(astra);
   assert.ok(session);
   session.status = "running";
@@ -5031,16 +5076,16 @@ test("RED pi-workflow: malformed, mismatched, timed-out, and erroring consults d
   };
   const timedOut = await g.step(erroring, undefined, later(601_000));
   assert.deepEqual(timedOut.recorded.sort(), [
-    "consult:planner-astra: degraded (advice unavailable)",
-    "consult:planner-fable: degraded (advice unavailable)",
+    "consult:consult-primary: degraded (advice unavailable)",
+    "consult:consult-secondary: degraded (advice unavailable)",
   ]);
   const after = await g.read();
   assert.match(
-    after.consult?.sessions["planner-astra"]?.error ?? "",
+    after.consult?.sessions["consult-primary"]?.error ?? "",
     /Planner exceeded the 600s timeout/,
   );
   assert.match(
-    after.consult?.sessions["planner-fable"]?.error ?? "",
+    after.consult?.sessions["consult-secondary"]?.error ?? "",
     /provider unavailable/,
   );
   assert.ok(
@@ -5053,7 +5098,7 @@ test("RED pi-workflow: an undelivered planner gets one retry-launch, and a secon
   const f = await fixture();
   await dispatchConsult(
     f.path,
-    { briefPath: await consultBrief(f), planners: ["planner-fable"] },
+    { briefPath: await consultBrief(f), planners: ["consult-secondary"] },
     f.transport,
   );
   const neverBegan = () => {
@@ -5067,16 +5112,16 @@ test("RED pi-workflow: an undelivered planner gets one retry-launch, and a secon
   const waiting = await f.step();
   assert.deepEqual(consultStatuses(await f.read()), ["running"]);
   assert.deepEqual(waiting.result === "changed" && waiting.consulting, [
-    "consult:planner-fable",
+    "consult:consult-secondary",
   ]);
   const first = await f.step(f.transport, undefined, later(601_000));
-  assert.deepEqual(first.recorded, ["consult:planner-fable: undelivered"]);
+  assert.deepEqual(first.recorded, ["consult:consult-secondary: undelivered"]);
   assert.equal(actionOf(first), "retry-launch");
-  const lost = plannerAgent(await f.read(), "planner-fable");
+  const lost = plannerAgent(await f.read(), "consult-secondary");
   // An undelivered planner, before or after its automatic retry, is never replaced or abandoned.
   const refusesUndelivered = async () => {
     const unsettled =
-      /consult:planner-fable \(undelivered; run `retry-launch`\)/;
+      /consult:consult-secondary \(undelivered; run `retry-launch`\)/;
     await assert.rejects(
       dispatchConsult(
         f.path,
@@ -5093,7 +5138,7 @@ test("RED pi-workflow: an undelivered planner gets one retry-launch, and a secon
   await refusesUndelivered();
   const saved = await readFile(f.path, "utf8");
   const spent = await f.read();
-  const fable = spent.consult?.sessions["planner-fable"];
+  const fable = spent.consult?.sessions["consult-secondary"];
   assert.ok(fable);
   fable.attempts = [{ ...fable }];
   await writeFile(f.path, JSON.stringify(spent));
@@ -5101,7 +5146,7 @@ test("RED pi-workflow: an undelivered planner gets one retry-launch, and a secon
   await writeFile(f.path, saved);
   await retryLaunch(
     f.path,
-    { worker: "consult:planner-fable", agentId: lost },
+    { worker: "consult:consult-secondary", agentId: lost },
     f.transport,
     async () => {
       throw new Error("Planners have no worktree baseline");
@@ -5109,11 +5154,11 @@ test("RED pi-workflow: an undelivered planner gets one retry-launch, and a secon
   );
   const relaunched = await f.read();
   assert.deepEqual(consultStatuses(relaunched), ["running"]);
-  assert.notEqual(plannerAgent(relaunched, "planner-fable"), lost);
+  assert.notEqual(plannerAgent(relaunched, "consult-secondary"), lost);
   neverBegan();
   const second = await f.step(f.transport, undefined, later(601_000));
   assert.deepEqual(second.recorded, [
-    "consult:planner-fable: degraded (advice unavailable)",
+    "consult:consult-secondary: degraded (advice unavailable)",
   ]);
   assert.equal(actionOf(second), "review");
   assert.equal(runs(f), 2);
@@ -5192,20 +5237,20 @@ test("RED pi-workflow: a running consult holds finish and cleanup until an ambig
   );
   await dispatchConsult(
     f.path,
-    { briefPath: await consultBrief(f), planners: ["planner-astra"] },
+    { briefPath: await consultBrief(f), planners: ["consult-primary"] },
     failingSend(f, false),
   );
   const ambiguous = await f.read();
   assert.deepEqual(consultStatuses(ambiguous), ["ambiguous"]);
-  const agent = plannerAgent(ambiguous, "planner-astra");
+  const agent = plannerAgent(ambiguous, "consult-primary");
   // Within the timeout the monitored consult holds the finish step, which would refuse it.
   assert.deepEqual(nextStep(ambiguous), {
     result: "unchanged",
-    inFlight: ["consult:planner-astra"],
+    inFlight: ["consult:consult-primary"],
   });
   await assert.rejects(
     transition(f.path, "finish", hostedReceipt),
-    /Finish waits for the current consult to settle: consult:planner-astra/,
+    /Finish waits for the current consult to settle: consult:consult-primary/,
   );
   await assert.rejects(
     cleanup(
@@ -5218,16 +5263,16 @@ test("RED pi-workflow: a running consult holds finish and cleanup until an ambig
       orchestrator,
       f.transport,
     ),
-    /in flight: consult:planner-astra/,
+    /in flight: consult:consult-primary/,
   );
   // Past the timeout but before a tick settles it, the ambiguous consult still holds finish, cleanup, and consult.
   const pastDue = await f.read();
-  const astra = pastDue.consult?.sessions["planner-astra"];
+  const astra = pastDue.consult?.sessions["consult-primary"];
   assert.ok(astra);
   astra.sentAt = new Date(Date.now() - 601_000).toISOString();
   await writeFile(f.path, JSON.stringify(pastDue));
   assert.equal(actionOf(nextStep(pastDue)), "tick");
-  const unticked = /consult:planner-astra \(ambiguous; run `tick`\)/;
+  const unticked = /consult:consult-primary \(ambiguous; run `tick`\)/;
   await assert.rejects(transition(f.path, "finish", hostedReceipt), unticked);
   await assert.rejects(
     cleanup(
@@ -5252,7 +5297,7 @@ test("RED pi-workflow: a running consult holds finish and cleanup until an ambig
   session.status = "paused";
   const stopped = await f.step(f.transport, undefined, later(601_000));
   assert.deepEqual(stopped.recorded, [
-    "consult:planner-astra: degraded (advice unavailable)",
+    "consult:consult-primary: degraded (advice unavailable)",
   ]);
   assert.ok(
     f.calls.some((args) => args[0] === "kill" && args.at(-1) === agent),
