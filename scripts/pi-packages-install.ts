@@ -2,7 +2,7 @@
 // explicit extensions, so a first managed launch does not spend its startup
 // deadline downloading them.
 import { spawnSync } from "node:child_process";
-import { launchPackages, packagesForRoutes } from "../hooks/pi/launch.ts";
+import { packagesForRoutes } from "../hooks/pi/launch.ts";
 import { resolvePiRoutes } from "./ax/pi-routes.ts";
 
 function run(args: string[]): void {
@@ -14,9 +14,9 @@ function run(args: string[]): void {
 }
 
 const profile = process.argv[2];
-const packages = profile
-  ? packagesForRoutes(resolvePiRoutes(profile))
-  : launchPackages;
+if (!profile || !/^[a-z0-9-]+$/u.test(profile))
+  throw new Error("Usage: pnpm run pi:packages-install <profile>");
+const packages = packagesForRoutes(resolvePiRoutes(profile));
 run(["update", "--extensions"]);
 // Listing models loads the extension without credentials or a model request.
 for (const pkg of packages)

@@ -7,6 +7,24 @@ type RoleAssignments = Record<
   { label?: unknown; routes?: unknown } | null
 >;
 
+function resolveAssignment(
+  profile: string,
+  role: string,
+  models: Record<string, unknown>,
+  assignment: unknown,
+): string {
+  if (
+    typeof assignment !== "string" ||
+    !/^[a-z][a-z0-9-]*:[a-z]+$/u.test(assignment)
+  )
+    throw new Error(`Invalid Pi family assignment: ${role} ${assignment}`);
+  const [family, thinking] = assignment.split(":");
+  const model = Object.hasOwn(models, family) ? models[family] : undefined;
+  if (typeof model !== "string")
+    throw new Error(`Invalid Pi model mapping: ${profile}/${family}`);
+  return `${model}:${thinking}`;
+}
+
 export function resolvePiRoutes(
   profile: string,
   directory = "hooks/pi/routes",
@@ -16,7 +34,7 @@ export function resolvePiRoutes(
   ) as RoleAssignments;
   const models = JSON.parse(
     readFileSync(join(directory, `${profile}.json`), "utf8"),
-  ) as Record<string, string>;
+  ) as Record<string, unknown>;
   return validateRoutes(
     Object.fromEntries(
       Object.entries(assignments).map(([role, entry]) => {
@@ -28,27 +46,9 @@ export function resolvePiRoutes(
           role,
           {
             label,
-            routes: routes.map((assignment) => {
-              if (
-                typeof assignment !== "string" ||
-                !/^[a-z][a-z0-9-]*:[a-z]+$/u.test(assignment)
-              )
-                throw new Error(
-                  `Invalid Pi family assignment: ${role} ${assignment}`,
-                );
-              const [family, thinking] = assignment.split(":");
-              const model = Object.hasOwn(models, family)
-                ? models[family]
-                : undefined;
-              if (
-                typeof model !== "string" ||
-                !/^[\w-]+\/[^\s/]+$/u.test(model)
-              )
-                throw new Error(
-                  `Invalid Pi model mapping: ${profile}/${family}`,
-                );
-              return `${model}:${thinking}`;
-            }),
+            routes: routes.map((assignment) =>
+              resolveAssignment(profile, role, models, assignment),
+            ),
           },
         ];
       }),

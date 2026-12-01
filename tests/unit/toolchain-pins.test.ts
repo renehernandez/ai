@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { parse } from "smol-toml";
-import { launchPackages } from "../../hooks/pi/launch.ts";
+import { packagesForRoutes } from "../../hooks/pi/launch.ts";
+import { resolvePiRoutes } from "../../scripts/ax/pi-routes.ts";
 
 const config = JSON.parse(readFileSync("ax.config.json", "utf8"));
 const globalTools = config.runtime.configs.mise.managed.tools;
@@ -77,6 +78,7 @@ test("GH_TOKEN stays empty without a resolvable per-clone gh account", () => {
 });
 
 test("Pi package pre-download covers the managed bridge, MCP adapter, and side web search at its exact pin", () => {
+  const launchPackages = packagesForRoutes(resolvePiRoutes("personal"));
   const settingsPackage = config.profiles.personal.configs.pi.managedPaths.find(
     (entry: { path: string[] }) => entry.path.join(".") === "packages",
   ).value;

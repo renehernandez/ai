@@ -11,6 +11,7 @@ test("RED hook-registration: MCP and Pi runtime configuration, including the her
   for (const target of ["claude", "codex"] as const)
     for (const path of [
       ".agents/hooks/pi/routes.json",
+      ".agents/hooks/pi/routes",
       ".agents/hooks/pi/routes/personal.json",
       ".agents/hooks/pi/routes/roles.json",
       ".agents/hooks/pi/routes/work.json",
@@ -257,7 +258,7 @@ test("GREEN hook-registration: registration renders the declared hook", () => {
         },
       },
     }),
-    /hooks\/pi\/launch\.ts|--mode|pi-claude-bridge|fs-gateway|AWS_PROFILE/u,
+    /hooks\/pi\/launch\.ts|--mode|pi-claude-bridge|fs-gateway|AWS_PROFILE|global\.anthropic/u,
   );
   // Wake delivery runs inside the managed Pi extension; it is never rendered as a harness hook either.
   assert.doesNotMatch(

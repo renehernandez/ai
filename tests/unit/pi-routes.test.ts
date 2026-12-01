@@ -4,7 +4,6 @@ import test from "node:test";
 import {
   launchArguments,
   launchEnvironment,
-  launchPackages,
   packagesForRoutes,
 } from "../../hooks/pi/launch.ts";
 import {
@@ -19,7 +18,6 @@ const routes = resolvePiRoutes("personal");
 
 test("work Claude roles use the gateway without the bridge and keep AWS tool settings", () => {
   const work = resolvePiRoutes("work");
-  assert.deepEqual(packagesForRoutes(routes), launchPackages);
   assert.deepEqual(packagesForRoutes(work), [
     "npm:pi-mcp-adapter@7.0.0",
     "npm:pi-web-search@1.7.0",

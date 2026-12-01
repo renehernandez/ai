@@ -308,7 +308,7 @@ Side sessions also load the pinned pi-web-search 1.7.0.
 
 Bootstrap pre-downloads these packages, so a cold download does not consume the
 wrapper's 60-second startup deadline. After changing a pin, run
-`pnpm run pi:packages-install` before the next managed session.
+`pnpm run pi:packages-install <profile>` before the next managed session.
 
 On its first start the adapter adds `-builtin:mcp` to `extensions` in
 `~/.pi/agent/settings.json`, so Pi's built-in MCP does not run next to it.

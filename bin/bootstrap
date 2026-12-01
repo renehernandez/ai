@@ -162,5 +162,10 @@ Remaining manual steps:
   - After a PATH change, run \`hc server restart\`; running terminals keep going.
   - Open the Herdr app and start orchestrators from it, or run
     \`hc run ax-orchestrator "task"\`.
-  - Sign in where needed: claude (Claude Code), codex login, and Pi's /login.
+  - Sign in where needed with `codex login` and Pi's `/login`.
 EOF
+if [[ "$profile" == work ]]; then
+  echo '  - Configure the local fs-gateway provider in Pi and connect Cloudflare WARP. See docs/ax.md.'
+else
+  echo '  - Sign in to Claude Code with claude.'
+fi

@@ -19,13 +19,6 @@ const mcpPackage = "npm:pi-mcp-adapter@7.0.0";
 const claudeBridgePackage = "npm:pi-claude-bridge@0.13.0";
 // Only the side role loads web search.
 const webSearchPackage = "npm:pi-web-search@1.7.0";
-// Packages managed launches load explicitly; bootstrap pre-downloads them.
-export const launchPackages = [
-  claudeBridgePackage,
-  mcpPackage,
-  webSearchPackage,
-];
-
 function providerPackage(provider: string): string | undefined {
   return provider === "claude-bridge" ? claudeBridgePackage : undefined;
 }
