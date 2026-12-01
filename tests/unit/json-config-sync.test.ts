@@ -238,9 +238,9 @@ test("GREEN pi-config: config sync owns only the generated herdr-core ax templat
   assert.equal(inspectManagedConfigs(input).ok, true);
   assert.deepEqual(syncManagedConfigs(input).changedPaths, []);
   assert.deepEqual(readdirSync(directory).sort(), [
+    "ax-consult-primary.md",
+    "ax-consult-secondary.md",
     "ax-orchestrator.md",
-    "ax-planner-astra.md",
-    "ax-planner-fable.md",
     "reviewer.md",
   ]);
   const orchestrator = join(directory, "ax-orchestrator.md");

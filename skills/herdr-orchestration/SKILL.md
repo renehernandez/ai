@@ -35,9 +35,10 @@ Drive the runner only from the orchestrator session:
 node <skill-dir>/scripts/workflow.ts STATE ACTION INPUT.json
 ```
 
-When you want a second opinion, or the user asks for one ("ask Fable",
-"consult Astra"), write a consult brief and run `consult`. The Astra and Fable
-planners advise without shell, edit, or write tools, launch no workers, and
+When you want a second opinion, or the user asks for one ("ask the primary
+consult", or a model name such as "ask Fable"), write a consult brief and run
+`consult`. Map a model name to the planner whose route label shows it. The
+`consult-primary` and `consult-secondary` planners advise without shell, edit, or write tools, launch no workers, and
 never gate progression; their MCP access is limited to research by instruction
 only. Only your own revision
 changes the plan, and it still needs a fresh planning round.

@@ -26,7 +26,7 @@ test("RED hook-registration: MCP and Pi runtime configuration, including the her
       ".agents/skills/herdr-orchestration/scripts/session-environment.ts",
       ".pi/agent/extensions/herdr-core-policy.json",
       ".config/herdr-core/templates/ax-orchestrator.md",
-      ".config/herdr-core/templates/ax-planner-fable.md",
+      ".config/herdr-core/templates/ax-consult-secondary.md",
       ".config/herdr-core/templates/ax-orchestrator-gpt-6-astra.md",
     ])
       assert.throws(
@@ -42,8 +42,8 @@ test("RED hook-registration: MCP and Pi runtime configuration, including the her
     for (const policy of [
       "review-quality-policy.json",
       "review-simplification-policy.json",
-      "planner-astra-policy.json",
-      "planner-fable-policy.json",
+      "consult-primary-policy.json",
+      "consult-secondary-policy.json",
     ])
       assert.throws(
         () =>

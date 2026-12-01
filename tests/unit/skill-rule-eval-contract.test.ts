@@ -368,28 +368,41 @@ test("GREEN skill-rule-evals: consult planners advise without shell or edits, wi
   assert.match(contract, /`adopt` refuses planners/);
   assert.match(contract, /AX_CONSULT_BEGIN[\s\S]*AX_CONSULT_END/);
   assert.match(contract, /\| `consult` \| `briefPath` and optional `planners`/);
+});
+
+test("RED skill-rule-evals: consult planners take purpose names, so a model swap only edits routes, and model-name requests map through route labels", () => {
+  const contract = read("skills/herdr-orchestration/references/workflow.md");
+  const skill = read("skills/herdr-orchestration/SKILL.md");
+  const docs = read("docs/ax.md");
+  for (const text of [contract, skill, docs])
+    assert.doesNotMatch(text, /planner-astra|planner-fable|ax-planner-/);
   assert.match(
-    read("skills/herdr-orchestration/SKILL.md"),
-    /\("ask Fable",\s+"consult Astra"\), write a consult brief and run `consult`/,
+    contract,
+    /named by their place in the workflow so a model\s+swap only edits the route table/,
   );
   assert.match(
-    read("docs/ax.md"),
-    /\*\*Astra · Consult Planner\*\*[\s\S]*\*\*Fable · Consult Planner\*\*/,
+    skill,
+    /write a consult brief and run\s+`consult`\. Map a model name to the planner whose route label shows it\./,
   );
+  assert.match(
+    docs,
+    /`consult-primary`, shown as\s+\*\*Astra · Primary Consult\*\*[\s\S]*`consult-secondary`, shown as\s+\*\*Fable · Secondary Consult\*\*/,
+  );
+  assert.match(docs, /hc run ax-consult-primary "question"/);
   const routes: Record<string, { routes: string[] }> = JSON.parse(
     read("hooks/pi/routes/personal.json"),
   );
   const [, major, minor] =
     /^claude-bridge\/claude-fable-(\d+)-(\d+):/.exec(
-      routes["planner-fable"].routes[0],
+      routes["consult-secondary"].routes[0],
     ) ?? [];
   const fable = `Fable ${major}.${minor}`;
   assert.ok(
-    contract.includes(`(\`planner-fable\`, ${fable} through`),
+    contract.includes(`\`consult-secondary\` (${fable} through`),
     "the workflow contract names the routed Fable version",
   );
   assert.ok(
-    read("docs/ax.md").includes(`(${fable} through the Claude bridge)`),
+    docs.includes(`(${fable} through the Claude bridge)`),
     "docs name the routed Fable version",
   );
 });

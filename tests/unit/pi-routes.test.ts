@@ -122,13 +122,15 @@ test("Opus is the subscription-backed default and five focused reviewers span So
   assert.equal(env.CLAUDE_CODE_USE_BEDROCK, undefined);
 });
 
-test("Astra and Fable consult planners have fixed medium routes", () => {
-  assert.deepEqual(routes["planner-astra"], {
-    label: "Astra · Consult Planner",
+test("primary and secondary consult planners have purpose names and fixed medium routes", () => {
+  assert.equal(routes["planner-astra"], undefined);
+  assert.equal(routes["planner-fable"], undefined);
+  assert.deepEqual(routes["consult-primary"], {
+    label: "Astra · Primary Consult",
     routes: ["openai-codex/gpt-6-astra:medium"],
   });
-  assert.deepEqual(routes["planner-fable"], {
-    label: "Fable · Consult Planner",
+  assert.deepEqual(routes["consult-secondary"], {
+    label: "Fable · Secondary Consult",
     routes: ["claude-bridge/claude-fable-5-2:medium"],
   });
 });

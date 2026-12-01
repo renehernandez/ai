@@ -23,7 +23,7 @@ export type Role =
   | "review-simplification"
   | "review-contract"
   | PlannerRole;
-export type PlannerRole = "planner-astra" | "planner-fable";
+export type PlannerRole = "consult-primary" | "consult-secondary";
 export type Lens = { id: string; objective: string; [key: string]: unknown };
 export type Route = { provider: string; model: string; thinking: string };
 export type Outcome = {
@@ -346,7 +346,10 @@ export type Transport = (
   timeoutMs: number,
   env?: Record<string, string>,
 ) => Promise<string>;
-export const plannerRoles: PlannerRole[] = ["planner-astra", "planner-fable"];
+export const plannerRoles: PlannerRole[] = [
+  "consult-primary",
+  "consult-secondary",
+];
 export const roles: Role[] = [
   "implementer",
   "review-correctness",
@@ -590,16 +593,15 @@ export function workers(state: Workflow): Worker[] {
         worker: session,
       });
   }
-  for (const role of plannerRoles) {
-    const session = state.consult?.sessions[role];
+  // Session keys, not the current roster, so a consult recorded under a retired planner name still settles.
+  for (const [role, session] of Object.entries(state.consult?.sessions ?? {}))
     if (session)
       entries.push({
         name: `consult:${role}`,
-        role,
+        role: role as PlannerRole,
         kind: "consult",
         worker: session,
       });
-  }
   return entries;
 }
 // A typed assignment starts its turn within seconds; past this window an absent assignment is undelivered.
