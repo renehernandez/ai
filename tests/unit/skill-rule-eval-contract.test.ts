@@ -361,7 +361,7 @@ test("GREEN skill-rule-evals: consult planners advise without shell or edits, wi
   );
   assert.match(
     contract,
-    /only the\s+orchestrator's own revision changes it, and that revision still needs a fresh\s+planning round/,
+    /reaches\s+the plan only through an author brief, and that revision still needs a fresh\s+planning round/,
   );
   assert.match(contract, /Consults are advisory and create no gates/);
   assert.match(contract, /`finish` and `cleanup` refuse while one runs/);
@@ -404,6 +404,37 @@ test("RED skill-rule-evals: consult planners take purpose names, so a model swap
   assert.ok(
     docs.includes(`(${fable} through the Claude bridge)`),
     "docs name the routed Fable version",
+  );
+});
+
+test("RED skill-rule-evals: the orchestrator never writes the plan; a fresh default or deep author writes every plan and revision", () => {
+  const contract = read("skills/herdr-orchestration/references/workflow.md");
+  const skill = read("skills/herdr-orchestration/SKILL.md");
+  const docs = read("docs/ax.md");
+  for (const text of [contract, skill, docs])
+    assert.doesNotMatch(
+      text,
+      /orchestrator revises the plan|orchestrator's own revision|your own revision|into its own plan revision/,
+    );
+  assert.match(skill, /You never write the plan\./);
+  assert.match(contract, /The orchestrator never writes the plan\./);
+  assert.match(docs, /The orchestrator never writes plans\./);
+  assert.match(
+    contract.replace(/\s+/g, " "),
+    /`write` everywhere except private task files outside every Git work tree, including `\.agents\/plans`, which only plan authors write\./,
+  );
+  assert.match(
+    contract.replace(/\s+/g, " "),
+    /never substitutes the other author/,
+  );
+  assert.match(
+    contract.replace(/\s+/g, " "),
+    /`handoff` refuses unless the clean planning round reviewed the latest authored plan and the file still matches its digest\./,
+  );
+  assert.match(contract, /\| `author` \| `briefPath`; optional `author`/);
+  assert.match(
+    docs,
+    /\*\*Opus · Default Author\*\*[\s\S]*\*\*Fable · Deep Author\*\*/,
   );
 });
 

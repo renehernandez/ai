@@ -18,6 +18,8 @@ export const roles = [
   "orchestrator",
   "planner",
   "implementer",
+  "author-default",
+  "author-deep",
   "review-correctness",
   "review-quality",
   "review-architecture",
@@ -38,6 +40,8 @@ export const readTools = ["read", "grep", "find", "ls"];
 export const writeTools = [...readTools, "bash", "edit", "write", "mcp"];
 // Consult planners get no shell, edit, or write tools; their user-configured MCP stays available.
 export const consultTools = [...readTools, "mcp"];
+// Plan authors write only inside .agents/plans and get no shell, so the implementer commits the plan.
+export const authorTools = [...consultTools, "edit", "write"];
 
 export function parseContract(value: unknown): Contract {
   const c = value as Contract;
@@ -61,6 +65,7 @@ export function parseContract(value: unknown): Contract {
 
 export function allowedTools(role: string): string[] {
   if (role.startsWith("review-")) return readTools;
+  if (role.startsWith("author-")) return authorTools;
   return role.startsWith("consult-") ? consultTools : writeTools;
 }
 
@@ -442,19 +447,32 @@ function insideGitWorkTree(path: string): boolean {
   }
 }
 
-// The orchestrator writes only its plan and private task files; implementation belongs to a fresh implementer.
+function writeTarget(input: Record<string, unknown>, cwd: string) {
+  const raw = input.path ?? input.file_path;
+  if (typeof raw !== "string" || raw.length === 0) return undefined;
+  return resolve(cwd, raw.replace(/^~(?=$|\/)/u, homedir()));
+}
+
+// The orchestrator writes only private task files; plans belong to a fresh author and implementation to a fresh implementer.
 function orchestratorWriteDenial(
   input: Record<string, unknown>,
   cwd: string,
 ): string | undefined {
-  const raw = input.path ?? input.file_path;
-  if (typeof raw !== "string" || raw.length === 0)
-    return "Orchestrator writes require an explicit path";
-  const target = resolve(cwd, raw.replace(/^~(?=$|\/)/u, homedir()));
+  const target = writeTarget(input, cwd);
+  if (!target) return "Orchestrator writes require an explicit path";
+  if (!insideGitWorkTree(target)) return undefined;
+  return `Orchestrator policy: ${target} is inside a Git work tree; the orchestrator writes only private task files outside every Git work tree, plans go to a fresh author through the runner \`author\`, and implementation goes to a fresh implementer through the runner handoff or repair`;
+}
+
+function authorWriteDenial(
+  input: Record<string, unknown>,
+  cwd: string,
+): string | undefined {
+  const target = writeTarget(input, cwd);
+  if (!target) return "Author writes require an explicit path";
   if (target.startsWith(`${resolve(cwd, ".agents/plans")}${sep}`))
     return undefined;
-  if (!insideGitWorkTree(target)) return undefined;
-  return `Orchestrator policy: ${target} is inside a Git work tree; the orchestrator writes only .agents/plans and private task files, and implementation goes to a fresh implementer through the runner handoff or repair`;
+  return `Author policy: ${target} is outside .agents/plans; plan authors write only plan files there`;
 }
 
 export function shellDenial(
@@ -503,6 +521,8 @@ export function toolDenial(
     );
   if (orchestratorRoles.has(role) && (name === "edit" || name === "write"))
     return orchestratorWriteDenial(input, cwd);
+  if (role.startsWith("author-") && (name === "edit" || name === "write"))
+    return authorWriteDenial(input, cwd);
   if (name === "mcp" && input.action !== undefined)
     return "MCP configuration and authentication actions require explicit operator handling";
   const mcpTool = nestedMcp ? name : name === "mcp" ? input.tool : undefined;

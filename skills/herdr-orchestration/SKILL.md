@@ -40,8 +40,14 @@ consult", or a model name such as "ask Fable"), write a consult brief and run
 `consult`. Map a model name to the planner whose route label shows it. The
 `consult-primary` and `consult-secondary` planners advise without shell, edit, or write tools, launch no workers, and
 never gate progression; their MCP access is limited to research by instruction
-only. Only your own revision
-changes the plan, and it still needs a fresh planning round.
+only.
+
+You never write the plan. Write an author brief and run `author`: a fresh
+`author-default` (Opus) writes it, or `author-deep` (Fable) when the user asks
+for the deep author or the brief carries `migration`,
+`cross-component-contract`, or `rehearsal` risk flags. Every revision, including
+one folding in consult advice or a kept planning fix, goes to a fresh author,
+and each authored plan needs its own planning round.
 
 The contract's runner interface lists every action and its input. When a
 worker's assignment delivery is ambiguous, undelivered, or in conflict, or a

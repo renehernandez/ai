@@ -72,12 +72,54 @@ Each review round uses five fresh reviewer sessions on two model families, all
 at medium thinking: GPT-6.1 Sol for correctness, Sonnet 5.5 for risk and
 quality, GPT-6.1 Sol for architecture, GPT-6.1 Terra for simplification, and
 Sonnet 5.5 for contract alignment. The orchestrator starts each planning review
-round with those five sessions. Each session reads the whole plan but reports
+round with those five sessions, on the latest authored plan only. Each session reads the whole plan but reports
 only its immutable lens assignment. Keep all five reports and the
 simplification group's distinct code-simplifier outcome. Deduplicate findings only after preserving each report.
-When triage keeps a `fix`, the orchestrator revises the plan and the changed
-plan receives a fresh round. Handoff requires a clean planning verdict: no open
-question and no unwaived fix. The runner refuses a round on an unchanged plan.
+When triage keeps a `fix`, the next step is a fresh `author` with a revision
+brief, and the changed plan receives a fresh round. Handoff requires a clean
+planning verdict: no open question and no unwaived fix. The runner refuses a
+round on an unchanged plan.
+
+## Plan authors
+
+The orchestrator never writes the plan. After `init`, the next step is
+`author`: the orchestrator writes an author brief with `worker-handoff` and the
+runner launches one fresh author session through the normal launch path.
+`author-default` (Opus 5.5) writes by default. `author-deep` (Fable 5.2) writes
+when the input names `author: "deep"`, or names no author and carries a
+nonempty `riskFlags` list drawn from `migration`, `cross-component-contract`,
+and `rehearsal`. A named author wins over risk flags. The state records the
+role, the flags, and the reason (`requested`, `risk-flags`, or `default`).
+A chosen author whose model is unavailable stops the workflow; the runner
+never substitutes the other author.
+
+Authors read, search, and use MCP. They have no shell, and they edit or write
+only inside `.agents/plans/` in the workflow cwd, so they cannot commit; the
+implementer commits the accepted plan. Each author returns exactly one
+envelope:
+
+```text
+AX_PLAN_BEGIN
+{"fingerprint":"...","path":".agents/plans/<slug>.md","summary":"...",
+ "openQuestions":["..."]}
+AX_PLAN_END
+```
+
+`tick` checks the fingerprint, requires a relative Markdown path inside
+`.agents/plans/`, reads the file, and records its sha256. A malformed or
+mismatched report, or a missing plan, records the author `failed` and stops at
+`awaiting-user`; authors get no automatic retry and `adopt` refuses them. Open
+questions also stop at `awaiting-user` until a fresh `author` runs with the
+answers. A planning `review` needs that complete report, the reported plan as
+its `artifactPath`, and an unchanged digest; the round records it. Every later
+change, including consult advice or a person's request after a clean round,
+goes through a fresh `author`, which archives the previous one to
+`priorAuthors`, and then a fresh round. `handoff` refuses unless the clean
+planning round reviewed the latest authored plan and the file still matches
+its digest. `author` refuses after handoff, while
+another author or implementer is in flight, or before the current planning
+round is triaged. A state initialized before author routes existed refuses
+`author` and planning `review`, naming `init`.
 
 Opus orchestrator and implementer routes use the pinned subscription bridge and exact
 model identity. They do not accept API-key, auth-token, gateway, Bedrock, Vertex,
@@ -337,8 +379,8 @@ The orchestrator dispatches a consult when it chooses or when the user asks, for
 example "ask the primary consult", "get both planners' take", or a model
 name such as "ask Fable", which maps to the role whose route label shows that
 model. Planners do
-not review and do not write plans. Advice may inform the plan, but only the
-orchestrator's own revision changes it, and that revision still needs a fresh
+not review and do not write plans. Advice, including an optional `draft`, reaches
+the plan only through an author brief, and that revision still needs a fresh
 planning round. A person can also start either planner as a standalone
 consultant from its `ax-consult-primary` or `ax-consult-secondary` herdr-core
 template.
@@ -436,8 +478,8 @@ for the same head or plan and a second repair for the same round.
 
 For agent tool calls in the `orchestrator` role and its `planner` alias, the
 Pi policy denies `edit` and
-`write` outside `.agents/plans` in the workflow cwd, except for private task
-files outside every Git work tree. It denies git commands that change branch
+`write` everywhere except private task files outside every Git work tree,
+including `.agents/plans`, which only plan authors write. It denies git commands that change branch
 content: `add`, `am`, `apply`, `checkout`, `cherry-pick`, `commit`, `merge`,
 `mv`, `rebase`, `reset`, `restore`, `revert`, `rm`, `stash`, `switch`, the
 `commit-tree`, `update-ref`, `read-tree`, and `checkout-index` plumbing, and a
@@ -520,6 +562,7 @@ is the only full-state read.
 | `policy` | `deliveryPolicy` with provider/repository identity, independent CI and reviewer status, source, and source fingerprint. Unknown policy blocks handoff. |
 | `order` | `op` (add/amend/retire), stable `id`, `constraint` except on retire, and `authorizationSource`. |
 | `review` | `phase` and `artifactPath`; optional implementation `head`, which must equal the worktree head the runner reads. The artifact includes the exact diff/base or complete plan and original evidence references. Dispatches one round and returns; a later round needs a revised plan or a repaired head. |
+| `author` | `briefPath`; optional `author` (`default` or `deep`) and `riskFlags` (distinct values from `migration`, `cross-component-contract`, `rehearsal`). Launches one fresh plan author and returns; `tick` records its plan report. Refuses on a finished workflow, a state without author routes, after handoff, while an author or implementer is in flight, or before the current planning round is triaged. |
 | `consult` | `briefPath` and optional `planners` (`consult-primary`, `consult-secondary`; default both, distinct, nonempty). Launches one fresh planner per name and returns; advice is recorded by `tick` and never gates. Refuses on a finished workflow, a state without planner routes, or a current consult with a planner not yet `complete` or `degraded`. |
 | `tick` | No input. Records completions and one hosted probe, starts, keeps, or stops the watcher, and returns the compact result. |
 | `triage` | `phase`, `decisions` containing each finding's `id`, `action` (fix/dismiss/question) and `reason`; for each degraded reviewer, `assessments` with its `role` and complete per-lens `outcomes` using the review outcome shape. |

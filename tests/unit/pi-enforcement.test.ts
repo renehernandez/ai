@@ -303,6 +303,47 @@ test("each focused reviewer is read-only without MCP and only Sonnet loads the C
   );
 });
 
+test("RED charter-gate: plan authors read, use MCP, and write only inside .agents/plans, with no shell, fixed to one route", () => {
+  const cwd = process.cwd();
+  for (const [role, model] of [
+    ["author-default", "claude-opus-5-5"],
+    ["author-deep", "claude-fable-5-2"],
+  ]) {
+    const fixed = [role, "claude-bridge", model, "medium"];
+    const { contract, args } = launch([...fixed]);
+    assert.deepEqual(route({ contract, args }), fixed);
+    assert.equal(args.at(-1), "read,grep,find,ls,mcp,edit,write", role);
+    assert.ok(args.includes("npm:pi-mcp-adapter@7.0.0"), role);
+    assert.throws(
+      () => launch([...fixed, "--thinking", "high"]),
+      /override rejected/,
+    );
+    assert.match(
+      toolDenial(role, "bash", { command: "git commit -m plan" }, cwd) ?? "",
+      new RegExp(`unavailable for fixed role ${role}`),
+    );
+    for (const name of ["edit", "write"]) {
+      for (const path of [
+        ".agents/plans/next-change.md",
+        join(cwd, ".agents/plans/nested/next-change.md"),
+      ])
+        assert.equal(toolDenial(role, name, { path }, cwd), undefined, path);
+      for (const path of [
+        "hooks/pi/policy.ts",
+        ".agents/plans",
+        ".agents/plans/../../hooks/pi/policy.ts",
+        join(tmpdir(), "brief.md"),
+      ])
+        assert.match(
+          toolDenial(role, name, { path }, cwd) ?? "",
+          /^Author policy: .* outside \.agents\/plans/u,
+          path,
+        );
+      assert.match(toolDenial(role, name, {}, cwd) ?? "", /explicit path/u);
+    }
+  }
+});
+
 test("consult planners have read tools plus MCP and no shell, fixed to one route, and only Fable loads the Claude bridge", () => {
   for (const [role, provider, model] of [
     ["consult-primary", "openai-codex", "gpt-6-astra"],
@@ -652,7 +693,7 @@ test("write roles are denied compound shell commands, including nested shell pay
   );
 });
 
-test("the orchestrator and its planner alias write only the plan and private task files outside Git work trees", () => {
+test("RED charter-gate: the orchestrator and its planner alias write only private task files outside Git work trees, never the plan", () => {
   const cwd = process.cwd();
   const otherRepo = mkdtempSync(join(tmpdir(), "planner-other-repo-"));
   mkdirSync(join(otherRepo, ".git"));
@@ -662,13 +703,13 @@ test("the orchestrator and its planner alias write only the plan and private tas
   );
   try {
     for (const [role, name] of cases) {
+      assert.equal(
+        toolDenial(role, name, { path: join(task, "brief.md") }, cwd),
+        undefined,
+      );
       for (const path of [
         ".agents/plans/next-change.md",
         join(cwd, ".agents/plans/next-change.md"),
-        join(task, "brief.md"),
-      ])
-        assert.equal(toolDenial(role, name, { path }, cwd), undefined, path);
-      for (const path of [
         "hooks/pi/policy.ts",
         ".agents/plans/../../hooks/pi/policy.ts",
         ".agents/plan-notes.md",
@@ -676,7 +717,7 @@ test("the orchestrator and its planner alias write only the plan and private tas
       ])
         assert.match(
           toolDenial(role, name, { path }, cwd) ?? "",
-          /^Orchestrator policy: .* runner handoff or repair/u,
+          /^Orchestrator policy: .*plans go to a fresh author through the runner `author`.* runner handoff or repair/u,
           path,
         );
       assert.match(toolDenial(role, name, {}, cwd) ?? "", /explicit path/u);
