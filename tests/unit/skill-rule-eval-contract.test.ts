@@ -820,7 +820,6 @@ test("GREEN skill-rule-evals: managed review fallback and waivers remain exact a
   const finish = read("skills/finish/SKILL.md");
 
   assert.match(workflow, /degraded evidence, never passing reviews/i);
-  assert.match(workflow, /per-required-lens[\s\S]*fallback assessment/i);
   assert.match(workflow, /current\s+exact target/i);
   assert.match(
     implementation,
@@ -828,6 +827,31 @@ test("GREEN skill-rule-evals: managed review fallback and waivers remain exact a
   );
   assert.match(finish, /waiver preserves failed evidence/i);
   assert.deepEqual(currentManagedSkillCoverageGaps(managedSkills), []);
+});
+
+test("RED skill-rule-evals: a degraded reviewer stops for the user after one automatic retry instead of an inline fallback assessment", () => {
+  const skill = read("skills/herdr-orchestration/SKILL.md");
+  const workflow = read("skills/herdr-orchestration/references/workflow.md");
+
+  assert.match(skill, /never assess a missing review lens yourself/);
+  assert.match(
+    workflow,
+    /Each reviewer has one automatic retry in total,\s+whatever the cause/,
+  );
+  assert.match(
+    workflow,
+    /The user then chooses a `retry-launch` with\s+an `authorizationSource`, or an exact `waiver`/,
+  );
+  assert.match(workflow, /`triage`\s+refuses fallback assessments/);
+  assert.match(
+    workflow,
+    /evidence waiver scoped to another action\s+covers only that action/,
+  );
+  for (const surface of [skill, workflow])
+    assert.doesNotMatch(
+      surface,
+      /record(?:s)? (?:a complete\s+)?(?:the\s+)?inline fallback assessment|assess every missing assigned lens inline/i,
+    );
 });
 
 test("RED skill-rule-evals: missing CI does not introduce an ungoverned waiver skill", () => {
