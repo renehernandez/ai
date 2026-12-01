@@ -36,7 +36,7 @@ first failing step, naming it. In order, it:
    `~/.config/mise/config.toml`.
 5. installs those global mise tools.
 6. installs Pi's configured packages and pre-downloads the managed launcher's
-   pinned extensions (`pnpm run pi:packages-install`).
+   pinned extensions (`pnpm run pi:packages-install <profile>`).
 7. runs `ax validate` and checks that Node, pnpm, Pi, and OpenSpec run at
    their pinned versions. It fails when another copy shadows a pin, such as a
    global npm package inside a mise Node install, and lists any other copy on
