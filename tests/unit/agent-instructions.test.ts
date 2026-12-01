@@ -44,18 +44,17 @@ for (const file of entrypoints) {
     );
   });
 
-  test(`${file} gates new substantive tasks through Explore before readiness`, () => {
+  test(`${file} routes bounded requests through discovery and delivery`, () => {
     const text = readFileSync(file, "utf-8");
 
-    assert.match(text, /Every new substantive task begins in Explore/);
-    assert.match(text, /defaults to `brainstorming`/);
+    assert.match(text, /clear, bounded implementation request/i);
     assert.match(
       text,
-      /opening request to fix, implement, change,\s+or build does not itself authorize mutation/,
+      /discovery and normal draft\s+delivery without a separate opening approval/,
     );
     assert.match(
       text,
-      /materially different requested\s+outcome resets the task to Explore/,
+      /Unsettled goals and explicit\s+exploration remain read-only/,
     );
     assert.match(text, /accepted-proposal contract/);
     assert.match(text, /investigation-and-implementation\.md/);
@@ -64,9 +63,12 @@ for (const file of entrypoints) {
   test(`${file} preserves authority without repeated confirmation`, () => {
     const text = readFileSync(file, "utf-8");
 
-    assert.match(text, /Infer what the user accepts from context/);
-    assert.match(text, /selected delivery shape supply its normal checkpoint/);
-    assert.match(text, /separately scoped acceptance for terminal actions/);
+    assert.match(
+      text,
+      /Preserve accepted authority across ordinary\s+questions/,
+    );
+    assert.match(text, /respect explicit limits/);
+    assert.match(text, /separately\s+scoped terminal actions/);
     assert.match(text, /Single-MR (?:merge )?authority.*consumed/is);
     assert.match(text, /user's aggregate\s+or sequential scope/);
     assert.doesNotMatch(text, /immediate `proceed`.*merge authority/is);
@@ -246,17 +248,19 @@ test("implementation rules route semantically and enforce the full OpenSpec POC"
   );
 
   assert.match(text, /semantic/i);
-  assert.match(text, /Every new substantive task begins in Explore/);
   assert.match(
     text,
-    /Opening imperatives such as "fix", "implement", "change", or "build"/,
+    /A clear, bounded implementation request authorizes discovery/,
   );
-  assert.match(text, /do not independently authorize mutation/);
-  assert.match(text, /infer later work authority from the proposal/);
+  assert.match(
+    text,
+    /Inspect repository\s+precedent and constraints first, inside Execute/,
+  );
+  assert.match(text, /Infer work authority from the request and the proposal/);
   assert.match(text, /not from prescribed confirmation words/);
   assert.match(
     text,
-    /materially different requested outcome creates a new task boundary/,
+    /materially different requested outcome needs its own scope and authority/,
   );
   assert.match(
     text,

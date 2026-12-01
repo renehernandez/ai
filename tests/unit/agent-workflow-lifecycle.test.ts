@@ -183,6 +183,16 @@ test("RED authority: absent CI does not create a publication policy", () => {
   );
 });
 
+test("GREEN authority: Finish consumes description acceptance without owning its content rules", () => {
+  const finish = read("skills/finish/SKILL.md");
+  assert.match(finish, /Apply `change-request-create` description acceptance/);
+  assert.match(
+    finish,
+    /before review requests after behavior-changing repairs and before readiness/,
+  );
+  assert.doesNotMatch(finish, /## Relevant changes/);
+});
+
 test("RED authority: Linear provider routing does not force the CLI or block an available integration", () => {
   const commands = read("rules/command-and-tools.md");
   const linearis = read("skills/linearis/SKILL.md");
@@ -330,7 +340,10 @@ test("GREEN authority: one canonical accepted-proposal owner supplies checkpoint
     /abandoned or superseded[\s\S]*return it to Plan[\s\S]*explicit disposition/i,
   );
   assert.match(planContract, /return "plan_disposition"/);
-  assert.match(implementation, /Use the narrowest coherent interpretation/);
+  assert.match(
+    implementation,
+    /Apply the accepted scope and low-risk defaults/,
+  );
   assert.match(implementation, /Reclassify each new user message/);
   assert.match(
     implementation,
@@ -388,7 +401,7 @@ test("GREEN authority: live mutation execution is executor-bound instead of infe
 
   assert.match(
     implementation,
-    /Planning, documenting, recommending, or accepting a plan that contains a live\s+mutation does not authorize executing it/is,
+    /Planning, documenting, recommending, or accepting a plan that contains a live\s+infrastructure mutation does not authorize executing it/is,
   );
   assert.match(
     implementation,
@@ -651,6 +664,32 @@ test("GREEN authority: ready state is preserved while current-head gates still b
     /already-ready child stays ready but remains blocked from merge/i,
   );
   assert.match(workflows, /never been marked ready remain draft/i);
+});
+
+test("GREEN authority: hosted feedback routes through one approval and stop policy", () => {
+  const rule = read("rules/git-and-review.md").replace(/\s+/g, " ");
+  assert.match(rule, /## Hosted feedback follow-through/);
+  assert.match(
+    rule,
+    /implemented.*rejected with evidence.*acknowledged\/no change.*deferred.*unresolved/i,
+  );
+  assert.match(
+    rule,
+    /Do not automatically post replies or resolve discussions/,
+  );
+  assert.match(rule, /Posting approval does not authorize resolution/);
+  assert.match(rule, /60 minutes without meaningful progress/);
+  assert.match(rule, /verify.*(?:inactive|disabled)/i);
+  for (const path of ["skills/finish/SKILL.md", "skills/review/SKILL.md"]) {
+    assert.match(
+      read(path),
+      /git-and-review\.md#hosted-feedback-follow-through/,
+    );
+  }
+  assert.match(
+    read("rules/investigation-and-implementation.md"),
+    /monitor stop conditions/,
+  );
 });
 
 test("RED authority: a replayed heartbeat cannot authorize Ready to Draft", () => {

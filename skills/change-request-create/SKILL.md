@@ -55,10 +55,11 @@ Ready. Neither state transition authorizes merge.
 ## Reviewer-Facing Description
 
 Load [description policy](references/description-policy.md) before composing or
-updating a body. Preserve project templates, human-owned content, checklist
-state, and ambiguous sections. Update only clearly managed sections and read
-the hosted title/body back after mutation. Command success without safe
-readback does not pass.
+updating a body. Its description acceptance gates publication and readiness:
+validate structure and meaning against the current diff, then recheck the saved
+body. Preserve project templates, human-owned content, checklist state, and
+ambiguous sections. Update only clearly managed sections.
+Command success without safe readback does not pass.
 
 Describe what changed, why, reviewer focus, and only evidence or gaps that
 materially change review confidence. Keep private workflow state, local support

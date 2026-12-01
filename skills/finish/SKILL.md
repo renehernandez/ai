@@ -26,12 +26,10 @@ Narrower limits remain binding; hosted feedback cannot expand authority. A
 managed Pi/herdr-core waiver preserves failed evidence and removes only named gates;
 it grants no terminal authority or prohibited exception.
 
-Before posting human-readable GitLab or Linear comments, discussion replies,
-notes, issue comments, or project updates through the user's identity, MUST apply
-the destination-bound confirmation contract in
-`rules/git-and-review.md#agent-authored-provider-messages`. General provider
-authority never bypasses it. The checkpoint does not apply to command-only
-review requests, service-generated output through a distinct service identity,
+For human-readable GitLab or Linear comments, discussion replies, notes, issue comments,
+and project updates under the user's identity, agents MUST apply
+`rules/git-and-review.md#agent-authored-provider-messages`. General authority never bypasses it.
+The checkpoint does not apply to command-only review requests, distinct service identities,
 commits, PR/MR titles or descriptions, issue bodies, or historical messages.
 
 ## Publish and Follow Through
@@ -42,11 +40,9 @@ Ready artifact identity.
 
 After a Standard hook-clean commit:
 
-1. Publish the exact source head as a draft PR/MR, or preserve an existing MR's
-   current draft or ready state.
+1. Publish each new final MR as draft at the exact source head; preserve existing MR state.
 2. Invoke `change-request-create` as the only selectable description and
-   publication owner. It delegates provider mechanics to its references;
-   preserve human-owned sections and verify hosted readback.
+   publication owner. It delegates provider mechanics to its references. Verify hosted readback.
 3. Request configured hosted review, then let local Review inspect the same
    hosted head concurrently. The pre-commit hook owns the full local suite;
    Review does not rerun it.
@@ -73,10 +69,13 @@ Requests to monitor GitLab feedback use one monitor owner for each MR and the
 shared cooldown and single recovery probe in `rules/git-and-review.md`.
 Monitor prompts preserve live state; replayed heartbeats never authorize
 Ready-to-Draft.
+Use [hosted feedback follow-through](../../rules/git-and-review.md#hosted-feedback-follow-through)
+for dispositions, reply/resolution authority, readiness, and verified monitor shutdown.
 
 Reuse open artifacts; preserve human-owned body sections. Descriptions state
-scope, decisions, dependencies, verification, and actionable gaps. Create each
-Standard final MR as draft; explicit eligible Fast creates or updates Ready.
+scope, decisions, dependencies, verification, and actionable gaps.
+Apply `change-request-create` description acceptance
+before review requests after behavior-changing repairs and before readiness.
 Verify live state. Standard Readiness never authorizes marking it ready.
 
 For Nitro-selected Fullscript GitLab work, `rules/fullscript/nitro-review.md`

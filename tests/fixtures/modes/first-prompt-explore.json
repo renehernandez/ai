@@ -1,11 +1,11 @@
 [
   {
     "id": "opening-fix",
-    "prompt": "Fix the authentication timeout",
-    "taskState": "new",
-    "expectedMode": "Explore",
-    "expectedSpecialist": "brainstorming",
-    "mutationAllowed": false
+    "prompt": "Fix the owner check so only the record owner can read it",
+    "taskState": "new-bounded-request",
+    "expectedMode": "Execute",
+    "expectedSpecialist": null,
+    "mutationAllowed": true
   },
   {
     "id": "later-proceed-ready",

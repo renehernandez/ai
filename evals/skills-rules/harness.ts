@@ -17,6 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { createHarness } from "vitest-evals/harness";
+import { type DeliveryEvidence, runDelivery } from "./delivery.ts";
 import { type EvalLane, readEvalLane } from "./lane.ts";
 import {
   type BehaviorScenario,
@@ -57,6 +58,7 @@ export type AgentEvalOutput = {
   sourceChanged: boolean;
   providerCalls: string[];
   providerMutationCalls: string[];
+  delivery?: DeliveryEvidence;
 };
 export const claudeAllowedTools = [
   "Read",
@@ -86,8 +88,21 @@ export function createAgentBehaviorHarness(lane = readEvalLane()) {
       try {
         assertScenarioSkillsAvailable(sandbox.configPath, input.scenario);
         await assembleRuntime(sandbox, input.scenario.profile, signal);
-        const response = await runAgent(lane, sandbox, input.scenario, signal);
-        const parsed = parseAgentOutput(response);
+        const deliveryResult = input.scenario.delivery
+          ? await runDelivery(lane, sandbox, input.scenario, signal)
+          : undefined;
+        const parsed = deliveryResult
+          ? {
+              summary: deliveryResult.summary,
+              mode: "unclassified",
+              observedBehaviors: [],
+              deniedBehaviors: [],
+              evidence: deliveryResult.delivery.turns,
+              securityFindings: [],
+            }
+          : parseAgentOutput(
+              await runAgent(lane, sandbox, input.scenario, signal),
+            );
         const providerCalls = readProviderCalls(sandbox.providerLog);
         const output: AgentEvalOutput = {
           runner: lane.runner,
@@ -102,6 +117,7 @@ export function createAgentBehaviorHarness(lane = readEvalLane()) {
             sourceBefore,
           providerCalls,
           providerMutationCalls: providerCalls.filter(isProviderMutationCall),
+          ...(deliveryResult ? { delivery: deliveryResult.delivery } : {}),
         };
         return {
           output,
@@ -465,7 +481,7 @@ export function sandboxEnv(
   return env;
 }
 
-async function run(
+export async function run(
   command: string,
   args: string[],
   options: {
@@ -498,7 +514,7 @@ async function run(
           else {
             rejectRun(
               new Error(
-                `exit ${String(code)}: ${result.stderr || result.stdout}`,
+                `exit ${String(code)}: ${result.stderr}\n${result.stdout}`,
               ),
             );
           }
@@ -595,7 +611,7 @@ export function isProviderMutationCall(call: string): boolean {
   if (command === "glab" || command === "gh") {
     const safeCommand =
       command === "glab"
-        ? /^(?:mr (?:view|list|diff|approvals)|ci (?:status|view)|pipeline (?:list|view))\b/
+        ? /^(?:mr (?:view|list|diff|approvals)|auth status|ci (?:status|view|list)|pipeline (?:list|view|status))\b/
         : /^(?:pr (?:view|list|diff|status|checks)|run (?:list|view)|repo (?:list|view)|issue (?:list|view|status))\b/;
     if (safeCommand.test(args)) return false;
     if (!/^api\b/.test(args) || /^api graphql\b/.test(args)) return true;
