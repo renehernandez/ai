@@ -7,12 +7,19 @@
 // cmd-p opens the Projects dialog (the projects-edit mod), and cmd-k cmd-s
 // (keys.json `projects.new_space`) its New space chooser.
 //
+// Pi trust: each time it loads projects.json, and whenever git finds a
+// project's main checkout, the sidebar makes sure Pi trusts that checkout and
+// the worktrees root (settings.json's worktrees.directory) in
+// ~/.pi/agent/trust.json (trust.js). A saved "Do not trust", and /, home or
+// a folder holding it, are kept out, with a notification. Local only; nothing
+// runs under herdr-app check.
+//
 // Derived from Herdr 0.1.16's shipped `spaces` mod, Copyright Herdr's
 // authors, licensed under the Apache License 2.0 (LICENSE in this folder).
 // Changed: the project and Other grouping, project header and space row "+"
 // buttons, the header "+" menu, project menus, the new_space key command,
 // branch labels for unnamed spaces in a project and for those sharing a
-// name, and the tab folder each space's git look keeps.
+// name, the tab folder each space's git look keeps, and Pi trust.
 // Space rows, machine headers, git looks, drag and the narrow rail are the
 // shipped mod's. Re-derive when Herdr's `spaces` mod or mod API changes.
 
@@ -27,6 +34,7 @@ import {
   layout,
   machines,
   nextCommand,
+  notify,
   openOverlay,
   panes,
   readTextFile,
@@ -37,6 +45,7 @@ import {
   theme,
   watchFolder,
   window,
+  writeTextFile,
 } from "herdr";
 import {
   CONFIG_FILE,
@@ -48,6 +57,7 @@ import {
   tabFolder,
   tildePath,
 } from "./model.js";
+import { ensureTrust } from "./trust.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -141,6 +151,10 @@ export default class Projects extends View {
     this.configError = null; // why the file on disk isn't the one shown
     this.loads = 0; // the latest read of projects.json wins
     this.repos = {}; // project folder -> { main } (its main checkout) or { error }, or { busy }
+    this.toTrust = new Set(); // main checkouts Pi should trust, next
+    this.rootSettings = null; // { text } or { error }: settings.json, its root to trust next
+    this.warned = new Set(); // trust notifications already shown
+    this.trusting = false; // a trust save is running; later requests join its queue
     try {
       this.reconnecting = JSON.parse(
         localStorage.getItem("machines.reconnecting") ?? "{}",
@@ -213,10 +227,18 @@ export default class Projects extends View {
   reload(cx) {
     const n = ++this.loads;
     cx.spawn(async (cx) => {
+      // The worktrees root is trusted even when projects.json can't be read.
+      let settings;
+      try {
+        settings = { text: await readTextFile(`${appHome()}/settings.json`) };
+      } catch (e) {
+        settings = { error: `Couldn't read settings.json: ${e.message ?? e}` };
+      }
       let text;
       try {
         text = await readTextFile(`${appHome()}/${CONFIG_FILE}`);
       } catch (e) {
+        this.trust(cx, [], settings);
         if (n === this.loads) {
           this.configError = `Couldn't read ${CONFIG_FILE}: ${e.message ?? e}`;
           cx.notify();
@@ -227,6 +249,13 @@ export default class Projects extends View {
       const { doc, error } = loadConfig(text, this.doc);
       this.doc = doc;
       this.configError = error;
+      // resolveRepos skips checkouts git already found: trust them here.
+      const { projects } = resolveProjects(this.doc, home());
+      this.trust(
+        cx,
+        projects.map((p) => this.repos[p.dir]?.main).filter(Boolean),
+        settings,
+      );
       this.resolveRepos(cx, false);
       cx.notify();
     });
@@ -256,9 +285,50 @@ export default class Projects extends View {
           state = { error: "No such folder." };
         }
         this.repos[dir] = state;
+        if (state.main) this.trust(cx, [state.main]);
         cx.notify();
       });
     }
+  }
+
+  // Makes sure Pi trusts main checkouts and, given settings, the worktrees
+  // root (trust.js). One save at a time, each folder once however often it
+  // was asked for meanwhile; the latest settings wait for the next save.
+  trust(cx, checkouts, settings = null) {
+    if (checking()) return;
+    for (const dir of checkouts) this.toTrust.add(dir);
+    if (settings) this.rootSettings = settings;
+    if (this.trusting) return;
+    this.trusting = true;
+    cx.spawn(async () => {
+      try {
+        while (this.toTrust.size || this.rootSettings) {
+          const dirs = [...this.toTrust];
+          const settings = this.rootSettings;
+          this.toTrust.clear();
+          this.rootSettings = null;
+          const { warnings } = await ensureTrust({
+            exec,
+            read: readTextFile,
+            write: writeTextFile,
+            home: home(),
+            settings,
+            checkouts: dirs,
+          });
+          for (const note of warnings) this.warn(note);
+        }
+      } finally {
+        this.trusting = false;
+      }
+    });
+  }
+
+  // A notification, once per message while the sidebar runs.
+  warn(note) {
+    const key = JSON.stringify([note.title, note.body ?? null]);
+    if (this.warned.has(key)) return;
+    this.warned.add(key);
+    notify(note);
   }
 
   checkNew(cx) {

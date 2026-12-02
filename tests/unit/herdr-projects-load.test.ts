@@ -338,6 +338,24 @@ const REPOS: Record<string, { top: string; common: string; branch: string }> = {
     common: "/home/me/src/api/.git",
     branch: "main",
   },
+  // Only as projects in the trust tests.
+  ":/Users/me/src/linked": {
+    top: "/Users/me/src/linked",
+    common: "/Users/me/src/linked/.git",
+    branch: "main",
+  },
+  ":/Users/me": { top: HOME, common: `${HOME}/.git`, branch: "main" },
+};
+// Local folders that exist, to what `pwd -P` says there: ~/src/linked is a
+// symlink, ~/.herdr/worktrees doesn't exist yet.
+const PHYSICAL: Record<string, string> = {
+  "/": "/",
+  "/Users": "/Users",
+  [HOME]: HOME,
+  [`${HOME}/.herdr`]: `${HOME}/.herdr`,
+  [`${HOME}/src`]: `${HOME}/src`,
+  [`${HOME}/src/ai`]: `${HOME}/src/ai`,
+  [`${HOME}/src/linked`]: `${HOME}/code/linked`,
 };
 
 function host() {
@@ -366,7 +384,7 @@ function host() {
     checking: false, // herdr-app check's dry run
     picked: null as string | null, // pickFolder's answer
     picks: 0,
-    notes: [] as { title: string }[], // notify()'s
+    notes: [] as { title: string; body?: string; level?: string }[], // notify()'s
     // A test's own answer to an exec (null: the REPOS answer).
     exec: null as
       | ((cmd: string, argv: string[]) => Answer | Promise<Answer> | null)
@@ -399,6 +417,11 @@ async function exec(
   const own = H.exec?.(command, argv);
   if (own) return own;
   if (command === "sh") return ok(on ? "/home/me" : HOME);
+  if (command === "pwd") {
+    const physical = on ? undefined : PHYSICAL[options.cwd ?? ""];
+    if (physical === undefined) throw new Error("no such folder");
+    return ok(`${physical}\n`);
+  }
   assert.equal(command, "git");
   const repo = REPOS[`${on}:${options.cwd}`];
   if (!repo) return notRepo;
@@ -878,6 +901,98 @@ test("both mods render in herdr-app check's dry run", async () => {
     const { render } = await mount(mod);
     render();
   }
+});
+
+// ---- Pi trust ----
+
+const TRUST = `${HOME}/.pi/agent/trust.json`;
+const SETTINGS = `${APP_HOME}/settings.json`;
+const WORKTREES = `${HOME}/.herdr/worktrees`;
+const AI = `${HOME}/src/ai`;
+const trusted = () => JSON.parse(H.files[TRUST] ?? "null");
+const titles = () => H.notes.map((n) => n.title);
+type Reloads = { reload(cx: unknown): void };
+// projects.json rewritten, and the sidebar's reload on its change.
+async function rewrite(view: ViewInstance, cx: unknown, text: string) {
+  H.files[CONFIG] = text;
+  (view as unknown as Reloads).reload(cx);
+  await settle();
+}
+
+test("the sidebar trusts each project's main checkout and the worktrees root in Pi", async () => {
+  start();
+  await mount("projects");
+  assert.equal(
+    H.files[TRUST],
+    `{\n  "${WORKTREES}": true,\n  "${AI}": true\n}\n`,
+    "Pi's format; nothing for ~/src/gone",
+  );
+  assert.deepEqual(H.notes, []);
+  const before = H.files[TRUST];
+  await mount("projects");
+  assert.equal(H.files[TRUST], before, "a second start writes nothing");
+
+  start();
+  H.files[CONFIG] = null;
+  await mount("projects");
+  assert.deepEqual(trusted(), { [WORKTREES]: true }, "no projects: the root");
+});
+
+test("a project added to projects.json is trusted on reload, through its symlink", async () => {
+  start();
+  const { view, cx } = await mount("projects");
+  await rewrite(
+    view,
+    cx,
+    `${JSON.stringify({ projects: [{ path: "~/src/ai" }, { path: "~/src/linked" }] })}\n`,
+  );
+  assert.deepEqual(trusted(), {
+    [WORKTREES]: true,
+    [`${HOME}/code/linked`]: true,
+    [AI]: true,
+  });
+});
+
+test("a reload trusts cached checkouts again without asking git", async () => {
+  start();
+  const { view, cx } = await mount("projects");
+  H.files[TRUST] = `${JSON.stringify({ [WORKTREES]: false })}\n`;
+  const asked: string[] = [];
+  H.exec = (cmd) => {
+    asked.push(cmd);
+    return null;
+  };
+  await rewrite(view, cx, projectsDoc());
+  assert.ok(!asked.includes("git"), "git is asked nothing new");
+  assert.deepEqual(trusted(), { [WORKTREES]: false, [AI]: true });
+  assert.deepEqual(titles(), ["Pi trust kept as Do not trust"]);
+  const before = H.files[TRUST];
+  await rewrite(view, cx, projectsDoc());
+  assert.equal(H.files[TRUST], before, "an identical reload writes nothing");
+  assert.equal(H.notes.length, 1, "warned once");
+});
+
+test("a reload trusts the worktrees root settings.json names now", async () => {
+  start();
+  const { view, cx } = await mount("projects");
+  H.files[SETTINGS] = '{"worktrees":{"directory":"~/trees"}}\n';
+  await rewrite(view, cx, projectsDoc());
+  assert.deepEqual(trusted(), {
+    [WORKTREES]: true,
+    [`${HOME}/trees`]: true,
+    [AI]: true,
+  });
+});
+
+test("herdr-app check's dry run trusts nothing", async () => {
+  start();
+  H.checking = true;
+  const { view, cx } = await mount("projects");
+  (view as unknown as { trust(cx: unknown, dirs: string[]): void }).trust(cx, [
+    AI,
+  ]);
+  await settle();
+  assert.equal(H.files[TRUST], undefined);
 });
 
 // ---- projects-edit ----

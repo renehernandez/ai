@@ -411,9 +411,17 @@ load project or package extensions, so a trusted project cannot bypass the
 managed policy. User skills and `AGENTS.md` files load either way.
 
 The launcher decides trust before Pi starts, because a worker cannot answer
-Pi's trust prompt. To cover every Herdr space, trust the parent folder of
-your worktrees, such as `~/.herdr/worktrees`. Trust changes apply to new
-sessions.
+Pi's trust prompt. Trust changes apply to new sessions.
+
+The Herdr projects sidebar trusts Herdr projects for you. When it starts or
+reloads, it trusts each project's main checkout and the worktrees root
+(`worktrees.directory`, default `~/.herdr/worktrees`), so every Herdr
+worktree is covered. Trusting the root trusts anything placed under it. A
+saved "Do not trust" stays, and the sidebar warns about it. A folder that is
+`/`, your home folder, or above it is skipped with a warning, whether it is a
+main checkout or the root. The sidebar always writes `~/.pi/agent/trust.json`,
+even when `PI_CODING_AGENT_DIR` points elsewhere. Trust any folder outside
+Herdr projects and the root by hand with `/trust`.
 
 In a trusted project, the MCP adapter asks before it starts a project
 `.mcp.json` server or script tool you have not approved. Approvals cover

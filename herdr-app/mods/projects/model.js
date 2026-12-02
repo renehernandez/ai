@@ -26,6 +26,29 @@ export function expandPath(path, home) {
   return out.length > 1 ? out.replace(/\/+$/, "") : out;
 }
 
+// Where worktrees go: settings.json's worktrees.directory (text, or null when
+// there is none), default ~/.herdr/worktrees, checked as Herdr's shipped
+// `worktree` mod checks it.
+export function worktreeRoot(settingsText, home) {
+  let settings;
+  try {
+    settings = settingsText === null ? {} : JSON.parse(settingsText);
+  } catch (e) {
+    throw new Error(`settings.json is not valid JSON: ${e.message}`);
+  }
+  const directory = settings?.worktrees?.directory ?? "~/.herdr/worktrees";
+  if (typeof directory !== "string" || !directory.trim())
+    throw new Error("worktrees.directory must be a non-empty path.");
+  let path = directory.replace(/\\/g, "/");
+  if (path === "~" || path.startsWith("~/"))
+    path = home.replace(/\\/g, "/").replace(/\/$/, "") + path.slice(1);
+  if (!path.startsWith("/") && !/^[A-Za-z]:\//.test(path))
+    throw new Error(
+      "worktrees.directory must be an absolute path or start with ~/.",
+    );
+  return path.replace(/\/+$/, "");
+}
+
 // The other way: a folder under home written as "~/…".
 export function tildePath(path, home) {
   if (!home) return path;
