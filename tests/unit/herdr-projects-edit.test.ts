@@ -7,13 +7,13 @@ import {
   newWorktree,
   projectMenuRows,
   saveConfig,
-  worktreeRoot,
 } from "../../herdr-app/mods/projects-edit/edit.js";
 import {
   CHANGED,
   parseConfig,
   removeProject,
   serialize,
+  worktreeRoot,
 } from "../../herdr-app/mods/projects-edit/model.js";
 
 const HOME = "/Users/me";
