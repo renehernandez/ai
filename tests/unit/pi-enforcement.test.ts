@@ -42,7 +42,7 @@ const writeRoles = [...orchestratorRoles, "implementer"];
 const baseArgs = [
   "review-correctness",
   "openai-codex",
-  "gpt-6.1-sol",
+  "gpt-6.2-sol",
   "medium",
 ];
 const contract = parseContract({
@@ -57,7 +57,7 @@ test("managed arguments preserve caller extensions and enforce the fixed route",
   const result = launch([
     ...baseArgs,
     "--model",
-    "openai-codex/gpt-6.1-sol",
+    "openai-codex/gpt-6.2-sol",
     "--thinking",
     "medium",
     "-e",
@@ -99,7 +99,7 @@ test("managed arguments preserve caller extensions and enforce the fixed route",
     /Unsupported managed Pi argument: --mode/,
   );
   assert.throws(
-    () => launch(["review-correctness", "openai-codex", "gpt-6.1-sol", "high"]),
+    () => launch(["review-correctness", "openai-codex", "gpt-6.2-sol", "high"]),
     /differ from routes.json/,
   );
   assert.throws(
@@ -219,9 +219,9 @@ test("implementer, reviewer, and planner alias routes stay single and fixed", ()
   for (const fixed of [
     ["implementer", "claude-bridge", "claude-opus-5-5", "medium"],
     ["planner", "claude-bridge", "claude-opus-5-5", "medium"],
-    ["review-correctness", "openai-codex", "gpt-6.1-sol", "medium"],
+    ["review-correctness", "openai-codex", "gpt-6.2-sol", "medium"],
     ["review-quality", "claude-bridge", "claude-sonnet-5-5", "medium"],
-    ["review-architecture", "openai-codex", "gpt-6.1-sol", "medium"],
+    ["review-architecture", "openai-codex", "gpt-6.2-sol", "medium"],
     ["review-simplification", "openai-codex", "gpt-6.1-terra", "medium"],
     ["review-contract", "claude-bridge", "claude-sonnet-5-5", "medium"],
   ]) {
@@ -261,9 +261,9 @@ test("implementer, reviewer, and planner alias routes stay single and fixed", ()
 
 test("each focused reviewer is read-only without MCP and only Sonnet loads the Claude bridge", () => {
   for (const [role, provider, model] of [
-    ["review-correctness", "openai-codex", "gpt-6.1-sol"],
+    ["review-correctness", "openai-codex", "gpt-6.2-sol"],
     ["review-quality", "claude-bridge", "claude-sonnet-5-5"],
-    ["review-architecture", "openai-codex", "gpt-6.1-sol"],
+    ["review-architecture", "openai-codex", "gpt-6.2-sol"],
     ["review-simplification", "openai-codex", "gpt-6.1-terra"],
     ["review-contract", "claude-bridge", "claude-sonnet-5-5"],
   ]) {
@@ -351,7 +351,7 @@ test("RED charter-gate: plan authors read, use MCP, and write only inside .agent
 
 test("consult planners have read tools plus MCP and no shell, fixed to one route, and only Fable loads the Claude bridge", () => {
   for (const [role, provider, model] of [
-    ["consult-primary", "openai-codex", "gpt-6-astra"],
+    ["consult-primary", "openai-codex", "gpt-6.2-astra"],
     ["consult-secondary", "claude-bridge", "claude-fable-5-2"],
   ]) {
     const fixed = [role, provider, model, "medium"];
@@ -1076,7 +1076,7 @@ test("MCP config reaches the pinned adapter only for nonreview roles", () => {
   for (const fixed of [
     ["planner", "claude-bridge", "claude-opus-5-5", "medium"],
     ["implementer", "claude-bridge", "claude-opus-5-5", "medium"],
-    ["consult-primary", "openai-codex", "gpt-6-astra", "medium"],
+    ["consult-primary", "openai-codex", "gpt-6.2-astra", "medium"],
   ]) {
     for (const tail of [
       ["--mcp-config", "/tmp/caller mcp.json"],
@@ -1095,7 +1095,7 @@ test("MCP config reaches the pinned adapter only for nonreview roles", () => {
       launch([
         "review-correctness",
         "openai-codex",
-        "gpt-6.1-sol",
+        "gpt-6.2-sol",
         "medium",
         "--mcp-config",
         "/tmp/mcp.json",
@@ -1480,7 +1480,7 @@ test("the side launch is disposable, loads the bridge and web search without MCP
   for (const argv of [
     ["implementer", "claude-bridge", "claude-opus-5-5", "medium"],
     baseArgs,
-    ["consult-primary", "openai-codex", "gpt-6-astra", "medium"],
+    ["consult-primary", "openai-codex", "gpt-6.2-astra", "medium"],
   ]) {
     assert.ok(!launch(argv).args.some((arg) => arg.includes("pi-web-search")));
     assert.throws(

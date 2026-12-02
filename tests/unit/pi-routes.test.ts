@@ -138,7 +138,7 @@ test("both profile tables route the side role to Opus at medium thinking", () =>
 
 test("the shipped web search config names a fixed provider and model", () => {
   const search = JSON.parse(readFileSync("hooks/pi/web-search.json", "utf8"));
-  assert.deepEqual(search, { provider: "openai-codex", model: "gpt-6.1-sol" });
+  assert.deepEqual(search, { provider: "openai-codex", model: "gpt-6.2-sol" });
 });
 
 test("Opus is the subscription-backed default and five focused reviewers span Sol, Sonnet, and Terra", () => {
@@ -180,7 +180,7 @@ test("Opus is the subscription-backed default and five focused reviewers span So
       [
         "review-correctness",
         "Sol · Correctness Review",
-        ["openai-codex/gpt-6.1-sol:medium"],
+        ["openai-codex/gpt-6.2-sol:medium"],
       ],
       [
         "review-quality",
@@ -190,7 +190,7 @@ test("Opus is the subscription-backed default and five focused reviewers span So
       [
         "review-architecture",
         "Sol · Architecture Review",
-        ["openai-codex/gpt-6.1-sol:medium"],
+        ["openai-codex/gpt-6.2-sol:medium"],
       ],
       [
         "review-simplification",
@@ -252,10 +252,11 @@ test("plan authors have purpose names: Opus writes by default and Fable is the d
 test("primary and secondary consult planners have purpose names and fixed medium routes", () => {
   assert.equal(routes["planner-astra"], undefined);
   assert.equal(routes["planner-fable"], undefined);
-  assert.deepEqual(routes["consult-primary"], {
-    label: "Astra · Primary Consult",
-    routes: ["openai-codex/gpt-6-astra:medium"],
-  });
+  for (const table of ["personal", "work"])
+    assert.deepEqual(resolvePiRoutes(table)["consult-primary"], {
+      label: "Astra · Primary Consult",
+      routes: ["openai-codex/gpt-6.2-astra:medium"],
+    });
   assert.deepEqual(routes["consult-secondary"], {
     label: "Fable · Secondary Consult",
     routes: ["claude-bridge/claude-fable-5-2:medium"],
