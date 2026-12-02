@@ -69,8 +69,8 @@ the workflow stops for the user. Uncertain implementer launch, missing session i
 snapshot failure, or ownership-transfer failure remains a hard blocker.
 
 Each review round uses five fresh reviewer sessions on two model families, all
-at medium thinking: GPT-6.1 Sol for correctness, Sonnet 5.5 for risk and
-quality, GPT-6.1 Sol for architecture, GPT-6.1 Terra for simplification, and
+at medium thinking: GPT-6.2 Sol for correctness, Sonnet 5.5 for risk and
+quality, GPT-6.2 Sol for architecture, GPT-6.1 Terra for simplification, and
 Sonnet 5.5 for contract alignment. The orchestrator starts each planning review
 round with those five sessions, on the latest authored plan only. Each session reads the whole plan but reports
 only its immutable lens assignment. Keep all five reports and the
@@ -377,7 +377,7 @@ reviewed, degraded, waived, and repaired heads accurately.
 ## Consult planners
 
 Two deep planners give advice, named by their place in the workflow so a model
-swap only edits the route table: `consult-primary` (GPT-6 Astra) and
+swap only edits the route table: `consult-primary` (GPT-6.2 Astra) and
 `consult-secondary` (Fable 5.2 through the pinned Claude bridge). Both run at
 medium thinking. They read, search, and list files. They have no shell, no
 edits, and launch no workers; the generic agent-creation tool denial applies to

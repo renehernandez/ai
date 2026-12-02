@@ -904,6 +904,9 @@ test("GREEN pi-workflow: init reads the installed route table of the selected pr
           ? "global.anthropic.claude-opus-5-5"
           : "claude-opus-5-5",
       );
+      for (const role of ["review-correctness", "review-architecture"])
+        assert.equal(routes[role].model, "gpt-6.2-sol", `${profile} ${role}`);
+      assert.equal(routes["consult-primary"].model, "gpt-6.2-astra", profile);
     }
   } finally {
     process.env.HOME = previousHome;

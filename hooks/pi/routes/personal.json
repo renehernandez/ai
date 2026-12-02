@@ -1,8 +1,8 @@
 {
   "opus": "claude-bridge/claude-opus-5-5",
   "fable": "claude-bridge/claude-fable-5-2",
-  "sol": "openai-codex/gpt-6.1-sol",
+  "sol": "openai-codex/gpt-6.2-sol",
   "sonnet": "claude-bridge/claude-sonnet-5-5",
   "terra": "openai-codex/gpt-6.1-terra",
-  "astra": "openai-codex/gpt-6-astra"
+  "astra": "openai-codex/gpt-6.2-astra"
 }
