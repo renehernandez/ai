@@ -21,6 +21,7 @@ test("work Claude roles use the gateway without the bridge and keep AWS tool set
   assert.deepEqual(packagesForRoutes(work), [
     "npm:pi-mcp-adapter@7.0.0",
     "npm:pi-web-search@1.7.0",
+    "npm:pi-copy-message@4.0.16",
   ]);
   for (const [role, entry] of Object.entries(routes)) {
     const spec = entry.routes[0];

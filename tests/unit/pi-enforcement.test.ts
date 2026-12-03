@@ -21,12 +21,14 @@ import {
   encodeSideQuestion,
   launchArguments,
   launchEnvironment,
+  parseRoute,
   projectTrusted,
 } from "../../hooks/pi/launch.ts";
 import {
   allowedTools,
   findDependencyChange,
   parseContract,
+  roles,
   runtimeDenial,
   toolDenial,
   usesMcp,
@@ -112,6 +114,89 @@ test("managed arguments preserve caller extensions and enforce the fixed route",
       }),
     /differ from routes.json/,
   );
+});
+
+test("only the orchestrator, its planner alias, and side load the pinned copy commands, once and before the adapter", () => {
+  const copyMessage = "npm:pi-copy-message@4.0.16";
+  // review-astra has no tracked route, so it borrows one for this check.
+  const routes = {
+    ...table,
+    "review-astra": {
+      label: "Astra",
+      routes: ["openai-codex/gpt-6-astra:low"],
+    },
+  };
+  const argvFor = (role: string) => {
+    // A bare orchestrator uses its table route.
+    if (role === "orchestrator") return [role];
+    const { provider, model, thinking } = parseRoute(
+      (routes[role] ?? routes.orchestrator).routes[0],
+    );
+    return [role, provider, model, thinking];
+  };
+  const order = (args: string[]) => {
+    const extensions = args.flatMap((arg, i) =>
+      args[i - 1] === "-e" ? [arg] : [],
+    );
+    assert.ok(extensions.at(-1)?.endsWith("/pi/enforcement.ts"));
+    return extensions;
+  };
+  for (const role of roles) {
+    const extensions = order(launch(argvFor(role), routes).args);
+    const count = extensions.filter((arg) => arg === copyMessage).length;
+    assert.equal(
+      count,
+      ["orchestrator", "planner", "side"].includes(role) ? 1 : 0,
+      role,
+    );
+  }
+  // A caller's own exact pin, in either spelling, is not doubled.
+  for (const tail of [
+    ["-e", copyMessage],
+    ["--extension", copyMessage],
+    [`--extension=${copyMessage}`],
+  ]) {
+    const args = launch([...argvFor("orchestrator"), ...tail], routes).args;
+    assert.equal(args.filter((arg) => arg === copyMessage).length, 1);
+    order(args);
+  }
+  // A caller's spec of another version, or none, replaces the pin for that launch.
+  for (const spec of [
+    "npm:pi-copy-message@4.0.17",
+    "npm:pi-copy-message",
+    // Pi trims the text after npm:, so a padded spec is still an override.
+    "npm: pi-copy-message@4.0.17",
+  ]) {
+    const args = launch([...argvFor("orchestrator"), "-e", spec], routes).args;
+    const specs = order(args).filter((arg) => arg.includes("pi-copy-message"));
+    assert.deepEqual(specs, [spec]);
+  }
+  // Pi reads `pi-copy-message@` as another package name, so the pin stays.
+  {
+    const spec = "npm:pi-copy-message@";
+    const args = launch([...argvFor("orchestrator"), "-e", spec], routes).args;
+    assert.equal(args.filter((arg) => arg === copyMessage).length, 1);
+    order(args);
+  }
+  // Every other role refuses a caller's copy-message spec.
+  for (const role of roles.filter(
+    (role) => !["orchestrator", "planner", "side"].includes(role),
+  ))
+    assert.throws(
+      () => launch([...argvFor(role), "-e", copyMessage], routes),
+      /pi-copy-message loads only in orchestrator, planner, and side sessions/,
+      role,
+    );
+  // A matching value under another flag leaves the pin in place.
+  for (const tail of [
+    ["--append-system-prompt", "npm:pi-copy-message@4.0.17"],
+    ["--append-system-prompt=npm:pi-copy-message@4.0.17"],
+  ]) {
+    const args = launch([...argvFor("orchestrator"), ...tail], routes).args;
+    const specs = order(args).filter((arg) => arg.includes("pi-copy-message"));
+    assert.deepEqual(specs, [copyMessage]);
+    assert.ok(args.includes("npm:pi-copy-message@4.0.17"));
+  }
 });
 
 // The tracked tables list one orchestrator route; the launcher still lets a table offer several.
