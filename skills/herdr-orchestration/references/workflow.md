@@ -139,9 +139,11 @@ new Opus implementer session with that brief. The orchestrator runs in a
 herdr-core terminal, and its `HC_TERMINAL_ID` is its identity; the runner
 refuses a dispatching caller without it. Every worker starts with explicit argv,
 not a template, through `hc run --bg` in the canonical workflow cwd, as a child of
-the orchestrator's terminal in its Herdr space and tab. It carries the labels
+the orchestrator's terminal. It carries the labels
 `ax.workflow=<id>` and `ax.role=<role>` and its own session file
-`<scratch>/sessions/<name>.jsonl`. Workers launch with `--outlive-parent`, so a
+`<scratch>/sessions/<name>.jsonl`. A worker carries no `herdr.*` label, so it
+has no Herdr pane; the person can open it on demand. Workers launch with
+`--outlive-parent`, so a
 closed or crashed orchestrator does not kill them; a new orchestrator in the same
 cwd resumes with an ordinary tick. They also launch with `--no-notify`, so
 herdr-core types no blocked, error, or exit note into the orchestrator. The

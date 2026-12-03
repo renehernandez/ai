@@ -141,7 +141,7 @@ const launchInspection = (actual: Inspection) => ({
   turn: actual.turn,
 });
 
-// Records the dispatching orchestrator's live terminal; workers start as its children in its Herdr space and tab.
+// Records the dispatching orchestrator's live terminal; workers start as its children, with no pane in its tab.
 export async function bindOrchestrator(
   path: string,
   callerId: string | undefined,
@@ -156,14 +156,9 @@ export async function bindOrchestrator(
     actual.id === callerId && actual.state === "live",
     `Orchestrator terminal ${callerId} is not live`,
   );
-  const labels = Object.fromEntries(
-    ["herdr.space", "herdr.tab"].flatMap((key) =>
-      nonempty(actual.labels[key]) ? [[key, actual.labels[key]]] : [],
-    ),
-  );
   await locked(path, (state) => {
     requireOrchestration(state);
-    state.orchestrator = { id: callerId, labels };
+    state.orchestrator = { id: callerId };
   });
 }
 
@@ -173,7 +168,6 @@ function runArgs(state: Workflow, role: Role, worker: Review) {
     "Dispatch requires a bound orchestrator terminal",
   );
   const labels = {
-    ...state.orchestrator.labels,
     "ax.workflow": state.workflowId ?? "",
     "ax.role": role,
   };

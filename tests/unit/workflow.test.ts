@@ -200,6 +200,12 @@ const editReply = (jsonl: string, edit: (text: string) => string) => {
   }
   return lines.join("\n");
 };
+// The `--label` values a launch carries in Herdr's own namespace.
+const herdrLabels = (args: string[]) =>
+  args.filter(
+    (value, index) =>
+      args[index - 1] === "--label" && value.startsWith("herdr."),
+  );
 const notFound = (id: string) =>
   Object.assign(new Error(`Command failed: hc get --json ${id}`), {
     stdout: '{"error":{"kind":"not_found"}}',
@@ -747,13 +753,10 @@ test("GREEN pi-workflow: authorized continuation preserves prior evidence", asyn
   );
 });
 
-test("GREEN pi-workflow: dispatch binds the caller's live terminal, and workers start as its children in its space and tab", async () => {
+test("GREEN pi-workflow: dispatch binds the caller's live terminal, and workers start as its hidden children with no herdr labels", async () => {
   const f = await fixture();
   const bound = await f.read();
-  assert.deepEqual(bound.orchestrator, {
-    id: orchestrator.terminalId,
-    labels: { "herdr.space": "space-1", "herdr.tab": "tab-1" },
-  });
+  assert.deepEqual(bound.orchestrator, { id: orchestrator.terminalId });
   await assert.rejects(
     bindOrchestrator(f.path, undefined, f.transport),
     /HC_TERMINAL_ID/,
@@ -773,12 +776,12 @@ test("GREEN pi-workflow: dispatch binds the caller's live terminal, and workers 
   for (const args of launches) {
     assert.equal(args[args.indexOf("--parent") + 1], orchestrator.terminalId);
     assert.equal(args[args.indexOf("--cwd") + 1], state.cwd);
-    for (const label of [
-      "herdr.space=space-1",
-      "herdr.tab=tab-1",
-      `ax.workflow=${state.workflowId}`,
-    ])
-      assert.ok(args.includes(label), label);
+    assert.ok(args.includes(`ax.workflow=${state.workflowId}`), "ax.workflow");
+    assert.ok(
+      args.some((arg) => /^ax\.role=review-[a-z]+$/.test(arg)),
+      "ax.role",
+    );
+    assert.deepEqual(herdrLabels(args), []);
     const argv = args.slice(args.indexOf("--") + 1);
     assert.deepEqual(argv.slice(0, 2), ["node", join(f.dir, "launch.ts")]);
     assert.match(
@@ -2713,6 +2716,34 @@ test("GREEN pi-workflow: a tick with busy workers is quiet and never dispatches"
   );
 });
 
+test("GREEN pi-workflow: a state with stale orchestrator herdr labels launches no herdr label, and a rebind drops them", async () => {
+  const f = await fixture();
+  const stale = await f.read();
+  stale.orchestrator = {
+    id: orchestrator.terminalId,
+    labels: { "herdr.space": "stale", "herdr.tab": "stale" },
+  } as Workflow["orchestrator"];
+  await writeFile(f.path, JSON.stringify(stale));
+  await dispatchFixtureReview(
+    f.path,
+    { phase: "planning", artifactPath: f.artifactPath },
+    f.transport,
+  );
+  const launches = f.calls.filter((args) => args[0] === "run");
+  assert.equal(launches.length, 5);
+  for (const args of launches) assert.deepEqual(herdrLabels(args), []);
+  for (const session of f.sessions.values()) session.status = "running";
+  const quiet = await f.step();
+  assert.deepEqual(quiet.watcher, { status: "started", generation: 1 });
+  const [started] = f.watcherCalls.filter((args) => args[0] === "run");
+  assert.deepEqual(herdrLabels(started), []);
+  // The next dispatch rebinds the orchestrator, replacing the whole stale object.
+  await bindOrchestrator(f.path, orchestrator.terminalId, f.transport);
+  assert.deepEqual((await f.read()).orchestrator, {
+    id: orchestrator.terminalId,
+  });
+});
+
 test("GREEN pi-workflow: one watcher on the caller is started, kept, replaced after loss, a caller change, retirement, or 12 hours, and stopped when nothing is in flight", async () => {
   const f = await fixture();
   await f.review("planning");
@@ -2729,17 +2760,13 @@ test("GREEN pi-workflow: one watcher on the caller is started, kept, replaced af
   assert.equal(first?.generation, 1);
   assert.equal(first?.parent, orchestrator.terminalId);
   assert.ok((await f.read()).lastTickAt);
-  // The watcher runs in the scratch folder as the orchestrator's child, in its space and tab, and dies with it.
+  // The watcher runs in the scratch folder as the orchestrator's child and dies with it.
   const [started] = f.watcherCalls.filter((args) => args[0] === "run");
   assert.equal(started[started.indexOf("--cwd") + 1], f.dir);
   assert.equal(started[started.indexOf("--parent") + 1], "t0");
-  for (const label of [
-    "herdr.space=space-1",
-    "herdr.tab=tab-1",
-    "ax.role=watcher",
-    "ax.generation=1",
-  ])
+  for (const label of ["ax.role=watcher", "ax.generation=1"])
     assert.ok(started.includes(label), label);
+  assert.deepEqual(herdrLabels(started), []);
   for (const flag of ["--rm", "--no-notify"])
     assert.ok(started.includes(flag), flag);
   assert.ok(!started.includes("--outlive-parent"));

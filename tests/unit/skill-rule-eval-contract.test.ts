@@ -744,17 +744,14 @@ test("RED skill-rule-evals: orchestrator binding rejects a terminal that is not 
   }
 });
 
-test("GREEN skill-rule-evals: orchestrator binding records the live caller and its space and tab", async () => {
+test("GREEN skill-rule-evals: orchestrator binding records only the live caller, ignoring its herdr labels", async () => {
   const directory = mkdtempSync(join(tmpdir(), "herdr-binding-green-"));
   const statePath = join(directory, "state.json");
   writeFileSync(statePath, JSON.stringify(orchestratedState(directory)));
   try {
     await bindOrchestrator(statePath, "t0", fakeTerminal("live"));
     const state = JSON.parse(readFileSync(statePath, "utf8"));
-    assert.deepEqual(state.orchestrator, {
-      id: "t0",
-      labels: { "herdr.space": "s1", "herdr.tab": "tab1" },
-    });
+    assert.deepEqual(state.orchestrator, { id: "t0" });
   } finally {
     rmSync(directory, { recursive: true });
   }
@@ -1058,7 +1055,7 @@ test("GREEN skill-rule-evals: both profiles install the startup rule that names 
   assert.deepEqual(currentManagedSkillCoverageGaps(managedSkills), []);
   const startup = read("rules/session-startup.md");
   assert.match(startup, /herdr-app do space\.rename/);
-  // Managed workers carry the orchestrator's herdr.space label (workflow.ts runArgs).
+  // Managed workers carry no herdr.* label (workflow.ts runArgs); their `parent` keeps them from renaming the space.
   assert.match(startup, /has a `parent`, it is a sub-agent or worker/);
   const stagedConfig = JSON.parse(read("ax.config.json")) as typeof axConfig;
   for (const profile of ["personal", "work"] as const) {
