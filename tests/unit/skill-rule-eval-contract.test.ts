@@ -244,7 +244,7 @@ function assertFiveReviewerContract(workflow: string) {
   );
   assert.match(
     workflow,
-    /five fresh reviewer sessions on two model families:\s+Sonnet 5\.5 at high thinking for correctness,\s+GPT-6\.1 Terra at high thinking for risk and quality,\s+GPT-6\.2 Sol at medium thinking for architecture,\s+GPT-6\.1 Terra at high thinking for simplification, and\s+Sonnet 5\.5 at high thinking for contract alignment/,
+    /five fresh reviewer sessions on two model families\./,
   );
   assert.match(workflow, /Keep all five reports/);
   assert.match(

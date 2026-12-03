@@ -352,17 +352,14 @@ pnpm ax validate
 ```
 
 Use `work` instead of `personal` for work instructions. Shared role assignments
-in `hooks/pi/routes/roles.json` reference model families. Each profile map
+in [`hooks/pi/routes/roles.json`](../hooks/pi/routes/roles.json) reference model families. Each profile map
 at `hooks/pi/routes/<profile>.json` resolves families to exact provider and model
 IDs. Editing a family mapping upgrades every role that uses it in that profile.
 Both profiles default plan authorship and implementation to Opus 5.5. Five
-focused reviewer sessions provide automatic reviews: Sonnet 5.5 at high thinking
-for correctness, GPT-6.1 Terra at high thinking for risk and quality, GPT-6.2 Sol
-at medium thinking for architecture, GPT-6.1 Terra at high thinking for
-simplification, and Sonnet 5.5 at high thinking for contract alignment.
+focused reviewer sessions use the models and effort set in that role table.
 Personal uses the Claude subscription bridge. Work uses the `fs-gateway`
 Bedrock provider. Both use `openai-codex` for OpenAI models.
-Sonnet reviewers stay read-only and receive no MCP. Route
+Reviewers are read-only and receive no MCP. Route
 changes apply to new sessions; existing sessions keep their launch
 configuration.
 If a saved workflow still points to a previous route, initialize a new workflow

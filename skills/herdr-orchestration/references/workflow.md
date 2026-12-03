@@ -68,12 +68,9 @@ missing reviewer's lenses itself; after the reviewer's one automatic retry,
 the workflow stops for the user. Uncertain implementer launch, missing session identity, corrupt state,
 snapshot failure, or ownership-transfer failure remains a hard blocker.
 
-Each review round uses five fresh reviewer sessions on two model families:
-Sonnet 5.5 at high thinking for correctness,
-GPT-6.1 Terra at high thinking for risk and quality,
-GPT-6.2 Sol at medium thinking for architecture,
-GPT-6.1 Terra at high thinking for simplification, and
-Sonnet 5.5 at high thinking for contract alignment. The orchestrator starts
+Each review round uses five fresh reviewer sessions on two model families.
+Reviewer models and effort are set in
+[`roles.json`](../../../hooks/pi/routes/roles.json). The orchestrator starts
 each planning review round with those five sessions, on the latest authored
 plan only. Each session reads the whole plan but reports only its immutable lens
 assignment. Keep all five reports and the

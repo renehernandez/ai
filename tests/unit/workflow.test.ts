@@ -967,12 +967,16 @@ test("GREEN pi-workflow: init records the five-reviewer roster and assigns both 
     "review-simplification": ["code-simplifier"],
     "review-contract": ["scrutinize"],
   });
-  // The normative contract states the same assignment the runner makes.
+  // The normative contract points to the route table and states the runner's lens assignments.
+  const contract = read(
+    "skills/herdr-orchestration/references/workflow.md",
+  ).replace(/\s+/g, " ");
   assert.match(
-    read("skills/herdr-orchestration/references/workflow.md").replace(
-      /\s+/g,
-      " ",
-    ),
+    contract,
+    /\[`roles\.json`\]\(\.\.\/\.\.\/\.\.\/hooks\/pi\/routes\/roles\.json\)/,
+  );
+  assert.match(
+    contract,
     /Planning lenses go to correctness \(implementation readiness\), quality \(edge cases and risk\), architecture \(refactoring opportunities\), simplification \(code-simplifier\), and contract \(delivery shape\)\. Implementation lenses go to correctness \(diff review\), quality \(deslop\), architecture \(code-quality review\), simplification \(code-simplifier\), and contract \(scrutinize/,
   );
   assert.match(
