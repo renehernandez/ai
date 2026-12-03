@@ -1023,6 +1023,46 @@ export function requireThat(value: unknown, message: string): asserts value {
 export function nonempty(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+export const outcomeContract = {
+  keys: ["status", "evidence", "findings"],
+  lists: ["findings"],
+} as const;
+// The first failed check of one already-normalized review outcome; `findings` must be present.
+export function outcomeProblem(value: unknown): string | undefined {
+  if (!isRecord(value)) return "missing outcome";
+  const { status, evidence, findings } = value;
+  if (status !== "passed" && status !== "finding" && status !== "blocked")
+    return "status must be passed, finding, or blocked";
+  if (!nonempty(evidence)) return "evidence must be a nonempty string";
+  if (!Array.isArray(findings)) return "findings must be a list";
+  if (
+    !findings.every(
+      (finding) =>
+        isRecord(finding) && nonempty(finding.id) && nonempty(finding.evidence),
+    )
+  )
+    return "each finding needs a nonempty id and evidence";
+  const ids = findings.map((finding) => finding.id as string);
+  if (ids.some((id) => id.includes(":")))
+    return "finding ids must not contain ':'";
+  if (new Set(ids).size !== ids.length) return "finding ids must be unique";
+  if (status === "finding" && !ids.length)
+    return "finding outcomes require at least one finding";
+  if (status === "passed" && ids.length)
+    return "passed outcomes require no findings";
+  return undefined;
+}
+// Narrows one already-normalized review outcome, naming its lens and first failed check.
+export function requireOutcome(
+  value: unknown,
+  lensId: string,
+): asserts value is Outcome {
+  const problem = outcomeProblem(value);
+  requireThat(!problem, `Invalid outcome for ${lensId}: ${problem}`);
+}
 export function phaseOf(value: unknown): Phase {
   requireThat(
     value === "planning" || value === "implementation",
@@ -1259,25 +1299,9 @@ function validOutcomes(
   lenses: Lens[],
 ) {
   if (!outcomes || Object.keys(outcomes).length !== lenses.length) return false;
-  return lenses.every((lens) => {
-    const outcome = outcomes[lens.id];
-    return (
-      outcome &&
-      ["passed", "finding", "blocked"].includes(outcome.status) &&
-      nonempty(outcome.evidence) &&
-      Array.isArray(outcome.findings) &&
-      outcome.findings.every(
-        (finding) =>
-          nonempty(finding.id) &&
-          !finding.id.includes(":") &&
-          nonempty(finding.evidence),
-      ) &&
-      new Set(outcome.findings.map((finding) => finding.id)).size ===
-        outcome.findings.length &&
-      (outcome.status !== "finding" || outcome.findings.length > 0) &&
-      (outcome.status !== "passed" || outcome.findings.length === 0)
-    );
-  });
+  return lenses.every(
+    (lens) => outcomeProblem(outcomes[lens.id]) === undefined,
+  );
 }
 function reviewGates(
   state: Workflow,

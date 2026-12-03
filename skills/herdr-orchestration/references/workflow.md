@@ -42,7 +42,12 @@ AX_REPORT_END
 ```
 
 `head` is the full object ID: 40 hex characters, or 64 in SHA-256
-repositories. Any other length is malformed. The four lists hold nonempty strings and may be empty. When a tick records the
+repositories. Any other length is malformed. The four lists hold nonempty strings and may be empty.
+Every list key is expected. An absent list is recorded as `[]`, unless the
+same object also carries an undeclared key; then the report is malformed and
+the error names the absent key and the undeclared keys. A present but wrong
+value is malformed, and the error names the key and the check. Other unknown
+keys are ignored. When a tick records the
 completion, the runner compares `branch` and `head` with the workflow worktree
 through `git rev-parse`. It records the parsed report with the worktree's
 uncommitted files as evidence; uncommitted files do not fail the report. A
@@ -106,7 +111,11 @@ AX_PLAN_END
 ```
 
 `tick` checks the fingerprint, requires a relative Markdown path inside
-`.agents/plans/`, reads the file, and records its sha256. A malformed or
+`.agents/plans/`, reads the file, and records its sha256. Every list key is
+expected: an absent `openQuestions` is recorded as `[]`, unless the report also
+carries an undeclared key; then it is malformed and the error names the absent
+key and the undeclared keys. A present but wrong value is malformed, and the
+error names the key and the check. A malformed or
 mismatched report, or a missing plan, records the author `failed` and stops at
 `awaiting-user`; authors get no automatic retry and `adopt` refuses them. Open
 questions also stop at `awaiting-user` until a fresh `author` runs with the
@@ -356,7 +365,14 @@ evidence; it never becomes a pass. Each reviewer gets one automatic fresh
 retry. The orchestrator never assesses a missing lens inline: degraded
 evidence stops for the user until an authorized `retry-launch` completes the
 reviewer or an exact scoped waiver covers its review-evidence gate. `triage`
-refuses fallback assessments. Incomplete lens coverage is rejected. A valid `blocked` outcome remains unresolved until repaired, answered,
+refuses fallback assessments. Incomplete lens coverage is rejected. Each lens
+outcome follows one rule: `passed` requires empty findings, `finding` requires
+one or more findings, and `blocked` accepts `[]` or valid findings. Absent
+`findings` on `passed` or `blocked` is recorded as `[]`, unless the outcome also
+carries an undeclared key, and a `blocked` outcome still keeps its unresolved
+gate. An outcome that omits `findings` while the review root carries any key
+other than `fingerprint` and `outcomes` is malformed, and the error names the
+lens. A valid `blocked` outcome remains unresolved until repaired, answered,
 or covered by an exact scoped user waiver. Never treat an exit code alone as
 review evidence.
 
@@ -412,7 +428,11 @@ AX_CONSULT_END
 
 `summary` and `recommendation` are nonempty strings. `options`, `risks`, and
 `questions` are lists of nonempty strings and may be empty. An optional `draft`
-is a nonempty string. The fingerprint must match the consult.
+is a nonempty string. The fingerprint must match the consult. Every list key is
+expected: an absent list is recorded as `[]`, unless the advice also carries an
+undeclared key; then it is malformed and the error names the absent key and the
+undeclared keys. A present but wrong value is malformed, and the error names
+the key and the check.
 
 Consults are advisory and create no gates. A tick records a valid envelope as
 `complete` with its advice, such as `consult:consult-secondary: complete`. A
@@ -679,6 +699,8 @@ The runner stores review artifacts, lens definitions and handoff content in
 private read-only snapshots beside its state. Launch prompts carry snapshot paths
 and digests instead of full documents. Preserve these snapshots with the task;
 editing an original document does not change an already-dispatched assignment.
+A `retry-launch` relaunch renders a fresh assignment with the current wording
+from the same input snapshots; the earlier sent text and digest stay unchanged.
 
 Continue past degraded reviewer evidence only after an authorized retry
 completes the reviewer or an exact scoped waiver covers its review-evidence

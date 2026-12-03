@@ -39,10 +39,13 @@ import {
   dispatchAuthor,
   dispatchConsult,
   dispatchReview,
+  envelopeContracts,
   followEvents,
   initialize,
   main,
   parseConsult,
+  parsePlan,
+  parseReport,
   parseReview,
   requireOrchestratorCaller,
   retryLaunch,
@@ -66,9 +69,13 @@ import {
 } from "../../skills/herdr-orchestration/scripts/workflow-io.ts";
 import {
   assignReviewLenses,
+  clean,
   gates,
   locked,
   nextStep,
+  outcomeContract,
+  outcomeProblem,
+  settled,
 } from "../../skills/herdr-orchestration/scripts/workflow-state.ts";
 
 // Runner calls bind the caller's wake directory, so they never read or prune the person's own state.
@@ -536,7 +543,7 @@ function withReviewOutcome(
   outcome: {
     status: string;
     evidence: string;
-    findings: { id: string; evidence: string }[];
+    findings?: { id: string; evidence: string }[];
   },
 ): Transport {
   return async (args, timeout, env) => {
@@ -1285,6 +1292,38 @@ test("RED pi-workflow: a degraded reviewer stops for the user instead of an inli
     ),
   };
   legacy.decisions = { ...legacy.decisions, planning: [] };
+  // A stored passed assessment without findings stays invalid: tolerance applies only to live replies.
+  const [first, ...rest] = legacy.assessments.planning ?? [];
+  const [lensId] = Object.keys(first?.outcomes ?? {});
+  assert.ok(first && lensId);
+  const { findings: _omitted, ...withoutFindings } = first.outcomes[lensId];
+  await writeFile(
+    g.path,
+    JSON.stringify({
+      ...legacy,
+      assessments: {
+        planning: [
+          {
+            ...first,
+            outcomes: { ...first.outcomes, [lensId]: withoutFindings },
+          },
+          ...rest,
+        ],
+      },
+    }),
+  );
+  await assert.rejects(
+    handoff(
+      g.path,
+      { briefPath: g.artifactPath, planResolution: "Legacy assessment." },
+      g.transport,
+    ),
+    /fallback assessment differs from its focused lens assignment/,
+  );
+  assert.equal(
+    outcomeProblem({ status: "passed", evidence: "Inspected." }),
+    "findings must be a list",
+  );
   await writeFile(g.path, JSON.stringify(legacy));
   await handoff(
     g.path,
@@ -2247,6 +2286,207 @@ test("review reports reject duplicate findings and contradictory pass outcomes",
     () => parseReview(report("passed", [finding]), "target", lenses),
     /Invalid outcome/,
   );
+});
+
+test("RED pi-workflow: a non-object review outcome value names its lens", () => {
+  const lenses = [{ id: "diff-review", objective: "Review the diff." }];
+  for (const outcome of ["passed", null])
+    assert.throws(
+      () =>
+        parseReview(
+          `AX_REVIEW_BEGIN${JSON.stringify({ fingerprint: "target", outcomes: { "diff-review": outcome } })}AX_REVIEW_END`,
+          "target",
+          lenses,
+        ),
+      { message: "Invalid outcome for diff-review: missing outcome" },
+      String(outcome),
+    );
+});
+
+test("review outcomes store an absent findings list as [], reject near-miss keys, and name each failed check", () => {
+  const lens = "code-simplifier";
+  const lenses = [
+    { id: lens, objective: "Simplify without changing behavior." },
+  ];
+  const report = (outcome: Record<string, unknown>) =>
+    `AX_REVIEW_BEGIN${JSON.stringify({ fingerprint: "target", outcomes: { [lens]: outcome } })}AX_REVIEW_END`;
+  const evidence = "Inspected source.";
+  const finding = { id: "same-id", evidence: "Concrete defect." };
+  for (const status of ["passed", "blocked"])
+    assert.deepEqual(
+      parseReview(report({ status, evidence }), "target", lenses),
+      { [lens]: { status, evidence, findings: [] } },
+      status,
+    );
+  assert.deepEqual(
+    parseReview(
+      report({ status: "passed", evidence, findings: [], note: "extra" }),
+      "target",
+      lenses,
+    )[lens].findings,
+    [],
+  );
+  assert.deepEqual(
+    parseReview(
+      report({ status: "blocked", evidence, findings: [finding] }),
+      "target",
+      lenses,
+    )[lens].findings,
+    [finding],
+  );
+  for (const [outcome, problem] of [
+    [
+      { status: "passed", evidence, issues: [finding] },
+      "findings is absent and unrecognized keys are present: issues",
+    ],
+    [
+      { status: "finding", evidence, findings: [finding, finding] },
+      "finding ids must be unique",
+    ],
+    [
+      { status: "finding", evidence, findings: [] },
+      "finding outcomes require at least one finding",
+    ],
+    [
+      { status: "finding", evidence },
+      "finding outcomes require at least one finding",
+    ],
+    [
+      { status: "passed", evidence, findings: [finding] },
+      "passed outcomes require no findings",
+    ],
+    [{ status: "passed", evidence, findings: null }, "findings must be a list"],
+    [
+      { status: "passed", evidence, findings: "none" },
+      "findings must be a list",
+    ],
+    [
+      { status: "finding", evidence, findings: [{ id: "a:b", evidence }] },
+      "finding ids must not contain ':'",
+    ],
+    [
+      { status: "finding", evidence, findings: [{ id: "a", evidence: " " }] },
+      "each finding needs a nonempty id and evidence",
+    ],
+    [
+      { status: "unknown", evidence },
+      "status must be passed, finding, or blocked",
+    ],
+    [{ status: "passed", evidence: "" }, "evidence must be a nonempty string"],
+  ] as const)
+    assert.throws(() => parseReview(report(outcome), "target", lenses), {
+      message: `Invalid outcome for ${lens}: ${problem}`,
+    });
+  assert.throws(
+    () =>
+      parseReview(
+        `AX_REVIEW_BEGIN${JSON.stringify({ fingerprint: "target", outcomes: { other: { status: "passed", evidence, findings: [] } } })}AX_REVIEW_END`,
+        "target",
+        lenses,
+      ),
+    {
+      message: `Incomplete review lens outcomes: expected ${lens}; received other`,
+    },
+  );
+  const rooted = (root: Record<string, unknown>, outcome: object) =>
+    `AX_REVIEW_BEGIN${JSON.stringify({ fingerprint: "target", outcomes: { [lens]: outcome }, ...root })}AX_REVIEW_END`;
+  for (const key of ["findings", "issues", "finding", "note"])
+    assert.throws(
+      () =>
+        parseReview(
+          rooted({ [key]: [finding] }, { status: "passed", evidence }),
+          "target",
+          lenses,
+        ),
+      {
+        message: `Invalid outcome for ${lens}: findings is absent and the envelope root carries unrecognized keys: ${key}`,
+      },
+    );
+  assert.throws(
+    () =>
+      parseReview(
+        rooted(
+          { note: "extra" },
+          { status: "passed", evidence, issues: [finding] },
+        ),
+        "target",
+        lenses,
+      ),
+    {
+      message: `Invalid outcome for ${lens}: findings is absent and unrecognized keys are present: issues`,
+    },
+  );
+  assert.deepEqual(
+    parseReview(
+      rooted(
+        { findings: [finding], note: "extra" },
+        { status: "passed", evidence, findings: [] },
+      ),
+      "target",
+      lenses,
+    )[lens].findings,
+    [],
+  );
+  assert.throws(
+    () =>
+      parseReview(
+        `AX_REVIEW_BEGIN${JSON.stringify({ outcomes: {} })}AX_REVIEW_END`,
+        "target",
+        lenses,
+      ),
+    { message: "Malformed review: fingerprint must be a nonempty string" },
+  );
+});
+
+test("GREEN pi-workflow: a passed or blocked lens without findings records complete, stores [], and keeps today's gates", async () => {
+  for (const status of ["passed", "blocked"] as const) {
+    const f = await fixture();
+    await dispatchFixtureReview(
+      f.path,
+      { phase: "planning", artifactPath: f.artifactPath },
+      f.transport,
+    );
+    const ticked = await f.step(
+      withReviewOutcome(f.transport, "edge-cases-and-risk", {
+        status,
+        evidence: "Inspected the exact fixture.",
+      }),
+    );
+    assert.notEqual(actionOf(ticked), "retry-launch", status);
+    const review = (await f.read()).rounds.planning?.reviews["review-quality"];
+    assert.equal(review?.status, "complete", status);
+    assert.deepEqual(
+      review?.outcomes?.["edge-cases-and-risk"],
+      { status, evidence: "Inspected the exact fixture.", findings: [] },
+      status,
+    );
+    if (status === "passed") {
+      await transition(f.path, "triage", { phase: "planning", decisions: [] });
+      const state = await f.read();
+      settled(state, "planning", "handoff");
+      clean(state, "planning", "handoff");
+      continue;
+    }
+    await assert.rejects(
+      transition(f.path, "triage", { phase: "planning", decisions: [] }),
+      /Every finding needs one explicit decision/,
+    );
+    await transition(f.path, "triage", {
+      phase: "planning",
+      decisions: [
+        {
+          id: "review-quality:edge-cases-and-risk:blocked",
+          action: "question",
+          reason: "Only the user may accept this risk.",
+        },
+      ],
+    });
+    const questioned = await f.read();
+    assert.throws(
+      () => clean(questioned, "planning", "handoff"),
+      /need user input/,
+    );
+  }
 });
 
 test("GREEN pi-workflow: a hosted repair head gets a fresh local round and republication before finish", async () => {
@@ -4145,6 +4385,8 @@ test("RED pi-workflow: only the worktree head binds review, never a prose or sho
 test("RED pi-workflow: missing, duplicate, malformed, or mismatched reports fail the session for the user", async () => {
   type Fixture = Awaited<ReturnType<typeof fixture>>;
   const valid = reportEnvelope(implementerReport(heads.first));
+  const headProblem =
+    /Malformed implementer report: head must be a full 40- or 64-character object ID$/;
   const cases: [string, (f: Fixture) => void, RegExp][] = [
     [
       "missing",
@@ -4165,12 +4407,12 @@ test("RED pi-workflow: missing, duplicate, malformed, or mismatched reports fail
       "short head",
       (f) =>
         f.replyWith(reportEnvelope(implementerReport(heads.first.slice(0, 7)))),
-      /Malformed implementer report/,
+      headProblem,
     ],
     [
       "41-character head",
       (f) => f.replyWith(reportEnvelope(implementerReport(`${heads.first}a`))),
-      /Malformed implementer report/,
+      headProblem,
     ],
     [
       "63-character head",
@@ -4178,7 +4420,38 @@ test("RED pi-workflow: missing, duplicate, malformed, or mismatched reports fail
         f.replyWith(
           reportEnvelope(implementerReport(`${heads.first}${"a".repeat(23)}`)),
         ),
-      /Malformed implementer report/,
+      headProblem,
+    ],
+    [
+      "null list",
+      (f) =>
+        f.replyWith(
+          reportEnvelope({
+            ...implementerReport(heads.first),
+            verification: null,
+          }),
+        ),
+      /Malformed implementer report: verification must be a list of nonempty strings$/,
+    ],
+    [
+      "nonstring list",
+      (f) =>
+        f.replyWith(
+          reportEnvelope({ ...implementerReport(heads.first), commits: [1] }),
+        ),
+      /Malformed implementer report: commits must be a list of nonempty strings$/,
+    ],
+    [
+      "near-miss list key",
+      (f) =>
+        f.replyWith(
+          reportEnvelope({
+            ...implementerReport(heads.first),
+            risks: undefined,
+            risk: ["x"],
+          }),
+        ),
+      /Malformed implementer report: risks is absent and unrecognized keys are present: risk$/,
     ],
     [
       "head mismatch",
@@ -4224,6 +4497,47 @@ test("GREEN pi-workflow: a matching report records uncommitted files as evidence
     " M notes.md",
     "?? scratch.txt",
   ]);
+});
+
+test("GREEN pi-workflow: an implementer report records absent lists as [] and ignores an unrelated extra key", async () => {
+  const lists = ["commits", "verification", "deviations", "risks"] as const;
+  for (const omitted of lists) {
+    const f = await fixture();
+    await f.review("planning");
+    f.replyWith(
+      reportEnvelope({
+        ...implementerReport(heads.first),
+        [omitted]: undefined,
+      }),
+    );
+    await f.accept();
+    const handed = (await f.read()).handoff;
+    assert.equal(handed?.status, "complete", omitted);
+    assert.deepEqual(handed?.report?.[omitted], [], omitted);
+  }
+  const g = await fixture();
+  await g.review("planning");
+  g.replyWith(
+    reportEnvelope({ ...implementerReport(heads.first), note: "extra" }),
+  );
+  await g.accept();
+  assert.equal((await g.read()).handoff?.status, "complete");
+  assert.deepEqual(
+    parseReport(
+      reportEnvelope({
+        branch: "feature",
+        head: heads.first,
+      }),
+    ),
+    {
+      branch: "feature",
+      head: heads.first,
+      commits: [],
+      verification: [],
+      deviations: [],
+      risks: [],
+    },
+  );
 });
 
 const sessionBriefDeliveryScript =
@@ -5565,17 +5879,47 @@ test("consult envelope requires summary, recommendation, and string lists, keeps
     ).draft,
     "# Plan",
   );
-  for (const advice of [
-    { ...consultAdvice, summary: "" },
-    { ...consultAdvice, recommendation: undefined },
-    { ...consultAdvice, options: undefined },
-    { ...consultAdvice, risks: [""] },
-    { ...consultAdvice, questions: "none" },
-    { ...consultAdvice, draft: " " },
-  ])
+  assert.deepEqual(
+    parseConsult(
+      consultEnvelope(fingerprint, { ...consultAdvice, options: undefined }),
+      fingerprint,
+    ).options,
+    [],
+  );
+  for (const [advice, problem] of [
+    [{ ...consultAdvice, summary: "" }, "summary must be a nonempty string"],
+    [
+      { ...consultAdvice, recommendation: undefined },
+      "recommendation must be a nonempty string",
+    ],
+    [
+      { ...consultAdvice, options: null },
+      "options must be a list of nonempty strings",
+    ],
+    [
+      { ...consultAdvice, options: "none" },
+      "options must be a list of nonempty strings",
+    ],
+    [
+      { ...consultAdvice, risks: [""] },
+      "risks must be a list of nonempty strings",
+    ],
+    [
+      { ...consultAdvice, questions: "none" },
+      "questions must be a list of nonempty strings",
+    ],
+    [
+      { ...consultAdvice, questions: undefined, question: ["Which?"] },
+      "questions is absent and unrecognized keys are present: question",
+    ],
+    [
+      { ...consultAdvice, draft: " " },
+      "draft must be a nonempty string when present",
+    ],
+  ] as const)
     assert.throws(
       () => parseConsult(consultEnvelope(fingerprint, advice), fingerprint),
-      /Malformed consult advice/,
+      { message: `Malformed consult advice: ${problem}` },
     );
   assert.throws(
     () => parseConsult(consultEnvelope("d".repeat(64)), fingerprint),
@@ -5818,6 +6162,14 @@ test("RED pi-workflow: a plan report outside .agents/plans, for another brief, o
     [{ path: ".agents/plans/../escape.md" }, /Malformed plan report/],
     [{ path: ".agents/plans/notes.txt" }, /Malformed plan report/],
     [{ summary: "" }, /Malformed plan report/],
+    [
+      { openQuestions: null },
+      /Malformed plan report: openQuestions must be a list of nonempty strings$/,
+    ],
+    [
+      { path: "README.md" },
+      /Malformed plan report: path must be a relative \.md path inside \.agents\/plans$/,
+    ],
     [{ fingerprint: "0".repeat(64) }, /fingerprint mismatch/],
     [{ path: ".agents/plans/missing.md" }, /ENOENT/],
   ] as const) {
@@ -5838,6 +6190,17 @@ test("RED pi-workflow: a plan report outside .agents/plans, for another brief, o
   await authorPlan(asked);
   assert.equal(actionOf(nextStep(await asked.read())), "review");
   assert.equal((await asked.read()).priorAuthors?.length, 1);
+
+  const omitted = await fixture();
+  const absent = await authorPlan(omitted, {}, undefined, {
+    openQuestions: undefined,
+  });
+  assert.deepEqual(absent.recorded, ["author: complete"]);
+  assert.deepEqual(
+    (await omitted.read()).author?.session.plan?.openQuestions,
+    [],
+  );
+  assert.equal(actionOf(absent), "review");
 });
 
 test("RED pi-workflow: a planning round reviews only the latest authored plan, unchanged since its report", async () => {
@@ -5940,4 +6303,181 @@ test("RED pi-workflow: handoff refuses a plan that changed after its clean round
   await transition(f.path, "triage", { phase: "planning", decisions: [] });
   await f.accept();
   assert.equal((await f.read()).handoff?.status, "complete");
+});
+
+// Returns the one JSON response example at the fixed `<MARKER>_BEGIN followed by JSON ... followed by <MARKER>_END` location.
+function promptExample(prompt: string, marker: string) {
+  const open = `${marker}_BEGIN followed by JSON `;
+  const close = ` followed by ${marker}_END`;
+  assert.equal(prompt.split(open).length, 2, `${marker} example opening`);
+  assert.equal(prompt.split(close).length, 2, `${marker} example closing`);
+  const start = prompt.indexOf(open) + open.length;
+  return JSON.parse(prompt.slice(start, prompt.indexOf(close, start)));
+}
+
+const listRuleText = (keys: readonly string[]) =>
+  `Include every list key (${keys.map((key) => `\`${key}\``).join(", ")}); each MUST be present, and use [] when a list is empty.`;
+const nonemptyEntryText = "Each list entry MUST be a nonempty string.";
+const stringListRuleText = (keys: readonly string[]) =>
+  `${listRuleText(keys)} ${nonemptyEntryText}`;
+
+// Parses one prompt's example with its role's real parser and compares its keys with the contract metadata.
+async function assertAligned(
+  kind: keyof typeof envelopeContracts,
+  prompt: string,
+  fingerprint: string,
+) {
+  const contract = envelopeContracts[kind];
+  const example = promptExample(prompt, contract.marker);
+  const wrapped = `${contract.marker}_BEGIN${JSON.stringify(example)}${contract.marker}_END`;
+  assert.ok(!prompt.includes("Minimal example"), kind);
+  if (kind === "review") {
+    const lenses = [{ id: "lens-id", objective: "Example lens." }];
+    const parsed = parseReview(wrapped, fingerprint, lenses);
+    assert.deepEqual(Object.keys(example), [
+      ...contract.required,
+      ...contract.records,
+    ]);
+    assert.deepEqual(Object.keys(example.outcomes["lens-id"]), [
+      ...outcomeContract.keys,
+    ]);
+    assert.deepEqual(parsed["lens-id"], {
+      status: "passed",
+      evidence: example.outcomes["lens-id"].evidence,
+      findings: [],
+    });
+    assert.ok(prompt.includes(listRuleText(outcomeContract.lists)));
+    assert.ok(!prompt.includes(nonemptyEntryText), "object lists");
+    return;
+  }
+  assert.deepEqual(Object.keys(example), [
+    ...contract.required,
+    ...contract.lists,
+  ]);
+  assert.ok(prompt.includes(stringListRuleText(contract.lists)), kind);
+  assert.equal(prompt.split(nonemptyEntryText).length, 2, kind);
+  assert.ok(
+    prompt.indexOf(listRuleText(contract.lists)) <
+      prompt.indexOf(nonemptyEntryText),
+    kind,
+  );
+  if (kind === "report") {
+    const parsed = parseReport(wrapped);
+    assert.equal(parsed.branch, example.branch);
+    assert.equal(parsed.head, example.head);
+    for (const key of contract.lists)
+      assert.deepEqual(parsed[key], example[key], key);
+    const prose = prompt.indexOf("prose report");
+    const final = prompt.indexOf("exactly one final AX_REPORT envelope");
+    assert.ok(prose !== -1 && prose < final, "prose report comes first");
+    assert.ok(final < prompt.indexOf("AX_REPORT_BEGIN followed by JSON "));
+    return;
+  }
+  for (const key of contract.lists) assert.deepEqual(example[key], [], key);
+  if (kind === "consult") {
+    const parsed = parseConsult(wrapped, fingerprint);
+    for (const key of contract.lists) assert.deepEqual(parsed[key], [], key);
+    return;
+  }
+  const cwd = await mkdtemp(join(tmpdir(), "herdr-plan-example-"));
+  await mkdir(join(cwd, ".agents/plans"), { recursive: true });
+  await writeFile(join(cwd, example.path), "# Plan\n");
+  const parsed = await parsePlan(wrapped, fingerprint, cwd);
+  assert.equal(parsed.path, example.path);
+  for (const key of contract.lists) assert.deepEqual(parsed[key], [], key);
+}
+
+test("GREEN pi-workflow: every worker prompt's one example parses through its real parser and matches its contract keys", async () => {
+  const assignment = (worker?: { assignment?: { path: string } }) =>
+    readFile(worker?.assignment?.path ?? "-", "utf8");
+  const a = await fixture();
+  await authorPlan(a);
+  await dispatchConsult(
+    a.path,
+    { briefPath: await consultBrief(a) },
+    a.transport,
+  );
+  const authored = await a.read();
+  const author = await assignment(authored.author?.session);
+  const consult = await assignment(
+    authored.consult?.sessions["consult-primary"],
+  );
+  await assertAligned("plan", author, authored.author?.fingerprint ?? "");
+  await assertAligned("consult", consult, authored.consult?.fingerprint ?? "");
+  const b = await fixture();
+  await b.step();
+  await dispatchFixtureReview(
+    b.path,
+    { phase: "planning", artifactPath: b.artifactPath },
+    b.transport,
+  );
+  const review = await assignment(
+    (await b.read()).rounds.planning?.reviews["review-quality"],
+  );
+  const fingerprint = (await b.read()).rounds.planning?.fingerprint ?? "";
+  await assertAligned("review", review, fingerprint);
+  assert.ok(
+    review.includes(
+      'Per status: passed carries "findings":[]; finding carries one or more findings with unique ids; blocked carries either "findings":[] or valid findings with unique ids.',
+    ),
+  );
+  assert.ok(!review.includes("Passed outcomes require empty findings"));
+  await b.step();
+  await transition(b.path, "triage", { phase: "planning", decisions: [] });
+  await b.accept();
+  const handed = await assignment((await b.read()).handoff);
+  await assertAligned("report", handed, "");
+  await findingRound(b);
+  await dispatchRepair(
+    b.path,
+    { phase: "implementation", briefPath: b.repairBrief },
+    b.transport,
+  );
+  await assertAligned(
+    "report",
+    await assignment((await b.read()).repairs.implementation?.session),
+    "",
+  );
+
+  // Drift: a mutated example fails alignment even where the parser alone would accept it.
+  const drift = (
+    prompt: string,
+    marker: string,
+    change: (example: Record<string, unknown>) => object,
+  ) => {
+    const example = promptExample(prompt, marker);
+    const mutated = prompt.replace(
+      JSON.stringify(example),
+      JSON.stringify(change(example)),
+    );
+    assert.notEqual(mutated, prompt);
+    return mutated;
+  };
+  await assert.rejects(
+    assertAligned(
+      "report",
+      drift(handed, "AX_REPORT", ({ risks: _, ...rest }) => ({
+        ...rest,
+        risk: [],
+      })),
+      "",
+    ),
+  );
+  await assert.rejects(
+    assertAligned(
+      "consult",
+      drift(consult, "AX_CONSULT", ({ questions: _, ...rest }) => rest),
+      authored.consult?.fingerprint ?? "",
+    ),
+  );
+  await assert.rejects(
+    assertAligned(
+      "review",
+      drift(review, "AX_REVIEW", (example) => ({
+        ...example,
+        outcomes: Object.values(example.outcomes as object),
+      })),
+      fingerprint,
+    ),
+  );
 });

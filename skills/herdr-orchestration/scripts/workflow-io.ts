@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { withoutSessionEnvironment } from "./session-environment.ts";
 import {
+  isRecord,
   nonempty,
   ordersBlock,
   type Transport,
@@ -88,8 +89,6 @@ export type Inspection = {
   parent: string | null;
   labels: Record<string, string>;
 };
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 // Decodes only the required `hc get` fields and fails closed, naming the field and the herdr-core version.
 export async function inspectTerminal(
   id: string,
