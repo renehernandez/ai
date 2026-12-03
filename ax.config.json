@@ -140,6 +140,41 @@
             "use_memories": true
           }
         }
+      },
+      "piModels": {
+        "target": "~/.pi/agent/models.json",
+        "managedPaths": [
+          {
+            "path": [
+              "providers",
+              "openai-codex",
+              "modelOverrides",
+              "gpt-6.1-terra",
+              "contextWindow"
+            ],
+            "value": 840000
+          },
+          {
+            "path": [
+              "providers",
+              "openai-codex",
+              "modelOverrides",
+              "gpt-6.2-astra",
+              "contextWindow"
+            ],
+            "value": 840000
+          },
+          {
+            "path": [
+              "providers",
+              "openai-codex",
+              "modelOverrides",
+              "gpt-6.2-sol",
+              "contextWindow"
+            ],
+            "value": 840000
+          }
+        ]
       }
     },
     "openspec": {
