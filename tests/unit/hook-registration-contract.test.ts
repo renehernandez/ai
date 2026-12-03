@@ -258,7 +258,7 @@ test("GREEN hook-registration: registration renders the declared hook", () => {
         },
       },
     }),
-    /hooks\/pi\/(?:launch\.ts|routes(?:\.json|\/)|web-search\.json)|--mode|pi-claude-bridge|fs-gateway|openai-codex|AWS_PROFILE|global\.anthropic/u,
+    /hooks\/pi\/(?:launch\.ts|routes(?:\.json|\/)|web-search\.json)|--mode|pi-claude-bridge|pi-copy-message|fs-gateway|openai-codex|AWS_PROFILE|global\.anthropic/u,
   );
   // Wake delivery runs inside the managed Pi extension; it is never rendered as a harness hook either.
   assert.doesNotMatch(

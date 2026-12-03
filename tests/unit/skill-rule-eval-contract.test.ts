@@ -636,6 +636,20 @@ test("GREEN skill-rule-evals: Pi settings, the launcher, and docs name one Claud
   );
 });
 
+test("GREEN skill-rule-evals: docs name the managed 840K GPT window, its compaction limits, and drift check", () => {
+  const docs = read("docs/ax.md").replace(/\s+/g, " ");
+  assert.match(docs, /an 840,000-token context window/);
+  assert.match(
+    docs,
+    /compaction is enabled and no per-model or global `compaction\.reserveTokens` override exists/,
+  );
+  assert.match(docs, /Terra's Codex input cap is not documented\./);
+  assert.match(
+    docs,
+    /use `pnpm ax configs status` and `pnpm ax configs validate` to detect drift in these leaves/,
+  );
+});
+
 test("RED skill-rule-evals: orchestrator binding rejects a terminal that is not live", async () => {
   assert.throws(
     () => requireCurrentReviewMode({ version: 1 } as never),

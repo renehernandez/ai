@@ -174,20 +174,37 @@ AX rejects alternate targets, symlinked config paths, unsafe parent paths,
 ambiguous TOML representations, validator failures, and concurrent target
 changes without replacing the original file.
 
-Only the `personal` profile manages Pi providers and models:
+Only the `personal` profile manages the Claude bridge settings:
 `profiles.personal.configs` sets `~/.pi/agent/settings.json` and
 `~/.pi/agent/claude-bridge.json` for the Claude bridge on the Max plan. The
 `work` profile manages one Pi settings leaf, the plain-Pi `/side` entry in
-`extensions` (see [Side sessions](#side-sessions)), so each work workstation
-still owns its Pi provider and model settings, such as Claude through
-Cloudflare AI Gateway. Switching a machine to `work` leaves earlier bridge
-values in place.
+`extensions` (see [Side sessions](#side-sessions)). Both profiles manage only
+one model leaf per GPT route model through global `runtime.configs.piModels`:
+the `contextWindow` of `gpt-6.2-sol`, `gpt-6.2-astra`, and `gpt-6.1-terra`
+under `providers.openai-codex.modelOverrides`. Each work workstation still
+owns every other Pi provider and model setting, such as Claude through
+Cloudflare AI Gateway. Switching a machine to `work` leaves
+earlier bridge values in place.
 
-Pi settings use JSON `managedPaths` at `~/.pi/agent/settings.json`; Pi model
-overrides at `~/.pi/agent/models.json` use the same form when declared.
+Pi settings use JSON `managedPaths` at `~/.pi/agent/settings.json`; the GPT
+route model overrides at `~/.pi/agent/models.json` use the same form.
 Each entry names a path and value. An object or array at that path is replaced
 as a whole; other JSON values survive, although formatting may change.
 `expandHome: true` expands strings beginning with `~/` within that entry.
+
+The GPT route models report an 840,000-token context window instead of the
+catalog's 500K (Sol, Terra) or 272K (Astra). When automatic compaction is
+enabled and no per-model or global `compaction.reserveTokens` override exists,
+Pi compacts with its default 16,384-token reserve once estimated context
+passes about 824K, checked between turns. For Sol and Astra, that is below the
+839,684 input tokens verified live and their documented 922K input cap.
+Terra's Codex input cap is not documented. The threshold is not a guarantee:
+one turn that adds more than the remaining room can still overflow. Pi attempts
+its single compact-and-retry for a recognized overflow only when automatic
+compaction is enabled. AX manages neither `compaction.enabled` nor
+`compaction.reserveTokens`. Unscoped `ax status` and `ax validate` do not
+compare contents, so use `pnpm ax configs status` and
+`pnpm ax configs validate` to detect drift in these leaves.
 
 `runtime.configs.herdrTemplates` owns the `ax-*.md` files in
 `~/.config/herdr-core/templates`: one orchestrator template per orchestrator
@@ -305,6 +322,16 @@ app. Authenticate Pi's
 supply or synchronize credentials. The managed launcher targets Pi 1.7.0 with
 the pinned pi-mcp-adapter 7.0.0 and pi-claude-bridge 0.13.0. Older adapter releases do not support Pi 1.x.
 Side sessions also load the pinned pi-web-search 1.7.0.
+Orchestrator and side sessions also load the pinned pi-copy-message 4.0.16,
+which provides `/copy-message` and `/copy-user`. Other managed roles refuse an
+`npm:pi-copy-message` spec passed with `-e`. AX does not load the package in
+unmanaged `pi` sessions: install it with `pi install` to keep it, or pass
+`-e npm:pi-copy-message@4.0.16` for one launch. Pi keeps one `-e` cache slot
+per package name, so
+launching any Pi session with `-e npm:pi-copy-message@<other version>`
+replaces the preloaded copy. Afterwards, rerun
+`pnpm run pi:packages-install <profile>` and confirm the cached
+`package.json` `version` is `4.0.16` before the next managed session.
 
 Bootstrap pre-downloads these packages, so a cold download does not consume the
 wrapper's 60-second startup deadline. After changing a pin, run
@@ -398,8 +425,10 @@ Pi still updates packages already configured by the operator. Work Pi needs a lo
 Bedrock IDs in the work map. The Fullscript gateway authenticates via Cloudflare
 WARP. Use the literal `gateway` as the Pi provider's placeholder key.
 Managed gateway launches preserve AWS settings for shell tools and MCP servers.
-Set each model's Pi context to 1,000,000 tokens and output limit to
-64,000 tokens. Pi uses its normal context compaction when the context fills.
+Set each `fs-gateway` model's Pi context to 1,000,000 tokens and output
+limit to 64,000 tokens. AX manages the GPT route models' context window
+separately; see
+[Synchronize managed tool configs](#synchronize-managed-tool-configs). Pi uses its normal context compaction when the context fills.
 AX manages no credentials.
 Reviewers only receive read/search tools.
 
