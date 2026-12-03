@@ -75,7 +75,7 @@ const sideExtension = {
   merge: "append-unique",
 };
 
-test("only the personal profile manages Pi provider settings; work manages only the /side extension entry", () => {
+test("only the personal profile manages Pi provider settings; work manages only the /side extension, hidden thinking, and header-only startup", () => {
   assert.equal(config.runtime.configs.pi, undefined);
   assert.equal(config.runtime.configs.piClaudeBridge, undefined);
   assert.deepEqual(Object.keys(personal).sort(), ["pi", "piClaudeBridge"]);
@@ -84,7 +84,11 @@ test("only the personal profile manages Pi provider settings; work manages only 
   assert.deepEqual(Object.keys(work), ["pi"]);
   assert.deepEqual(work.pi, {
     target: "~/.pi/agent/settings.json",
-    managedPaths: [sideExtension],
+    managedPaths: [
+      sideExtension,
+      { path: ["hideThinkingBlock"], value: true },
+      { path: ["quietStartup"], value: "header" },
+    ],
   });
   assert.deepEqual(
     personal.pi.managedPaths.filter(

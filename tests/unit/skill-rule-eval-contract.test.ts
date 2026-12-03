@@ -1077,6 +1077,25 @@ test("GREEN skill-rule-evals: both profiles install the shared communication rul
   }
 });
 
+test("GREEN skill-rule-evals: the staged config hides Pi thinking blocks and keeps a header-only startup for both profiles", () => {
+  const stagedConfig = JSON.parse(read("ax.config.json")) as typeof axConfig;
+  for (const profile of ["personal", "work"] as const) {
+    const managedPaths = stagedConfig.profiles[profile].configs.pi.managedPaths;
+    assert.deepEqual(
+      managedPaths.filter(
+        (entry) => entry.path.join(".") === "hideThinkingBlock",
+      ),
+      [{ path: ["hideThinkingBlock"], value: true }],
+      `${profile} must manage hideThinkingBlock: true`,
+    );
+    assert.deepEqual(
+      managedPaths.filter((entry) => entry.path.join(".") === "quietStartup"),
+      [{ path: ["quietStartup"], value: "header" }],
+      `${profile} must manage quietStartup: "header"`,
+    );
+  }
+});
+
 test("RED skill-rule-evals: naming the Herdr space is a startup rule, not a skill", () => {
   assert.deepEqual(simulatedCoverageGap("herdr-space-naming"), [
     "herdr-space-naming",
