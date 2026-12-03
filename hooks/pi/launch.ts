@@ -19,6 +19,16 @@ const mcpPackage = "npm:pi-mcp-adapter@7.0.0";
 const claudeBridgePackage = "npm:pi-claude-bridge@0.13.0";
 // Only the side role loads web search.
 const webSearchPackage = "npm:pi-web-search@1.7.0";
+// Only the sessions a person talks to load the copy commands.
+const copyMessagePackage = "npm:pi-copy-message@4.0.16";
+const copyMessageRoles = new Set(["orchestrator", "planner", "side"]);
+// A caller-supplied pi-copy-message spec of any version replaces the pin.
+// Pi trims the text after `npm:` and reads a version only when one follows `@`.
+function isCopyMessageSpec(value: string): boolean {
+  if (!value.startsWith("npm:")) return false;
+  const spec = value.slice("npm:".length).trim();
+  return /^pi-copy-message(@.+)?$/u.test(spec);
+}
 function providerPackage(provider: string): string | undefined {
   return provider === "claude-bridge" ? claudeBridgePackage : undefined;
 }
@@ -73,7 +83,9 @@ export function packagesForRoutes(table: RouteTable): string[] {
       routes.map((spec) => providerPackage(parseRoute(spec).provider)),
     )
     .filter((pkg) => pkg !== undefined);
-  return [...new Set([...packages, mcpPackage, webSearchPackage])];
+  return [
+    ...new Set([...packages, mcpPackage, webSearchPackage, copyMessagePackage]),
+  ];
 }
 
 // The tracked route table installed beside the launcher; every launch must name a route it lists.
@@ -214,6 +226,7 @@ export function launchArguments(
   ]);
   if (usesMcp(role)) valueFlags.add("--mcp-config");
   let question: string | undefined;
+  let callerCopyMessage = false;
   const booleanFlags = new Set([
     "--offline",
     "--no-session",
@@ -243,7 +256,19 @@ export function launchArguments(
       if (question !== undefined) throw new Error("Duplicate side question");
       question = decodeSideQuestion(value);
     } else if (Object.hasOwn(requested, flag)) requested[flag].push(value);
-    else args.push(flag, value);
+    else {
+      if (
+        (flag === "-e" || flag === "--extension") &&
+        isCopyMessageSpec(value)
+      ) {
+        if (!copyMessageRoles.has(role))
+          throw new Error(
+            "pi-copy-message loads only in orchestrator, planner, and side sessions",
+          );
+        callerCopyMessage = true;
+      }
+      args.push(flag, value);
+    }
   }
   const { provider, model, thinking } = selectRoute(routes, requested);
   const contract = parseContract({
@@ -273,6 +298,8 @@ export function launchArguments(
   if (extension) args.push("-e", extension);
   if (usesMcp(role)) args.push("-e", mcpPackage);
   if (role === "side") args.push("-e", webSearchPackage);
+  if (copyMessageRoles.has(role) && !callerCopyMessage)
+    args.push("-e", copyMessagePackage);
   args.push(
     "-e",
     join(directory, "enforcement.ts"),

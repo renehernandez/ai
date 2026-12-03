@@ -305,6 +305,16 @@ app. Authenticate Pi's
 supply or synchronize credentials. The managed launcher targets Pi 1.7.0 with
 the pinned pi-mcp-adapter 7.0.0 and pi-claude-bridge 0.13.0. Older adapter releases do not support Pi 1.x.
 Side sessions also load the pinned pi-web-search 1.7.0.
+Orchestrator and side sessions also load the pinned pi-copy-message 4.0.16,
+which provides `/copy-message` and `/copy-user`. Other managed roles refuse an
+`npm:pi-copy-message` spec passed with `-e`. AX does not load the package in
+unmanaged `pi` sessions: install it with `pi install` to keep it, or pass
+`-e npm:pi-copy-message@4.0.16` for one launch. Pi keeps one `-e` cache slot
+per package name, so
+launching any Pi session with `-e npm:pi-copy-message@<other version>`
+replaces the preloaded copy. Afterwards, rerun
+`pnpm run pi:packages-install <profile>` and confirm the cached
+`package.json` `version` is `4.0.16` before the next managed session.
 
 Bootstrap pre-downloads these packages, so a cold download does not consume the
 wrapper's 60-second startup deadline. After changing a pin, run
