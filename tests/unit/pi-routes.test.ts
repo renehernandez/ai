@@ -5,6 +5,7 @@ import {
   launchArguments,
   launchEnvironment,
   packagesForRoutes,
+  parseRoute,
 } from "../../hooks/pi/launch.ts";
 import {
   resolveJsonPaths,
@@ -307,13 +308,77 @@ test("AX manages no Paseo config target or relay identity", () => {
   );
 });
 
-test("AX declares no Pi model overrides and manages no credentials", () => {
-  const declared = [
-    config.runtime.configs,
-    ...Object.values(config.profiles).map((profile) => profile.configs ?? {}),
-  ];
-  for (const configs of declared) assert.equal(configs.piModels, undefined);
-  for (const tool of declared.flatMap((configs) => Object.values(configs))) {
+const gptRouteModels = [
+  ...new Set(
+    ["personal", "work"]
+      .flatMap((table) => Object.values(resolvePiRoutes(table)))
+      .flatMap((route) => route.routes.map(parseRoute))
+      .filter((route) => route.provider === "openai-codex")
+      .map((route) => route.model),
+  ),
+].sort();
+
+test("AX sets only the GPT route models' context window in Pi models and manages no credentials", () => {
+  const piModels = config.runtime.configs.piModels;
+  assert.deepEqual(piModels, {
+    target: "~/.pi/agent/models.json",
+    managedPaths: gptRouteModels.map((id) => ({
+      path: [
+        "providers",
+        "openai-codex",
+        "modelOverrides",
+        id,
+        "contextWindow",
+      ],
+      value: 840000,
+    })),
+  });
+  const profiles = Object.values(config.profiles).map(
+    (profile) => profile.configs ?? {},
+  );
+  for (const configs of profiles) assert.equal(configs.piModels, undefined);
+  for (const tool of [config.runtime.configs, ...profiles].flatMap((configs) =>
+    Object.values(configs),
+  )) {
     assert.notEqual(tool.target, "~/.pi/agent/auth.json");
   }
+
+  const seed = {
+    workstation: { keep: true },
+    providers: {
+      "fs-gateway": {
+        baseUrl: "https://gateway.example",
+        models: [
+          { id: "global.anthropic.claude-opus-5-5", contextWindow: 1000000 },
+        ],
+      },
+      "openai-codex": {
+        modelOverrides: {
+          "gpt-5-mini": { contextWindow: 200000 },
+          "gpt-6.2-sol": { reasoning: true },
+        },
+      },
+    },
+  };
+  const merged = JSON.parse(
+    updateJsonDocument(
+      structuredClone(seed),
+      resolveJsonPaths("piModels", piModels, "/home/me"),
+    ),
+  );
+  const overrides = merged.providers["openai-codex"].modelOverrides;
+  for (const id of gptRouteModels) {
+    assert.equal(overrides[id].contextWindow, 840000, id);
+    assert.equal(overrides[id].maxTokens, undefined, id);
+  }
+  assert.equal(overrides["gpt-6.2-sol"].reasoning, true);
+  assert.deepEqual(
+    overrides["gpt-5-mini"],
+    seed.providers["openai-codex"].modelOverrides["gpt-5-mini"],
+  );
+  assert.deepEqual(
+    merged.providers["fs-gateway"],
+    seed.providers["fs-gateway"],
+  );
+  assert.deepEqual(merged.workstation, seed.workstation);
 });
