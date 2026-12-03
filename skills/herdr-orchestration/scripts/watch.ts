@@ -250,7 +250,6 @@ export function watcherRunArgs(
   generation: number,
 ) {
   const labels = {
-    ...(state.orchestrator?.id === parent ? state.orchestrator.labels : {}),
     "ax.workflow": state.workflowId ?? "",
     "ax.role": "watcher",
     "ax.generation": String(generation),

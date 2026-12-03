@@ -371,8 +371,11 @@ thinking, the only orchestrator route. In the
 [Pi workflow](../skills/herdr-orchestration/references/workflow.md),
 the orchestrator you talk to runs the work: it hands the accepted brief to a
 fresh Opus implementer, runs the five reviews, publishes, and follows hosted
-feedback. Workers appear as child terminals in the orchestrator's Herdr space
-and tab. A workflow watcher wakes the orchestrator through its managed Pi
+feedback. Workers are hidden sub-agents under the orchestrator's Herdr tab. To
+see one, use the `agents` mod, `terminal.peek`, or Cmd-click its address. To
+give it a pane, use `terminal.keep`. To hide a kept one, including workers
+launched before this change, use `terminal.park`. A workflow watcher wakes the
+orchestrator through its managed Pi
 extension while work is in flight, without typing into its terminal, so you do
 not need to ask for status and an unsent draft is never submitted. You do not
 choose a model each time a reviewer or implementation worker starts.

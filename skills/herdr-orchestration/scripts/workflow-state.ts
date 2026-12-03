@@ -271,8 +271,8 @@ export type Workflow = {
   launcher?: string;
   // Counts terminal launches, numbering their names.
   launches?: number;
-  // The dispatching orchestrator's terminal; workers start as its children in the same Herdr space and tab.
-  orchestrator?: { id: string; labels: Record<string, string> };
+  // The dispatching orchestrator's terminal; workers start as its children, with no pane in its tab.
+  orchestrator?: { id: string };
   // The live watcher that requests ticks of the orchestrator while work is in flight.
   watcher?: Watcher;
   // Where the watcher writes wake requests for the last dispatching or ticking orchestrator terminal.
