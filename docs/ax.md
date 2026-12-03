@@ -352,23 +352,21 @@ pnpm ax validate
 ```
 
 Use `work` instead of `personal` for work instructions. Shared role assignments
-in `hooks/pi/routes/roles.json` reference model families. Each profile map
+in [`hooks/pi/routes/roles.json`](../hooks/pi/routes/roles.json) reference model families. Each profile map
 at `hooks/pi/routes/<profile>.json` resolves families to exact provider and model
 IDs. Editing a family mapping upgrades every role that uses it in that profile.
-Both profiles default planning and implementation to Opus 5.5. Five
-focused reviewer sessions provide automatic reviews at medium thinking: GPT-6.2
-Sol for correctness, Sonnet 5.5 for risk and quality, GPT-6.2 Sol for
-architecture, GPT-6.1 Terra for simplification, and Sonnet 5.5 for contract
-alignment. Personal uses the Claude subscription bridge. Work uses the
-`fs-gateway` Bedrock provider. Both use `openai-codex` for OpenAI models.
-Sonnet reviewers stay read-only and receive no MCP. Route
+Both profiles default plan authorship and implementation to Opus 5.5. Five
+focused reviewer sessions use the models and effort set in that role table.
+Personal uses the Claude subscription bridge. Work uses the `fs-gateway`
+Bedrock provider. Both use `openai-codex` for OpenAI models.
+Reviewers are read-only and receive no MCP. Route
 changes apply to new sessions; existing sessions keep their launch
 configuration.
 If a saved workflow still points to a previous route, initialize a new workflow
 before launching more workers.
 
 A new Herdr space starts the orchestrator. From a terminal,
-`hc run ax-orchestrator "task"` does the same. Both open Opus 5.5 at medium
+`hc run ax-orchestrator "task"` does the same. Both open Sonnet 5.5 at medium
 thinking, the only orchestrator route. In the
 [Pi workflow](../skills/herdr-orchestration/references/workflow.md),
 the orchestrator you talk to runs the work: it hands the accepted brief to a
@@ -486,7 +484,7 @@ tab, which stays open, and a fast failure also shows a Herdr error toast.
 Web search uses `pi-web-search` with AX's own config,
 `~/.agents/hooks/pi/web-search.json` (installed from `hooks/pi/web-search.json`),
 which the launcher passes through `PI_WEB_SEARCH_CONFIG`. It names a fixed
-backend, `openai-codex/gpt-6.2-sol`, independent of the conversation model. To
+backend, `openai-codex/gpt-6.1-terra`, independent of the conversation model. To
 switch backend, edit `provider` and `model` there and run `pnpm ax sync`. AX
 never reads or writes `~/.pi/agent/web-search.json`. When search fails, the
 side session says so and answers from the repository.

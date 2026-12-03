@@ -1,7 +1,7 @@
 {
   "orchestrator": {
     "label": "Orchestrator",
-    "routes": ["opus:medium"]
+    "routes": ["sonnet:medium"]
   },
   "implementer": {
     "label": "Opus 5.5 · Implement",
@@ -16,12 +16,12 @@
     "routes": ["fable:medium"]
   },
   "review-correctness": {
-    "label": "Sol · Correctness Review",
-    "routes": ["sol:medium"]
+    "label": "Sonnet · Correctness Review",
+    "routes": ["sonnet:high"]
   },
   "review-quality": {
-    "label": "Sonnet · Risk & Quality Review",
-    "routes": ["sonnet:medium"]
+    "label": "Terra · Risk & Quality Review",
+    "routes": ["terra:high"]
   },
   "review-architecture": {
     "label": "Sol · Architecture Review",
@@ -29,11 +29,11 @@
   },
   "review-simplification": {
     "label": "Terra · Simplification Review",
-    "routes": ["terra:medium"]
+    "routes": ["terra:high"]
   },
   "review-contract": {
     "label": "Sonnet · Contract Review",
-    "routes": ["sonnet:medium"]
+    "routes": ["sonnet:high"]
   },
   "consult-primary": {
     "label": "Astra · Primary Consult",

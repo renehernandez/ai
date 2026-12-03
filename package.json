@@ -16,7 +16,7 @@
     "pi:packages-install": "tsx scripts/pi-packages-install.ts",
     "skills:corpus-report": "tsx scripts/skill-corpus-report.ts",
     "skills:validate": "tsx scripts/skill-validate.ts",
-    "test": "node --import tsx --test tests/unit/*.test.ts tests/integration/*.test.ts",
+    "test": "node --import tsx --test --test-concurrency=4 tests/unit/*.test.ts tests/integration/*.test.ts",
     "test:unit": "node --import tsx --test tests/unit/*.test.ts",
     "test:integration": "node --import tsx --test tests/integration/*.test.ts"
   },
