@@ -949,6 +949,39 @@ test("GREEN skill-rule-evals: one embedded reviewer envelope remains usable", ()
   );
 });
 
+test("GREEN skill-rule-evals: the workflow reference states one absent-list rule for every worker envelope", () => {
+  const workflow = read(
+    "skills/herdr-orchestration/references/workflow.md",
+  ).replace(/\s+/g, " ");
+  for (const rule of [
+    "An absent list is recorded as `[]`, unless the same object also carries an undeclared key; then the report is malformed and the error names the absent key and the undeclared keys.",
+    "an absent `openQuestions` is recorded as `[]`, unless the report also carries an undeclared key; then it is malformed and the error names the absent key and the undeclared keys.",
+    "an absent list is recorded as `[]`, unless the advice also carries an undeclared key; then it is malformed and the error names the absent key and the undeclared keys.",
+    "`passed` requires empty findings, `finding` requires one or more findings, and `blocked` accepts `[]` or valid findings.",
+    "Absent `findings` on `passed` or `blocked` is recorded as `[]`, unless the outcome also carries an undeclared key, and a `blocked` outcome still keeps its unresolved gate.",
+    "An outcome that omits `findings` while the review root carries any key other than `fingerprint` and `outcomes` is malformed, and the error names the lens.",
+  ])
+    assert.ok(workflow.includes(rule), rule);
+});
+
+test("RED skill-rule-evals: a review whose outcomes is not an object is malformed even with no expected lenses", () => {
+  for (const outcomes of [undefined, null, [], "passed"])
+    assert.throws(
+      () =>
+        parseReview(
+          `AX_REVIEW_BEGIN${JSON.stringify({ fingerprint: "target", outcomes })}AX_REVIEW_END`,
+          "target",
+          [],
+        ),
+      { message: "Malformed review: outcomes must be an object" },
+    );
+});
+
+test("RED skill-rule-evals: the envelope field decoder stays private to the runner", () => {
+  const source = read("skills/herdr-orchestration/scripts/workflow.ts");
+  assert.doesNotMatch(source, /export function envelopeFields/);
+});
+
 test("RED skill-rule-evals: degraded reviews and waivers never become passes or terminal authority", () => {
   const workflow = read("skills/herdr-orchestration/references/workflow.md");
   const implementation = read("rules/investigation-and-implementation.md");
