@@ -46,7 +46,7 @@ These rules cover test coverage, GitLab CI, Docker image policy, Cloudflare, Ter
 
 - Do not name CI jobs, package scripts that back CI, or pre-commit hook entries with generic `check` terminology such as `check`, `cli:check`, `validation:check`, or `*:check`.
 - Use names that state the behavior being enforced: `lint`, `format`, `typecheck`, `unit-test`, `integration-test`, `e2e-test`, `build`, `deploy`, `teardown`, `schema-validate`, or `drift-validate`.
-- If a tool's native command uses `check`, such as `biome check` or `git diff --check`, keep the native command invocation but wrap it in a purpose-specific job, hook, or script name.
+- If a tool's native command uses `check`, such as `vp check` or `git diff --check`, keep the native command invocation but wrap it in a purpose-specific job, hook, or script name.
 - If one automation intentionally runs multiple enforcement categories, split it when practical. Otherwise name it as an explicit gate such as `pre-commit-verification` instead of hiding it behind `check`.
 
 ## Cloudflare Resources

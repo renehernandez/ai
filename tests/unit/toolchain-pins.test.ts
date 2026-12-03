@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -75,6 +75,37 @@ test("GH_TOKEN stays empty without a resolvable per-clone gh account", () => {
     run("no-such-gh-account-for-test") === "",
     "unknown account yields an empty GH_TOKEN",
   );
+});
+
+test("Vite+ and the evals share one exact Vitest 5 identity", () => {
+  const devDependencies = JSON.parse(readFileSync("package.json", "utf8"))
+    .devDependencies as Record<string, string>;
+  assert.equal(devDependencies["vite-plus"], "1.9.0");
+  assert.equal(devDependencies.vitest, "5.1.2");
+  assert.equal(devDependencies["vitest-evals"], "0.19.0");
+
+  const workspace = readFileSync("pnpm-workspace.yaml", "utf8");
+  assert.match(workspace, /^ {2}"vitest@\*": 5\.1\.2$/m);
+  assert.match(
+    workspace,
+    /^ {2}"vite@\*": npm:@voidzero-dev\/vite-plus-core@8\.4\.0$/m,
+  );
+  assert.match(workspace, /^minimumReleaseAge: 10080$/m);
+});
+
+test("Vite+ replaces the Lefthook pin and config", () => {
+  for (const tools of [globalTools, repoTools]) {
+    assert.deepEqual(
+      Object.keys(tools).filter((tool) => /lefthook/i.test(tool)),
+      [],
+    );
+  }
+  assert.equal(existsSync("lefthook.yml"), false);
+});
+
+test("Oxlint and Oxfmt through Vite+ replace Biome", () => {
+  assert.doesNotMatch(readFileSync("package.json", "utf8"), /@biomejs\/biome/);
+  assert.equal(existsSync("biome.json"), false);
 });
 
 test("Pi package pre-download covers the managed bridge, MCP adapter, side web search, and person-facing copy commands at their exact pins", () => {

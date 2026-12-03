@@ -575,7 +575,7 @@ const behaviorScenarioContracts = {
     redName: "RED charter-gate:",
     greenName: "GREEN canonical-ownership:",
     owns: (change: Change) =>
-      change.path === "lefthook.yml" || change.path === "package.json",
+      isHookEntrypointSurface(change.path) || change.path === "package.json",
     redEvidence: {
       source: {
         binding: {
@@ -591,18 +591,28 @@ const behaviorScenarioContracts = {
       source: {
         binding: charterReaderBinding,
         callee: /^read$/,
-        text: /\(["'](?:lefthook\.yml|package\.json)/,
+        text: /\(["'](?:\.vite-hooks\/pre-commit|vite\.config\.ts|mise\.toml|package\.json)/,
       },
       assertion: { callee: /^assert\.(?:equal|match)$/ },
     },
   },
 } as const;
 
+const hookEntrypointSurfacePaths = new Set([
+  ".vite-hooks/pre-commit",
+  "vite.config.ts",
+  "mise.toml",
+]);
+
+function isHookEntrypointSurface(path: string): boolean {
+  return hookEntrypointSurfacePaths.has(path);
+}
+
 export function isPotentialBehaviorSurface(path: string): boolean {
   return (
     path === "AGENTS.md" ||
     path === "ax.config.json" ||
-    path === "lefthook.yml" ||
+    isHookEntrypointSurface(path) ||
     path === "package.json" ||
     /^(?:instructions|rules|skills|hooks|automations)\//.test(path) ||
     (path.startsWith(".agents/") && !path.startsWith(".agents/plans/")) ||
@@ -653,7 +663,7 @@ export function canonicalOwnerFor(path: string): string | undefined {
   if (path === "ax.config.json") {
     return "skills/ax-cli/SKILL.md";
   }
-  if (path === "lefthook.yml") {
+  if (isHookEntrypointSurface(path)) {
     return "rules/testing-and-verification.md";
   }
   if (path === "package.json") {

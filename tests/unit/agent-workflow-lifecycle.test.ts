@@ -183,6 +183,19 @@ test("RED authority: absent CI does not create a publication policy", () => {
   );
 });
 
+test("RED authority: the native check-command example does not name the removed Biome linter", () => {
+  const infrastructure = read("rules/ci-infra-and-cloudflare.md");
+  assert.doesNotMatch(infrastructure, /biome check/);
+});
+
+test("GREEN authority: the native check-command example names vp check behind a purpose-specific name", () => {
+  const infrastructure = read("rules/ci-infra-and-cloudflare.md");
+  assert.match(
+    infrastructure,
+    /native command uses `check`, such as `vp check` or `git diff --check`, keep the native command invocation but wrap it in a purpose-specific job, hook, or script name/,
+  );
+});
+
 test("GREEN authority: Finish consumes description acceptance without owning its content rules", () => {
   const finish = read("skills/finish/SKILL.md");
   assert.match(finish, /Apply `change-request-create` description acceptance/);

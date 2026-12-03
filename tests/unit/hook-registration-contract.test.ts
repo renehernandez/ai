@@ -197,6 +197,7 @@ test("GREEN hook-registration: rendered force-push guard targets both agent harn
     document,
     /pnpm exec tsx ~\/\.agents\/hooks\/block-agent-force-push\.ts/u,
   );
+  assert.doesNotMatch(document, /node_modules\/\.bin/u);
 });
 
 test("RED hook-registration: registration rejects an unowned target", () => {

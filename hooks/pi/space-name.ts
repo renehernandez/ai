@@ -82,7 +82,7 @@ export function sanitizeSpaceName(text: string): string | undefined {
       .replace(/\p{Cc}/gu, "") ?? "";
   // Edge quotes and trailing punctuation strip together, so `"NONE".` reaches the sentinel as NONE.
   const trailing = /[\s.,;:!?…-]+$/u;
-  for (let previous = ""; previous !== name; ) {
+  for (let previous = ""; previous !== name;) {
     previous = name;
     name = name
       .trim()
@@ -229,7 +229,7 @@ export function createSpaceNamer<M>(deps: SpaceNamerDeps<M>) {
   };
 
   async function run(first: Snapshot<M>): Promise<void> {
-    for (let next: Snapshot<M> | undefined = first; next; ) {
+    for (let next: Snapshot<M> | undefined = first; next;) {
       const snapshot: Snapshot<M> = next;
       attemptedAt = snapshot.counted;
       inFlight = true;

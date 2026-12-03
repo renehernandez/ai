@@ -114,7 +114,7 @@ test("charter contract evidence cannot be supplied by string literals", () => {
 
 test("charter contract discovery preserves template literal syntax", () => {
   const templateLiteral =
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: the fixture must preserve literal template syntax
+    // oxlint-disable-next-line no-template-curly-in-string -- the fixture must preserve literal template syntax
     '// charter-contracts: charter-gate\nimport assert from "node:assert/strict";\nimport { validateCharterFixture, validateCharterRepository } from "../../scripts/charter-validate.ts";\ntest("RED charter-gate: template syntax", () => {\nconst endpoint = `${scheme}://host`;\nconst errors = validateCharterFixture(root, fixture);\nassert.deepEqual(errors, ["scripts/charter-validate.ts: contract charter-gate requires staged executable RED and GREEN scenarios in tests/unit/agent-workflow-charter.test.ts"]);\n});\ntest("GREEN charter-gate: executable evidence", () => {\nassert.deepEqual(validateCharterRepository(root), []);\n});\n';
   const errors = validateCharterFixture(
     root,
