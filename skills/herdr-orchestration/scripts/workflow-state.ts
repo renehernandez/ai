@@ -448,7 +448,7 @@ export function assignReviewLenses(phase: Phase, lenses: Lens[]) {
 export function requireCurrentReviewMode(state: Workflow) {
   requireThat(
     state.reviewMode === "focused-v3",
-    "Legacy workflow state is read-only and cannot continue under the current five-reviewer roster (Sol correctness, Sonnet quality, Sol architecture, Terra simplification, Sonnet contract)",
+    "Legacy workflow state is read-only and cannot continue under the current five-reviewer roster (focused-v3)",
   );
 }
 export const paseoStateRefusal =

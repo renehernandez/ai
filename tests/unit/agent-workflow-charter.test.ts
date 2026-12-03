@@ -133,6 +133,11 @@ test("GREEN canonical-ownership: the charter validation gate runs from the nativ
     "vitest --config vitest.evals.config.ts run",
   );
   assert.match(hook, /charter-validate:\s*\n\s+run: pnpm charter:validate/);
+  assert.match(hook, /tests:\s*\n\s+run: env -u GIT_INDEX_FILE pnpm test/);
+  assert.match(
+    packageJson.scripts.test,
+    /--test --test-concurrency=4 tests\/unit\/\*\.test\.ts tests\/integration\/\*\.test\.ts$/,
+  );
   assert.match(validator, /agent-behavior surface/i);
   assert.match(validator, /canonical owner/i);
   assert.match(contracts, /principles:/);

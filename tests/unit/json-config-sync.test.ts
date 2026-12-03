@@ -250,13 +250,13 @@ test("GREEN pi-config: config sync owns only the generated herdr-core ax templat
   const orchestrator = join(directory, "ax-orchestrator.md");
   const generated = readFileSync(orchestrator, "utf8");
   assert.equal(
-    generated.includes("--provider claude-bridge --model claude-opus-5-5"),
+    generated.includes("--provider claude-bridge --model claude-sonnet-5-5"),
     true,
   );
   syncManagedConfigs({ ...input, profile: "work" });
   assert.equal(
     readFileSync(orchestrator, "utf8").includes(
-      "--provider fs-gateway --model global.anthropic.claude-opus-5-5",
+      "--provider fs-gateway --model global.anthropic.claude-sonnet-5-5",
     ),
     true,
   );

@@ -904,8 +904,13 @@ test("GREEN pi-workflow: init reads the installed route table of the selected pr
           ? "global.anthropic.claude-opus-5-5"
           : "claude-opus-5-5",
       );
-      for (const role of ["review-correctness", "review-architecture"])
-        assert.equal(routes[role].model, "gpt-6.2-sol", `${profile} ${role}`);
+      assert.equal(
+        routes["review-correctness"].model,
+        profile === "work"
+          ? "global.anthropic.claude-sonnet-5-5"
+          : "claude-sonnet-5-5",
+      );
+      assert.equal(routes["review-architecture"].model, "gpt-6.2-sol", profile);
       assert.equal(routes["consult-primary"].model, "gpt-6.2-astra", profile);
     }
   } finally {
@@ -1001,8 +1006,7 @@ async function assertLegacyRosterRefused(
   await writeFile(f.path, JSON.stringify(legacy));
   const status = await captureStdout(() => main([f.path, "status"], {}));
   assert.equal(JSON.parse(status).reviewMode, reviewMode);
-  const roster =
-    /current five-reviewer roster \(Sol correctness, Sonnet quality, Sol architecture, Terra simplification, Sonnet contract\)/;
+  const roster = /current five-reviewer roster \(focused-v3\)/;
   await assert.rejects(f.step(), roster);
   await assert.rejects(
     dispatchFixtureReview(

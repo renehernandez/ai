@@ -57,7 +57,7 @@ Use the orchestrator for brainstorming, research and the initial plan.
 Role model and effort come from the installed route table,
 `~/.agents/hooks/pi/routes.json`, which AX installs from the selected profile's
 `hooks/pi/routes/<profile>.json` and the launcher reads. Never ask the user to select a worker model, override
-it, or substitute another model. The Orchestrator runs on Opus 5.5 at medium
+it, or substitute another model. The Orchestrator runs on Sonnet 5.5 at medium
 thinking, started by a person from a new Herdr space, Herdr's Pi menu entry,
 or the `ax-orchestrator` herdr-core template.
 The launcher refuses any other model or thinking, and the route stays fixed
@@ -68,12 +68,15 @@ missing reviewer's lenses itself; after the reviewer's one automatic retry,
 the workflow stops for the user. Uncertain implementer launch, missing session identity, corrupt state,
 snapshot failure, or ownership-transfer failure remains a hard blocker.
 
-Each review round uses five fresh reviewer sessions on two model families, all
-at medium thinking: GPT-6.2 Sol for correctness, Sonnet 5.5 for risk and
-quality, GPT-6.2 Sol for architecture, GPT-6.1 Terra for simplification, and
-Sonnet 5.5 for contract alignment. The orchestrator starts each planning review
-round with those five sessions, on the latest authored plan only. Each session reads the whole plan but reports
-only its immutable lens assignment. Keep all five reports and the
+Each review round uses five fresh reviewer sessions on two model families:
+Sonnet 5.5 at high thinking for correctness,
+GPT-6.1 Terra at high thinking for risk and quality,
+GPT-6.2 Sol at medium thinking for architecture,
+GPT-6.1 Terra at high thinking for simplification, and
+Sonnet 5.5 at high thinking for contract alignment. The orchestrator starts
+each planning review round with those five sessions, on the latest authored
+plan only. Each session reads the whole plan but reports only its immutable lens
+assignment. Keep all five reports and the
 simplification group's distinct code-simplifier outcome. Deduplicate findings only after preserving each report.
 When triage keeps a `fix`, the next step is a fresh `author` with a revision
 brief, and the changed plan receives a fresh round. Handoff requires a clean
@@ -121,8 +124,8 @@ another author or implementer is in flight, or before the current planning
 round is triaged. A state initialized before author routes existed refuses
 `author` and planning `review`, naming `init`.
 
-Opus orchestrator and implementer routes use exact model identity. Personal
-uses the pinned subscription bridge with alternate billing redirects, paid
+The Sonnet orchestrator and Opus implementer routes use exact model identity.
+Personal uses the pinned subscription bridge with alternate billing redirects, paid
 long-context fallback, and AskClaude delegation disabled. Work uses the
 Fullscript Bedrock gateway. Authentication and account billing controls remain
 operator-owned. Quota, authentication, and model-availability failures stop the

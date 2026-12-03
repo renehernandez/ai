@@ -35,7 +35,7 @@ test("work Claude roles use the gateway without the bridge and keep AWS tool set
     assert.deepEqual(work[role].routes, [expected]);
   }
   const launch = launchArguments(["orchestrator"], work);
-  assert.equal(launch.contract.model, "global.anthropic.claude-opus-5-5");
+  assert.equal(launch.contract.model, "global.anthropic.claude-sonnet-5-5");
   assert.ok(!launch.args.some((arg) => arg.includes("pi-claude-bridge")));
   assert.deepEqual(
     launchEnvironment("fs-gateway", {
@@ -138,7 +138,10 @@ test("both profile tables route the side role to Opus at medium thinking", () =>
 
 test("the shipped web search config names a fixed provider and model", () => {
   const search = JSON.parse(readFileSync("hooks/pi/web-search.json", "utf8"));
-  assert.deepEqual(search, { provider: "openai-codex", model: "gpt-6.2-sol" });
+  assert.deepEqual(search, {
+    provider: "openai-codex",
+    model: "gpt-6.1-terra",
+  });
 });
 
 test("Opus is the subscription-backed default and five focused reviewers span Sol, Sonnet, and Terra", () => {
@@ -179,13 +182,13 @@ test("Opus is the subscription-backed default and five focused reviewers span So
     [
       [
         "review-correctness",
-        "Sol · Correctness Review",
-        ["openai-codex/gpt-6.2-sol:medium"],
+        "Sonnet · Correctness Review",
+        ["claude-bridge/claude-sonnet-5-5:high"],
       ],
       [
         "review-quality",
-        "Sonnet · Risk & Quality Review",
-        ["claude-bridge/claude-sonnet-5-5:medium"],
+        "Terra · Risk & Quality Review",
+        ["openai-codex/gpt-6.1-terra:high"],
       ],
       [
         "review-architecture",
@@ -195,12 +198,12 @@ test("Opus is the subscription-backed default and five focused reviewers span So
       [
         "review-simplification",
         "Terra · Simplification Review",
-        ["openai-codex/gpt-6.1-terra:medium"],
+        ["openai-codex/gpt-6.1-terra:high"],
       ],
       [
         "review-contract",
         "Sonnet · Contract Review",
-        ["claude-bridge/claude-sonnet-5-5:medium"],
+        ["claude-bridge/claude-sonnet-5-5:high"],
       ],
     ],
   );
@@ -263,18 +266,21 @@ test("primary and secondary consult planners have purpose names and fixed medium
   });
 });
 
-test("the Orchestrator is always Opus and worker roles keep one fixed model", () => {
+test("the Orchestrator follows the route table and worker roles keep one fixed model", () => {
   const [first, ...workers] = Object.entries(routes);
   assert.deepEqual(first, [
     "orchestrator",
     {
       label: "Orchestrator",
-      routes: ["claude-bridge/claude-opus-5-5:medium"],
+      routes: ["claude-bridge/claude-sonnet-5-5:medium"],
     },
   ]);
   const orchestrator = ["orchestrator", ...first[1].routes];
   const template = launchArguments(orchestrator, routes);
-  assert.equal(template.contract.model, "claude-opus-5-5");
+  assert.equal(
+    `${template.contract.provider}/${template.contract.model}:${template.contract.thinking}`,
+    first[1].routes[0],
+  );
   // Herdr spaces launch a bare `orchestrator`; it matches the template apart from the nonce.
   const space = launchArguments(["orchestrator"], routes);
   assert.deepEqual(space.args, template.args);
@@ -292,7 +298,7 @@ test("the Orchestrator is always Opus and worker roles keep one fixed model", ()
   }
   for (const [, route] of workers) {
     assert.equal(route.routes.length, 1);
-    assert.match(route.routes[0], /^[^/]+\/.+:medium$/u);
+    assert.match(route.routes[0], /^[^/]+\/.+:(?:medium|high)$/u);
   }
   assert.ok(config.runtime.skillSymlinkTargets.includes("~/.pi/agent/skills"));
   assert.equal(config.runtime.instructionSymlinkTargets.pi, "~/.pi/agent");
