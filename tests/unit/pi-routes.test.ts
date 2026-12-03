@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
+import { launchArguments, packagesForRoutes } from "../../hooks/pi/launch.ts";
 import {
-  launchArguments,
   launchEnvironment,
-  packagesForRoutes,
   parseRoute,
-} from "../../hooks/pi/launch.ts";
+  providerPackage,
+} from "../../hooks/pi/provider-route.ts";
 import {
   resolveJsonPaths,
   updateJsonDocument,
 } from "../../scripts/ax/json-config.ts";
+import { resolvePiFamily } from "../../scripts/ax/pi-families.ts";
 import { resolvePiRoutes } from "../../scripts/ax/pi-routes.ts";
 
 const config = JSON.parse(readFileSync("ax.config.json", "utf8"));
@@ -388,4 +389,28 @@ test("AX sets only the GPT route models' context window in Pi models and manages
     seed.providers["fs-gateway"],
   );
   assert.deepEqual(merged.workstation, seed.workstation);
+});
+
+test("a model family resolves through the same profile tables and provider packages the Pi roles use", () => {
+  assert.deepEqual(resolvePiFamily("work", "sonnet:off"), {
+    provider: "fs-gateway",
+    model: "global.anthropic.claude-sonnet-5-5",
+    thinking: "off",
+  });
+  assert.deepEqual(resolvePiFamily("personal", "sonnet:off"), {
+    provider: "claude-bridge",
+    model: "claude-sonnet-5-5",
+    thinking: "off",
+  });
+  assert.throws(
+    () => resolvePiFamily("work", "nofamily:off"),
+    /Invalid Pi model mapping: work\/nofamily/u,
+  );
+  for (const malformed of ["Sonnet:off", "sonnet"])
+    assert.throws(
+      () => resolvePiFamily("work", malformed),
+      /Invalid Pi family assignment/u,
+    );
+  assert.equal(providerPackage("claude-bridge"), "npm:pi-claude-bridge@0.13.0");
+  assert.equal(providerPackage("fs-gateway"), undefined);
 });

@@ -2,12 +2,17 @@
 // The managed adapter registers it for every role; plain Pi loads this file as an extension.
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { encodeSideQuestion, parseRoute, readRoutes } from "./launch.ts";
+import {
+  type Exec,
+  type ExecOptions,
+  herdrTerminal,
+} from "./herdr-terminal.ts";
+import { encodeSideQuestion, readRoutes } from "./launch.ts";
+import { parseRoute } from "./provider-route.ts";
 
 const directory = dirname(fileURLToPath(import.meta.url));
 
-type ExecResult = { stdout: string; stderr: string; code: number };
-export type Exec = (command: string, args: string[]) => Promise<ExecResult>;
+type ExecResult = Awaited<ReturnType<Exec>>;
 type Level = "info" | "warning" | "error";
 type CommandContext = {
   cwd: string;
@@ -17,7 +22,7 @@ export type SidePi = {
   exec(
     command: string,
     args: string[],
-    options?: { timeout?: number },
+    options?: ExecOptions,
   ): Promise<ExecResult>;
   registerCommand(
     name: string,
@@ -42,20 +47,6 @@ function tabName(question: string, used: Map<string, number>) {
   const base = slug ? `side: ${slug}` : "side";
   const count = (used.get(base) ?? 0) + 1;
   return { base, count, name: count === 1 ? base : `${base} ${count}` };
-}
-
-async function herdrSpace(
-  exec: Exec,
-  terminal: string,
-): Promise<string | undefined> {
-  const result = await exec("hc", ["get", terminal, "--json"]);
-  if (result.code !== 0) return undefined;
-  try {
-    const space = JSON.parse(result.stdout)?.labels?.["herdr.space"];
-    return typeof space === "string" && space ? space : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 const firstLine = (text: string) =>
@@ -97,7 +88,9 @@ export async function openSide(
 ): Promise<{ level: Level; message: string }> {
   const { cwd, exec, used, hooks = directory } = request;
   const terminal = request.terminal?.trim();
-  const space = terminal ? await herdrSpace(exec, terminal) : undefined;
+  const space = terminal
+    ? (await herdrTerminal(exec, terminal))?.space
+    : undefined;
   if (!space)
     return {
       level: "error",

@@ -516,6 +516,11 @@ before the subcommand. Invocation through `herdr-core`, a path, a variable, or
 a nested shell payload gets the same check, and a dynamic executable that
 cannot be resolved is denied. The runner and its watcher are runner-owned
 processes, not agent tool calls, so the allow-list does not apply to them.
+Every managed role, the orchestrator included, stays denied `herdr-app do
+space.rename` and every other `herdr-app do` form. The adapter's automatic
+orchestrator space rename, after the first substantive prompt and then every
+5 user prompts, runs through the extension's own exec and is not an agent tool
+call.
 Runner actions other than `status` refuse a caller whose managed role contract
 is not `orchestrator` or `planner`.
 

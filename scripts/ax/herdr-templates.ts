@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { parseRoute, type RouteTable } from "../../hooks/pi/launch.ts";
+import { parseRoute, type RouteTable } from "../../hooks/pi/provider-route.ts";
 import { resolvePiRoutes } from "./pi-routes.ts";
 
 export const HERDR_TEMPLATES_TARGET = "~/.config/herdr-core/templates";

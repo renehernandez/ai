@@ -795,6 +795,14 @@ test("GREEN pi-workflow: dispatch binds the caller's live terminal, and workers 
     assert.equal(review.startupTurn, 0);
     assert.equal(review.hcVersion, "hc 0.1.21");
   }
+  // A worker's `hc get` shows this parent, so only the orchestrator's adapter names the Herdr space; no role's tool call may.
+  assert.match(
+    read("skills/herdr-orchestration/references/workflow.md").replace(
+      /\s+/g,
+      " ",
+    ),
+    /Every managed role, the orchestrator included, stays denied `herdr-app do space\.rename` and every other `herdr-app do` form\. The adapter's automatic orchestrator space rename.*is not an agent tool call\./,
+  );
 });
 
 test("RED pi-workflow: a worker that is not the orchestrator's idle child is never sent its assignment", async () => {

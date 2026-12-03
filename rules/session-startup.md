@@ -43,10 +43,21 @@ to a new isolated worktree. Review may inspect the state but does not repair it.
 
 ## Herdr space name
 
-In a Herdr terminal, name the space after the work so the person can scan the
-sidebar. Do it when a substantive task starts and again whenever the work
-changes direction. Use a short summary of about 40 characters or less, such as
+In a Herdr terminal, the space is named after the work so the person can scan
+the sidebar, with a short summary of about 40 characters or less, such as
 `Sidebar Esc fix`.
+
+- **Managed Pi sessions** (started by the AX Pi launcher with a managed role):
+  the adapter names the space automatically for the `orchestrator` role only,
+  after the first substantive prompt and then every 5 user prompts. No
+  managed role, the orchestrator included, runs the rename itself: the
+  managed policy denies `herdr-app do space.rename` to every role, so only the
+  orchestrator's adapter renames the space, and the `planner` alias,
+  implementers, reviewers, authors, consult planners, and `side` never do.
+- **Unmanaged top-level sessions** (Codex, Claude Code, and plain Pi in a
+  Herdr terminal without a `parent`): name the space when a substantive task
+  starts and again whenever the work changes direction, using the two steps
+  below. The steps apply to these sessions only.
 
 1. Read the `herdr.space` label from `hc get "$HC_TERMINAL_ID" --json`. If
    that terminal has a `parent`, it is a sub-agent or worker: leave the name

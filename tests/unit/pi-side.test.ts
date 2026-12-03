@@ -3,17 +3,13 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import type { Exec } from "../../hooks/pi/herdr-terminal.ts";
 import {
   decodeSideQuestion,
   launchArguments,
   readRoutes,
 } from "../../hooks/pi/launch.ts";
-import {
-  type Exec,
-  openSide,
-  registerSide,
-  sideSlug,
-} from "../../hooks/pi/side.ts";
+import { openSide, registerSide, sideSlug } from "../../hooks/pi/side.ts";
 import { resolvePiRoutes } from "../../scripts/ax/pi-routes.ts";
 
 type Call = { command: string; args: string[] };

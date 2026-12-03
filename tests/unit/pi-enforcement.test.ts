@@ -20,8 +20,6 @@ import enforcement from "../../hooks/pi/enforcement.ts";
 import {
   encodeSideQuestion,
   launchArguments,
-  launchEnvironment,
-  parseRoute,
   projectTrusted,
 } from "../../hooks/pi/launch.ts";
 import {
@@ -33,6 +31,10 @@ import {
   toolDenial,
   usesMcp,
 } from "../../hooks/pi/policy.ts";
+import {
+  launchEnvironment,
+  parseRoute,
+} from "../../hooks/pi/provider-route.ts";
 import { resolvePiRoutes } from "../../scripts/ax/pi-routes.ts";
 
 // Source holds one route table per profile; sync installs the selected one as routes.json.
@@ -718,6 +720,39 @@ test("herdr-core and the Herdr app are default-deny allow-lists for every manage
         `${role}: ${command}`,
       );
   }
+});
+
+test("no managed role, the orchestrator included, may rename the Herdr space through a tool call", () => {
+  const cwd = process.cwd();
+  const message =
+    "is not on the managed allow-list; the workflow runner is the only dispatcher. Allowed: hc ls, get, read, wait, events, templates, schema, machine ls, file read, server status, --help, --skill, -V; herdr-app ls, status, commands, shot, --help, --skill, --version";
+  const commands = [
+    "herdr-app do space.rename --id s1 --name x",
+    "sh -c 'herdr-app do space.rename --id s1 --name x'",
+    "env X=1 herdr-app do space.rename --id s1 --name x",
+  ];
+  for (const origin of ["agent", "user"] as const)
+    for (const role of writeRoles)
+      for (const command of commands) {
+        const reason = toolDenial(role, "bash", { command }, cwd, origin) ?? "";
+        assert.ok(
+          reason.startsWith("herdr-core policy: `herdr-app do space.rename`"),
+          `${role} ${origin}: ${command}: ${reason}`,
+        );
+        assert.ok(reason.endsWith(message), `${role} ${origin}: ${command}`);
+      }
+  for (const role of [
+    "review-correctness",
+    "author-default",
+    "consult-primary",
+    "side",
+  ])
+    for (const command of commands)
+      assert.match(
+        toolDenial(role, "bash", { command }, cwd) ?? "",
+        /^Tool bash is unavailable/u,
+        `${role}: ${command}`,
+      );
 });
 
 test("write roles are denied compound shell commands, including nested shell payloads", () => {
@@ -1835,5 +1870,235 @@ test("the side adapter replaces the orchestration workflow with the short side p
     if (savedWorkflow === undefined) delete process.env.AX_PI_WORKFLOW_FILE;
     else process.env.AX_PI_WORKFLOW_FILE = savedWorkflow;
     rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+const roleModels: Record<string, [string, string, string]> = {
+  orchestrator: ["claude-bridge", "claude-opus-5-5", "medium"],
+  planner: ["claude-bridge", "claude-opus-5-5", "medium"],
+  implementer: ["claude-bridge", "claude-opus-5-5", "medium"],
+  "review-correctness": ["openai-codex", "gpt-6.1-sol", "medium"],
+  "author-default": ["claude-bridge", "claude-opus-5-5", "medium"],
+  "consult-primary": ["openai-codex", "gpt-6-astra", "medium"],
+  side: ["claude-bridge", "claude-opus-5-5", "medium"],
+};
+
+// Loads the adapter in process for one role with a fake Herdr and a fake model registry.
+function loadNamingAdapter(role: string, terminal: string | undefined) {
+  const f = fixture();
+  const saved = {
+    contract: process.env.AX_PI_CONTRACT,
+    workflow: process.env.AX_PI_WORKFLOW_FILE,
+    terminal: process.env.HC_TERMINAL_ID,
+  };
+  const [provider, model, thinking] = roleModels[role];
+  process.env.AX_PI_CONTRACT = JSON.stringify({
+    role,
+    provider,
+    model,
+    thinking,
+    nonce: "n",
+  });
+  process.env.AX_PI_WORKFLOW_FILE = join(
+    f.root,
+    "skills/herdr-orchestration/references/workflow.md",
+  );
+  if (terminal === undefined) delete process.env.HC_TERMINAL_ID;
+  else process.env.HC_TERMINAL_ID = terminal;
+  const handlers = new Map<string, (...args: unknown[]) => unknown>();
+  const execs: string[][] = [];
+  const completions: unknown[] = [];
+  let release: (() => void) | undefined;
+  try {
+    enforcement({
+      on: (name, handler) =>
+        handlers.set(name, handler as (...args: unknown[]) => unknown),
+      getThinkingLevel: () => thinking,
+      getAllTools: () => [{ name: "mcp" }],
+      setActiveTools: () => {},
+      sendUserMessage: () => {},
+      registerCommand: () => {},
+      exec: async (command, args) => {
+        execs.push([command, ...args]);
+        return command === "hc"
+          ? {
+              code: 0,
+              stdout: JSON.stringify({
+                parent: null,
+                labels: { "herdr.space": "s1" },
+              }),
+              stderr: "",
+            }
+          : { code: 0, stdout: "", stderr: "" };
+      },
+    });
+  } finally {
+    for (const [name, value] of [
+      ["AX_PI_CONTRACT", saved.contract],
+      ["AX_PI_WORKFLOW_FILE", saved.workflow],
+      ["HC_TERMINAL_ID", saved.terminal],
+    ] as const)
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    rmSync(f.root, { recursive: true, force: true });
+  }
+  const ctx = {
+    cwd: process.cwd(),
+    model: { provider, id: model },
+    modelRegistry: {
+      complete: (...args: unknown[]) => {
+        completions.push(args);
+        return new Promise((resolve) => {
+          release = () =>
+            resolve({
+              content: [{ type: "text", text: "Sidebar Esc fix" }],
+              stopReason: "stop",
+            });
+        });
+      },
+    },
+  };
+  return {
+    handlers,
+    execs,
+    completions,
+    ctx,
+    release: () => release?.(),
+    // Each session_start builds a fresh namer; only the namer is under test here.
+    start: () => {
+      const saved = process.env.HC_TERMINAL_ID;
+      // Without the terminal variable, session_start starts no wake listener in the real state folder.
+      delete process.env.HC_TERMINAL_ID;
+      try {
+        handlers.get("session_start")?.({}, ctx);
+      } catch (error) {
+        // The launcher's readiness pipe on fd 3 is absent under the test runner; the namer starts first.
+        assert.equal((error as NodeJS.ErrnoException).syscall, "write");
+      } finally {
+        if (saved === undefined) delete process.env.HC_TERMINAL_ID;
+        else process.env.HC_TERMINAL_ID = saved;
+      }
+    },
+  };
+}
+
+const ticks = async (count = 20) => {
+  for (let i = 0; i < count; i++)
+    await new Promise((resolve) => setImmediate(resolve));
+};
+
+test("the orchestrator adapter names its space from settled turns without waiting for the model", async () => {
+  const a = loadNamingAdapter("orchestrator", "t1");
+  a.start();
+  assert.deepEqual(
+    a.handlers.get("input")?.(
+      { text: "Fix the sidebar so Esc closes it" },
+      a.ctx,
+    ),
+    { action: "continue" },
+  );
+  assert.equal(a.handlers.has("agent_end"), false);
+  // The settled handler returns at once; the attempt runs after it.
+  assert.equal(
+    a.handlers.get("agent_settled")?.({ aborted: false }, a.ctx),
+    undefined,
+  );
+  await ticks();
+  assert.equal(a.completions.length, 1);
+  const [model, context, options] = a.completions[0] as [
+    unknown,
+    { messages: { content: string }[] },
+    { maxTokens: number },
+  ];
+  assert.equal(model, a.ctx.model);
+  assert.match(
+    context.messages[0].content,
+    /Fix the sidebar so Esc closes it/u,
+  );
+  assert.equal(options.maxTokens, 64);
+  assert.ok(!a.execs.some(([command]) => command === "herdr-app"));
+  a.release();
+  await ticks();
+  assert.deepEqual(a.execs, [
+    ["hc", "get", "t1", "--json"],
+    [
+      "herdr-app",
+      "do",
+      "space.rename",
+      "--id",
+      "s1",
+      "--name",
+      "Sidebar Esc fix",
+    ],
+  ]);
+  a.handlers.get("session_shutdown")?.({}, a.ctx);
+});
+
+test("a second session_start on one adapter gets a fresh namer whose counts and prompts do not carry over", async () => {
+  const a = loadNamingAdapter("orchestrator", "t1");
+  a.start();
+  a.handlers.get("input")?.(
+    { text: "Fix the sidebar so Esc closes it" },
+    a.ctx,
+  );
+  a.handlers.get("agent_settled")?.({ aborted: false }, a.ctx);
+  await ticks();
+  a.release();
+  await ticks();
+  assert.equal(a.completions.length, 1);
+  // Pi /new and /resume shut the session down and start it again on the same adapter.
+  a.handlers.get("session_shutdown")?.({}, a.ctx);
+  a.start();
+  a.handlers.get("input")?.({ text: "Add retry to the uploader" }, a.ctx);
+  a.handlers.get("agent_settled")?.({ aborted: false }, a.ctx);
+  await ticks();
+  // Prompt 2 of the old window would not be due; the fresh namer attempts at its first counted prompt.
+  assert.equal(a.completions.length, 2);
+  const [, context] = a.completions[1] as [
+    unknown,
+    { messages: { content: string }[] },
+  ];
+  assert.match(context.messages[0].content, /Add retry to the uploader/u);
+  assert.doesNotMatch(context.messages[0].content, /Fix the sidebar/u);
+  a.release();
+  await ticks();
+  assert.equal(
+    a.execs.filter(([command]) => command === "herdr-app").length,
+    2,
+  );
+  a.handlers.get("session_shutdown")?.({}, a.ctx);
+});
+
+test("the orchestrator adapter skips the call when the session model drifted from its fixed route", async () => {
+  const a = loadNamingAdapter("orchestrator", "t1");
+  a.start();
+  a.handlers.get("input")?.({ text: "Fix the sidebar" }, a.ctx);
+  a.handlers.get("agent_settled")?.(
+    { aborted: false },
+    { ...a.ctx, model: { provider: "claude-bridge", id: "claude-fable-5-2" } },
+  );
+  await ticks();
+  assert.equal(a.completions.length, 0);
+  assert.deepEqual(a.execs, [["hc", "get", "t1", "--json"]]);
+});
+
+test("no other managed role, and no orchestrator without HC_TERMINAL_ID, registers space naming", async () => {
+  for (const terminal of [undefined, "", "   "]) {
+    const a = loadNamingAdapter("orchestrator", terminal);
+    for (const name of ["input", "agent_end", "agent_settled"])
+      assert.equal(a.handlers.has(name), false, `${terminal}: ${name}`);
+  }
+  for (const role of Object.keys(roleModels).filter(
+    (role) => role !== "orchestrator",
+  )) {
+    const a = loadNamingAdapter(role, "t1");
+    a.handlers.get("input")?.({ text: "Fix the sidebar" }, a.ctx);
+    a.handlers.get("agent_settled")?.({ aborted: false }, a.ctx);
+    await ticks();
+    assert.deepEqual(a.completions, [], role);
+    assert.ok(
+      !a.execs.some(([command]) => command === "herdr-app"),
+      `${role} must not rename the space`,
+    );
   }
 });

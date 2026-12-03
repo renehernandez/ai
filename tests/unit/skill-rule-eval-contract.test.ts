@@ -370,7 +370,7 @@ test("GREEN skill-rule-evals: Pi reuses the managed handoff and review skills", 
     (entry) => entry.path.join(".") === "packages",
   )?.value;
   assert.ok(
-    read("hooks/pi/launch.ts").includes(
+    read("hooks/pi/provider-route.ts").includes(
       `const claudeBridgePackage = "${piPackage}";`,
     ),
     "managed Pi settings and the launcher must pin the same bridge",
@@ -624,7 +624,7 @@ test("GREEN skill-rule-evals: Pi settings, the launcher, and docs name one Claud
     /^npm:pi-claude-bridge@(\d+\.\d+\.\d+)$/.exec(piPackage) ?? [];
   assert.ok(version, "Pi settings pin an exact bridge version");
   assert.ok(
-    read("hooks/pi/launch.ts").includes(
+    read("hooks/pi/provider-route.ts").includes(
       `const claudeBridgePackage = "${piPackage}";`,
     ),
     "the launcher loads the same bridge pin",
@@ -1057,6 +1057,26 @@ test("GREEN skill-rule-evals: both profiles install the startup rule that names 
   assert.match(startup, /herdr-app do space\.rename/);
   // Managed workers carry no herdr.* label (workflow.ts runArgs); their `parent` keeps them from renaming the space.
   assert.match(startup, /has a `parent`, it is a sub-agent or worker/);
+  // Within managed Pi only the orchestrator renames; unmanaged top-level sessions keep the manual step.
+  assert.match(
+    startup,
+    /automatically for the `orchestrator` role only[\s\S]*No\s+managed role, the orchestrator included, runs the rename itself/,
+  );
+  assert.match(
+    startup,
+    /\*\*Unmanaged top-level sessions\*\* \(Codex, Claude Code, and plain Pi/,
+  );
+  const boundary = read(
+    "skills/herdr-orchestration/references/workflow.md",
+  ).replace(/\s+/g, " ");
+  assert.match(
+    boundary,
+    /Every managed role, the orchestrator included, stays denied `herdr-app do space\.rename` and every other `herdr-app do` form\./,
+  );
+  assert.doesNotMatch(
+    boundary,
+    /for the `orchestrator` role only, `do space\.rename`/,
+  );
   const stagedConfig = JSON.parse(read("ax.config.json")) as typeof axConfig;
   for (const profile of ["personal", "work"] as const) {
     assert.ok(
@@ -1893,12 +1913,14 @@ test("GREEN skill-rule-evals: session handoff, worker handoff, and orchestration
     read("skills/herdr-orchestration/scripts/watch.ts"),
     /Mirrors hooks\/pi\/wake\.ts[^\n]*tests\/unit\/herdr-contract\.test\.ts holds them in parity/,
   );
-  // The runner skill owns the session-variable list; the launcher imports it instead of keeping its own.
+  // The runner skill owns the session-variable list; the launcher's provider-route owner imports it instead of keeping its own.
   assert.match(
-    read("hooks/pi/launch.ts"),
+    read("hooks/pi/provider-route.ts"),
     /import \{ withoutSessionEnvironment \} from "\.\.\/\.\.\/skills\/herdr-orchestration\/scripts\/session-environment\.ts"/,
   );
-  assert.doesNotMatch(read("hooks/pi/launch.ts"), /"(?:PASEO|PI_SESSION)_"/);
+  assert.match(read("hooks/pi/launch.ts"), /from "\.\/provider-route\.ts"/);
+  for (const path of ["hooks/pi/launch.ts", "hooks/pi/provider-route.ts"])
+    assert.doesNotMatch(read(path), /"(?:PASEO|PI_SESSION)_"/);
   assert.doesNotMatch(workflow, /PASEO_AGENT_ID|workspace archive/);
   assert.doesNotMatch(workflow, /must therefore live outside the workflow/);
   assert.match(workflow, /with `worker-handoff`/);
