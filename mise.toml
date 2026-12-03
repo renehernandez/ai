@@ -1,7 +1,6 @@
 [tools]
 node = "26.3.0"
 pnpm = "12.16.1"
-"npm:lefthook" = "2.1.6"
 
 [env]
 # Pin gh to the account named in this clone's local git config:
@@ -21,9 +20,9 @@ GH_TOKEN = "{{ exec(command='u=$(git config --get credential.https://github.com.
 description = "Install dependencies and configure git hooks"
 run = [
   "pnpm install --frozen-lockfile",
-  "lefthook install",
+  "pnpm exec vp config",
 ]
 
 [tasks.pre-commit]
-description = "Run Lefthook pre-commit commands"
-run = "lefthook run pre-commit"
+description = "Run the Vite+ pre-commit hook"
+run = ".vite-hooks/pre-commit"

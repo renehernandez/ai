@@ -1824,9 +1824,11 @@ test("skill tool capabilities preserve lifecycle and specialist authority", () =
 
 test("live model evals remain outside the native pre-commit hook", () => {
   assert.doesNotMatch(
-    readFileSync("lefthook.yml", "utf8"),
+    readFileSync(".vite-hooks/pre-commit", "utf8"),
     /eval:skills-rules/,
   );
+  const viteConfig = readFileSync("vite.config.ts", "utf8");
+  assert.doesNotMatch(viteConfig, /eval:skills-rules/);
 });
 
 test("final readiness requires one current successful Codex and Claude lane", () => {

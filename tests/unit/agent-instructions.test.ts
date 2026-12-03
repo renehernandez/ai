@@ -801,15 +801,20 @@ test("CI and hook automation uses behavior-specific names", () => {
   const portableAgents = readFileSync("instructions/AGENTS.md", "utf-8");
   const localRules = readFileSync("rules/project-local.md", "utf-8");
   const mise = readFileSync("mise.toml", "utf-8");
-  const lefthook = readFileSync("lefthook.yml", "utf-8");
+  const hook = readFileSync(".vite-hooks/pre-commit", "utf-8");
 
   for (const text of [repoAgents, portableAgents]) {
     assert.match(text, /generic `check` terminology/);
     assert.match(text, /`lint`, `format`, `typecheck`, `unit-test`/);
+    assert.match(text, /native commands? such as `vp check`/i);
+    assert.doesNotMatch(text, /biome/i);
   }
   assert.match(localRules, /`mise run pre-commit`/);
   assert.match(mise, /\[tasks\.pre-commit\]/);
-  assert.match(lefthook, /biome-lint-format/);
+  assert.match(hook, /^pnpm exec vp staged$/m);
+  const hooksReadme = readFileSync("hooks/README.md", "utf-8");
+  assert.match(hooksReadme, /^- `node_modules\/\.bin\/oxlint`$/m);
+  assert.doesNotMatch(hooksReadme, /biome/i);
 });
 
 test("hook discovery uses the snapshot-managed portable runtime path", () => {

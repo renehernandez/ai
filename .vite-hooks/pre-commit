@@ -1,0 +1,7 @@
+#!/usr/bin/env sh
+set -e
+
+pnpm exec vp staged
+pnpm charter:validate
+pnpm skills:validate
+env -u GIT_INDEX_FILE pnpm test

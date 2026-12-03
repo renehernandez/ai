@@ -3194,7 +3194,7 @@ async function watcherRun(
     );
   // Advances the clock in one-second steps, as the watcher process does.
   const advance = async (ms: number) => {
-    for (const end = clock + ms; clock < end; ) {
+    for (const end = clock + ms; clock < end;) {
       clock += 1000;
       const ended = await watcher.step();
       if (ended) return ended;
@@ -3384,7 +3384,7 @@ test("RED pi-workflow: while the event stream is down the watcher polls watched 
     },
   );
   const advance = async (ms: number) => {
-    for (const end = clock + ms; clock < end; ) {
+    for (const end = clock + ms; clock < end;) {
       clock += 1000;
       await polled.step();
     }

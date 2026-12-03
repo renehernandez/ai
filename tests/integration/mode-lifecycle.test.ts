@@ -217,16 +217,15 @@ test("GREEN Plan fixtures select one artifact semantically", () => {
 });
 
 test("REFACTOR route closes atomic-plan and implicit-merge loopholes", () => {
-  const scenarios =
-    fixture<
-      Array<{
-        id: string;
-        contract?: PlanContract;
-        request?: string;
-        expectedArtifact?: string;
-        expected?: ReturnType<typeof terminalAuthority>;
-      }>
-    >("refactor");
+  const scenarios = fixture<
+    Array<{
+      id: string;
+      contract?: PlanContract;
+      request?: string;
+      expectedArtifact?: string;
+      expected?: ReturnType<typeof terminalAuthority>;
+    }>
+  >("refactor");
 
   const route = scenarios.find(
     ({ id }) => id === "explicit-atomic-cannot-hide-migration",
@@ -321,14 +320,13 @@ test("Execute enforces one writer and preserves total Git order", () => {
 });
 
 test("Execute gates POC expansion without turning the architecture checkpoint into renewed permission", () => {
-  const scenarios =
-    fixture<
-      Array<{
-        id: string;
-        checkpoint: PocArchitectureCheckpoint;
-        expected: "pass" | string;
-      }>
-    >("reuse-first");
+  const scenarios = fixture<
+    Array<{
+      id: string;
+      checkpoint: PocArchitectureCheckpoint;
+      expected: "pass" | string;
+    }>
+  >("reuse-first");
 
   for (const scenario of scenarios) {
     const run = () =>

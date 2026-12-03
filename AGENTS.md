@@ -74,7 +74,7 @@ scoped terminal actions.
 - Across all projects, do not use generic `check` terminology for CI jobs,
   task-runner entries, automation-backed package scripts, or pre-commit hook
   entries. Use behavior-specific names such as `lint`, `format`, `typecheck`, `unit-test`, `integration-test`, `e2e-test`, `build`, `schema-validate`, or
-  `drift-validate`. Native commands such as `biome check` remain valid behind a
+  `drift-validate`. Native commands such as `vp check` remain valid behind a
   purpose-specific job, hook, task, or script name.
 - After changing shared skill, agent, instruction, or rule sources, run
   `writing-skills` against the changed agent behavior before committing.

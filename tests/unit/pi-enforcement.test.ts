@@ -979,7 +979,7 @@ test("the orchestrator and its planner alias cannot change dependencies, but kee
       );
   for (const command of [
     "pnpm run test:unit",
-    "pnpm exec biome check .",
+    "pnpm exec vp check .",
     "pnpm dlx cowsay hi",
     "npm run build",
     "npx tsc --noEmit",

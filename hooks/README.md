@@ -87,7 +87,7 @@ This `PreToolUse` guard denies shell commands that execute binaries inside
 Blocked examples include:
 
 - `./node_modules/.bin/vite build`
-- `node_modules/.bin/biome check`
+- `node_modules/.bin/oxlint`
 - `/path/to/project/node_modules/.bin/tsx script.ts`
 
 Inspect metadata or help from the synchronized runtime:

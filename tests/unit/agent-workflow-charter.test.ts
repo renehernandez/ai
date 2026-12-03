@@ -17,6 +17,7 @@ import {
   validateCharterRepository,
 } from "../../scripts/charter-validate.ts";
 import {
+  canonicalOwnerFor,
   isPotentialBehaviorSurface,
   validateBehaviorContractCoverage,
 } from "../../scripts/charter-validator-contracts.ts";
@@ -110,14 +111,67 @@ test("every profile's managed Pi route table and the side session's search confi
   }
 });
 
+test("hook entrypoint paths share one classification across every charter consumer", () => {
+  for (const path of [
+    ".vite-hooks/pre-commit",
+    "vite.config.ts",
+    "mise.toml",
+  ]) {
+    assert.equal(isPotentialBehaviorSurface(path), true, path);
+    assert.equal(
+      canonicalOwnerFor(path),
+      "rules/testing-and-verification.md",
+      path,
+    );
+    const errors: string[] = [];
+    const changes = [{ path, content: "", additions: "" }];
+    validateBehaviorContractCoverage(changes, changes, errors);
+    assert.deepEqual(errors, [
+      `${path}: contract hook-entrypoint requires staged executable RED and GREEN scenarios in tests/unit/agent-workflow-charter.test.ts`,
+    ]);
+  }
+  assert.equal(isPotentialBehaviorSurface("lefthook.yml"), false);
+  assert.equal(canonicalOwnerFor("lefthook.yml"), undefined);
+});
+
 test("GREEN canonical-ownership: the charter validation gate runs from the native behavior hook", () => {
   const packageJson = JSON.parse(read("package.json")) as {
     scripts: Record<string, string>;
   };
-  const hook = read("lefthook.yml");
+  const hook = read(".vite-hooks/pre-commit");
+  const mise = read("mise.toml");
   const validator = read("scripts/charter-validate.ts");
   const contracts = read("scripts/charter-validator-contracts.ts");
 
+  for (const lifecycle of ["preinstall", "install", "postinstall", "prepare"]) {
+    assert.equal(
+      packageJson.scripts[lifecycle],
+      undefined,
+      `${lifecycle} must not install hooks; mise run setup owns that`,
+    );
+  }
+  assert.equal(
+    hook,
+    "#!/usr/bin/env sh\nset -e\n\npnpm exec vp staged\npnpm charter:validate\npnpm skills:validate\nenv -u GIT_INDEX_FILE pnpm test\n",
+  );
+  assert.match(
+    mise,
+    /^\[tasks\.setup\]\ndescription = "[^"\n]*"\nrun = \[\n {2}"pnpm install --frozen-lockfile",\n {2}"pnpm exec vp config",\n\]$/m,
+  );
+  assert.match(
+    mise,
+    /^\[tasks\.pre-commit\]\ndescription = "[^"\n]*"\nrun = "\.vite-hooks\/pre-commit"$/m,
+  );
+  assert.doesNotMatch(mise, /lefthook/i);
+  assert.equal(packageJson.scripts["lint-format"], "vp check");
+  assert.equal(packageJson.scripts["lint-format:write"], "vp check --fix");
+  const viteConfig = read("vite.config.ts");
+  assert.match(
+    viteConfig,
+    /staged: \{\n {4}"\*": "vp check --no-error-on-unmatched-pattern",\n {2}\},/,
+  );
+  assert.match(viteConfig, /ignorePatterns: \["\.ax\/"\],/);
+  assert.doesNotMatch(read("package.json"), /biome/i);
   assert.equal(
     packageJson.scripts["charter:validate"],
     "tsx scripts/charter-validate.ts",
@@ -134,8 +188,6 @@ test("GREEN canonical-ownership: the charter validation gate runs from the nativ
     packageJson.scripts["eval:skills-rules"],
     "vitest --config vitest.evals.config.ts run",
   );
-  assert.match(hook, /charter-validate:\s*\n\s+run: pnpm charter:validate/);
-  assert.match(hook, /tests:\s*\n\s+run: env -u GIT_INDEX_FILE pnpm test/);
   assert.match(
     packageJson.scripts.test,
     /--test --test-concurrency=4 tests\/unit\/\*\.test\.ts tests\/integration\/\*\.test\.ts$/,

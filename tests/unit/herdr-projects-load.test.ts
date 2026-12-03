@@ -1337,42 +1337,46 @@ function members(source: string, name: string): Set<string> {
   return names;
 }
 
-test("every allowed name is on Herdr's documented surface", {
-  skip: haveTypes ? false : `no Herdr type files in ${TYPES}`,
-}, () => {
-  const herdrTypes = readFileSync(join(TYPES, "herdr.d.ts"), "utf8");
-  const kit = readFileSync(join(TYPES, "gpui-kit.d.ts"), "utf8");
-  const exported = new Set(
-    [...herdrTypes.matchAll(/^export function (\w+)/gm)].map((m) => m[1]),
-  );
-  assert.deepEqual(
-    HERDR_EXPORTS.filter((n) => !exported.has(n)),
-    [],
-  );
-  for (const n of GPUI_KIT_EXPORTS)
-    assert.match(
-      kit,
-      new RegExp(`export (?:abstract class|function|const) ${n}\\b`),
-      `gpui-kit ${n}`,
+test(
+  "every allowed name is on Herdr's documented surface",
+  {
+    skip: haveTypes ? false : `no Herdr type files in ${TYPES}`,
+  },
+  () => {
+    const herdrTypes = readFileSync(join(TYPES, "herdr.d.ts"), "utf8");
+    const kit = readFileSync(join(TYPES, "gpui-kit.d.ts"), "utf8");
+    const exported = new Set(
+      [...herdrTypes.matchAll(/^export function (\w+)/gm)].map((m) => m[1]),
     );
-  const base = kit.slice(kit.indexOf('declare module "gpui-base"'));
-  for (const n of GPUI_BASE_EXPORTS)
-    assert.match(
-      base,
-      new RegExp(`export (?:function|const) ${n}\\b`),
-      `gpui-base ${n}`,
-    );
-  const element = members(kit, "NativeElement");
-  assert.deepEqual(
-    ELEMENT_METHODS.filter((n) => !element.has(n)),
-    [],
-  );
-  for (const [name, names] of Object.entries(MEMBERS)) {
-    const declared = members(kit, name);
     assert.deepEqual(
-      names.filter((n) => !declared.has(n)),
+      HERDR_EXPORTS.filter((n) => !exported.has(n)),
       [],
-      name,
     );
-  }
-});
+    for (const n of GPUI_KIT_EXPORTS)
+      assert.match(
+        kit,
+        new RegExp(`export (?:abstract class|function|const) ${n}\\b`),
+        `gpui-kit ${n}`,
+      );
+    const base = kit.slice(kit.indexOf('declare module "gpui-base"'));
+    for (const n of GPUI_BASE_EXPORTS)
+      assert.match(
+        base,
+        new RegExp(`export (?:function|const) ${n}\\b`),
+        `gpui-base ${n}`,
+      );
+    const element = members(kit, "NativeElement");
+    assert.deepEqual(
+      ELEMENT_METHODS.filter((n) => !element.has(n)),
+      [],
+    );
+    for (const [name, names] of Object.entries(MEMBERS)) {
+      const declared = members(kit, name);
+      assert.deepEqual(
+        names.filter((n) => !declared.has(n)),
+        [],
+        name,
+      );
+    }
+  },
+);
