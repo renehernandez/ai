@@ -24,9 +24,9 @@ import {
   updateJsonDocument,
   valueAtPath,
 } from "./json-config.ts";
+import { effectiveProfile } from "./profile-state.ts";
 import {
   type AxRuntimeConfig,
-  effectiveProfile,
   profileInitializationFinding,
   sourceIsVerifiedForLiveMutation,
 } from "./runtime-sync.ts";

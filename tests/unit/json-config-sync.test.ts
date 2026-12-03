@@ -16,6 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
+import * as launch from "../../hooks/pi/launch.ts";
 import {
   applyPreparedManagedConfigs,
   herdrAppPathAllowed,
@@ -25,7 +26,9 @@ import {
   syncManagedConfigs,
   validateManagedConfigs,
 } from "../../scripts/ax/config-sync.ts";
+import * as piRoutes from "../../scripts/ax/pi-routes.ts";
 import { selectedProfilePayload } from "../../scripts/ax/profile-state.ts";
+import * as runtimeSync from "../../scripts/ax/runtime-sync.ts";
 
 function fixture(t: TestContext): ReturnType<typeof options> {
   const root = mkdtempSync(join(tmpdir(), "ax-json-config-"));
@@ -299,6 +302,16 @@ test("RED pi-config: malformed family assignments leave the generated templates 
     /Invalid Pi family assignment: orchestrator/,
   );
   assert.equal(readFileSync(path, "utf8"), before);
+  // Roles and evals share one family lookup, so an unmapped family fails the same way here.
+  writeFileSync(
+    join(input.sourceRoot, "hooks/pi/routes/roles.json"),
+    '{"orchestrator":{"label":"Orchestrator","routes":["nofamily:medium"]}}',
+  );
+  assert.throws(
+    () => syncManagedConfigs(input),
+    /Invalid Pi model mapping: personal\/nofamily/,
+  );
+  assert.equal(readFileSync(path, "utf8"), before);
 });
 
 function profileOptions(t: TestContext, profile?: string) {
@@ -365,6 +378,25 @@ test("RED pi-config: profile configs need a selected profile and one owner per t
   assert.deepEqual(inspectManagedConfigs(unselected).findings, [
     "runtime_profile_uninitialized: run ax sync --profile <name>. Available profiles: personal, work",
   ]);
+  // effectiveProfile and runtime selection share one profile validator and its message.
+  // Each moved helper has one owner: no former module re-exports it.
+  assert.equal(Object.hasOwn(runtimeSync, "effectiveProfile"), false);
+  assert.equal(Object.hasOwn(piRoutes, "resolvePiFamily"), false);
+  for (const moved of ["parseRoute", "providerPackage", "launchEnvironment"])
+    assert.equal(Object.hasOwn(launch, moved), false, moved);
+  const unknown = profileOptions(t, "nope");
+  assert.throws(
+    () => syncManagedConfigs(unknown),
+    /^Error: selected_profile_unknown: 'nope'\. Available profiles: personal, work$/,
+  );
+  assert.equal(existsSync(join(unknown.home, ".pi")), false);
+  // Inherited object names are never profiles.
+  const inherited = profileOptions(t, "constructor");
+  assert.throws(
+    () => syncManagedConfigs(inherited),
+    /^Error: selected_profile_unknown: 'constructor'\. Available profiles: personal, work$/,
+  );
+  assert.equal(existsSync(join(inherited.home, ".pi")), false);
 
   const duplicate = profileOptions(t, "personal");
   duplicate.config.runtime.configs = {

@@ -81,6 +81,8 @@ test("Pi config changes require their transaction behavior scenarios", () => {
   for (const path of [
     "scripts/ax/config-sync.ts",
     "scripts/ax/herdr-templates.ts",
+    "scripts/ax/pi-families.ts",
+    "scripts/ax/profile-state.ts",
   ]) {
     const errors: string[] = [];
     const changes = [{ path, content: "", additions: "" }];

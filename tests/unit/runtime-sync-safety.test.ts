@@ -160,6 +160,13 @@ test("runtime profile selection is explicit and locally persisted", () => {
       () => syncRuntime({ ...input, profile: "missing" }),
       /selected_profile_unknown.*missing.*personal/,
     );
+    // Inherited object names are never profiles.
+    for (const profile of ["constructor", "toString"])
+      assert.throws(
+        () => syncRuntime({ ...input, profile }),
+        /selected_profile_unknown/,
+        profile,
+      );
 
     const first = syncRuntime({ ...input, profile: "personal" });
     assert.equal(first.selectedProfile, "personal");

@@ -11,7 +11,6 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import {
   basename,
   dirname,
@@ -35,6 +34,10 @@ import {
 } from "./hook-registration.ts";
 import { resolvePiRoutes } from "./pi-routes.ts";
 import {
+  availableProfiles,
+  defaultRuntimeRoot,
+  effectiveHome,
+  knownProfile,
   readSelectedProfile,
   selectedProfilePath,
   selectedProfilePayload,
@@ -848,18 +851,6 @@ function runtimeTransactionOperations(input: {
   return operations;
 }
 
-// The profile a run applies: the requested one, else the persisted selection.
-export function effectiveProfile(
-  config: AxRuntimeConfig,
-  runtimeRoot?: string,
-  requestedProfile?: string,
-): string | undefined {
-  const name =
-    requestedProfile ??
-    readSelectedProfile(runtimePaths(runtimeRoot).runtimeRoot)?.selectedProfile;
-  return name ? selectionForProfile(config, name).selectedProfile : undefined;
-}
-
 function persistedRuntimeSelection(
   config: AxRuntimeConfig,
   paths: RuntimePaths,
@@ -889,19 +880,10 @@ function selectionForProfile(
   config: AxRuntimeConfig,
   selectedProfile: string,
 ): RuntimeSelection {
-  if (!config.profiles[selectedProfile]) {
-    throw new Error(
-      `selected_profile_unknown: '${selectedProfile}'. Available profiles: ${availableProfiles(config).join(", ")}`,
-    );
-  }
   return {
-    selectedProfile,
+    selectedProfile: knownProfile(config, selectedProfile),
     installedProfiles: [selectedProfile],
   };
-}
-
-function availableProfiles(config: AxRuntimeConfig): string[] {
-  return Object.keys(config.profiles).sort();
 }
 
 export function profileInitializationFinding(config: AxRuntimeConfig): string {
@@ -1715,14 +1697,6 @@ function expandPath(path: string, sourceRoot: string): string {
     return join(effectiveHome(), path.slice(2));
   }
   return isAbsolute(path) ? resolve(path) : resolve(sourceRoot, path);
-}
-
-function effectiveHome(): string {
-  return resolve(process.env.HOME || homedir());
-}
-
-function defaultRuntimeRoot(): string {
-  return join(effectiveHome(), ".agents", "runtime");
 }
 
 function instructionSourcePath(path: InstructionPathConfig): string {

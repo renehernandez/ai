@@ -1,5 +1,4 @@
 import { readFileSync, writeSync } from "node:fs";
-import { sideQuestionVariable } from "./launch.ts";
 import {
   allowedTools,
   parseContract,
@@ -7,19 +6,34 @@ import {
   toolDenial,
   usesMcp,
 } from "./policy.ts";
+import { sideQuestionVariable } from "./provider-route.ts";
 import { registerSide, type SidePi } from "./side.ts";
+import { createSpaceNamer, type NameContext } from "./space-name.ts";
 import { startWake, wakeDirectory, wakeRoot } from "./wake.ts";
 
+type Model = { provider: string; id: string };
 type Context = {
   cwd: string;
-  model?: { provider: string; id: string };
+  model?: Model;
   isIdle?(): boolean;
+  modelRegistry: {
+    complete(
+      model: Model,
+      context: NameContext,
+      options: { maxTokens: number; signal: AbortSignal },
+    ): Promise<{
+      content?: { type: string; text?: string }[];
+      stopReason?: string;
+    }>;
+  };
 };
 type Event = {
   toolName: string;
   input: Record<string, unknown>;
   command: string;
   systemPromptOptions?: { sections: Record<string, string> };
+  text: string;
+  aborted: boolean;
 };
 type Pi = {
   on(name: string, handler: (event: Event, ctx: Context) => unknown): void;
@@ -68,8 +82,37 @@ export default function enforcement(pi: Pi): void {
   // Pi's /reload constructs this adapter again in the same process; the question belongs to the first.
   delete process.env[sideQuestionVariable];
   let wake: ReturnType<typeof startWake> | undefined;
+  // Only the orchestrator names its Herdr space, through this runtime-owned exec rather than an agent tool call.
+  const spaceTerminal = process.env.HC_TERMINAL_ID?.trim();
+  const naming = contract.role === "orchestrator" && spaceTerminal;
+  // Each session_start (Pi /new or /resume included) gets a fresh namer with fresh counts.
+  let namer: ReturnType<typeof createSpaceNamer<Model>> | undefined;
+  if (naming) {
+    pi.on("input", (event) => {
+      namer?.input(event.text);
+      return { action: "continue" };
+    });
+    // Pi defers work requested here until every settled handler returns, so the attempt is not awaited.
+    pi.on("agent_settled", (event, ctx) => {
+      void namer?.settled({
+        aborted: event.aborted,
+        model: ctx.model,
+        complete: (model, context, options) =>
+          ctx.modelRegistry.complete(model, context, options),
+      });
+    });
+  }
   pi.on("session_start", (_event, ctx) => {
     verify(ctx);
+    if (naming) {
+      namer?.shutdown();
+      namer = createSpaceNamer<Model>({
+        terminal: naming,
+        exec: (command, args, options) => pi.exec(command, args, options),
+        guard: (model) => runtimeDenial(contract, model, pi.getThinkingLevel()),
+        deadline: (ms) => AbortSignal.timeout(ms),
+      });
+    }
     const terminal = process.env.HC_TERMINAL_ID?.trim();
     if (ticked(contract.role) && terminal) {
       wake?.close();
@@ -113,6 +156,8 @@ export default function enforcement(pi: Pi): void {
   pi.on("session_shutdown", () => {
     wake?.close();
     wake = undefined;
+    namer?.shutdown();
+    namer = undefined;
   });
   pi.on("before_provider_request", (_event, ctx) => verify(ctx));
   pi.on("tool_call", (event, ctx) => {

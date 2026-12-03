@@ -5,7 +5,6 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { withoutSessionEnvironment } from "../../skills/herdr-orchestration/scripts/session-environment.ts";
 import {
   allowedTools,
   type Contract,
@@ -13,10 +12,18 @@ import {
   roles,
   usesMcp,
 } from "./policy.ts";
+import {
+  launchEnvironment,
+  parseRoute,
+  providerPackage,
+  type Route,
+  type RouteTable,
+  routeSpec,
+  sideQuestionVariable,
+} from "./provider-route.ts";
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const mcpPackage = "npm:pi-mcp-adapter@7.0.0";
-const claudeBridgePackage = "npm:pi-claude-bridge@0.13.0";
 // Only the side role loads web search.
 const webSearchPackage = "npm:pi-web-search@1.7.0";
 // Only the sessions a person talks to load the copy commands.
@@ -29,13 +36,8 @@ function isCopyMessageSpec(value: string): boolean {
   const spec = value.slice("npm:".length).trim();
   return /^pi-copy-message(@.+)?$/u.test(spec);
 }
-function providerPackage(provider: string): string | undefined {
-  return provider === "claude-bridge" ? claudeBridgePackage : undefined;
-}
 // The side session's search backend; the package re-reads it on every search.
 const webSearchConfig = join(directory, "web-search.json");
-// A side question travels as base64 in argv and reaches the adapter, never a shell, as this variable.
-export const sideQuestionVariable = "AX_PI_SIDE_QUESTION";
 const sideQuestionFlag = "--side-question";
 
 export function encodeSideQuestion(question: string): string {
@@ -52,30 +54,6 @@ export function decodeSideQuestion(encoded: string): string {
     throw new Error("Invalid side question");
   return question;
 }
-const alternateBillingEnvironment = [
-  "ANTHROPIC_API_KEY",
-  "ANTHROPIC_AUTH_TOKEN",
-  "ANTHROPIC_OAUTH_TOKEN",
-  "ANTHROPIC_BASE_URL",
-  "CLAUDE_CODE_USE_BEDROCK",
-  "CLAUDE_CODE_USE_VERTEX",
-  "CLAUDE_CODE_USE_FOUNDRY",
-];
-
-export function launchEnvironment(
-  provider: string,
-  source: NodeJS.ProcessEnv = process.env,
-): NodeJS.ProcessEnv {
-  // A dirty herdr-core holder can carry another session's variables; prepare sets this launch's own.
-  const env = withoutSessionEnvironment(source);
-  delete env[sideQuestionVariable];
-  if (provider === "claude-bridge")
-    for (const name of alternateBillingEnvironment) delete env[name];
-  return env;
-}
-
-type Route = { provider: string; model: string; thinking: string };
-export type RouteTable = Record<string, { label: string; routes: string[] }>;
 
 export function packagesForRoutes(table: RouteTable): string[] {
   const packages = Object.values(table)
@@ -107,22 +85,6 @@ export function validateRoutes(table: RouteTable): RouteTable {
     entry.routes.forEach(parseRoute);
   }
   return table;
-}
-
-export function routeSpec(route: Route): string {
-  return `${route.provider}/${route.model}:${route.thinking}`;
-}
-
-export function parseRoute(spec: string): Route {
-  const slash = spec.indexOf("/");
-  const colon = spec.lastIndexOf(":");
-  if (slash <= 0 || colon <= slash + 1 || colon === spec.length - 1)
-    throw new Error(`Invalid managed route: ${spec}`);
-  return {
-    provider: spec.slice(0, slash),
-    model: spec.slice(slash + 1, colon),
-    thinking: spec.slice(colon + 1),
-  };
 }
 
 // Only the orchestrator lists `provider/model:thinking` routes, the first being the default, and may omit them to use the table's; every other role has one route.

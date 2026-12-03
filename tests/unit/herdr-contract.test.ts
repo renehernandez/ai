@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { launchArguments, parseRoute } from "../../hooks/pi/launch.ts";
+import { launchArguments } from "../../hooks/pi/launch.ts";
+import { parseRoute } from "../../hooks/pi/provider-route.ts";
 import {
   wakeDirectory as extensionWakeDirectory,
   wakeRoot as extensionWakeRoot,

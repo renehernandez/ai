@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { stableJson } from "./json-state.ts";
 
 const PROFILE_STATE_SCHEMA_VERSION = 1 as const;
@@ -64,4 +65,41 @@ export function selectedProfilePayload(selectedProfile: string): string {
     schemaVersion: PROFILE_STATE_SCHEMA_VERSION,
     selectedProfile,
   } satisfies SelectedProfileState);
+}
+
+export function effectiveHome(): string {
+  return resolve(process.env.HOME || homedir());
+}
+
+export function defaultRuntimeRoot(): string {
+  return join(effectiveHome(), ".agents", "runtime");
+}
+
+type ProfileConfig = { profiles: Record<string, unknown> };
+
+export function availableProfiles(config: ProfileConfig): string[] {
+  return Object.keys(config.profiles).sort();
+}
+
+// The one membership check for a named profile; returns the name it validated.
+export function knownProfile(config: ProfileConfig, name: string): string {
+  if (!Object.hasOwn(config.profiles, name)) {
+    throw new Error(
+      `selected_profile_unknown: '${name}'. Available profiles: ${availableProfiles(config).join(", ")}`,
+    );
+  }
+  return name;
+}
+
+// The profile a run applies: the requested one, else the persisted selection.
+export function effectiveProfile(
+  config: ProfileConfig,
+  runtimeRoot?: string,
+  requestedProfile?: string,
+): string | undefined {
+  const name =
+    requestedProfile ??
+    readSelectedProfile(resolve(runtimeRoot ?? defaultRuntimeRoot()))
+      ?.selectedProfile;
+  return name ? knownProfile(config, name) : undefined;
 }

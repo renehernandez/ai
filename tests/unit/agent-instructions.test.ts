@@ -237,6 +237,25 @@ test("agents name their Herdr space after the current work", () => {
   assert.match(startup, /work\s+changes direction/);
   assert.match(startup, /never pass\s+an empty name/i);
   assert.match(startup, /skip the step silently/i);
+  // Managed Pi: only the orchestrator renames, automatically and on a cadence.
+  assert.match(
+    startup,
+    /adapter names the space automatically for the `orchestrator` role\s+only/,
+  );
+  assert.match(
+    startup,
+    /after the first substantive prompt and then every 5 user prompts/,
+  );
+  assert.match(
+    startup,
+    /No\s+managed role, the orchestrator included, runs the rename itself: the\s+managed policy denies `herdr-app do space\.rename` to every role, so only the\s+orchestrator's adapter renames the space, and the `planner` alias,\s+implementers, reviewers, authors, consult planners, and `side` never do\./,
+  );
+  assert.doesNotMatch(startup, /rename the space by hand/);
+  // Unmanaged top-level sessions keep the manual step.
+  assert.match(
+    startup,
+    /\*\*Unmanaged top-level sessions\*\* \(Codex, Claude Code, and plain Pi in a\s+Herdr terminal without a `parent`\): name the space when a substantive task\s+starts and again whenever the work changes direction[\s\S]*The steps apply to these sessions only\./,
+  );
   assert.match(portableAgents, /Herdr space name/);
   assert.match(portableAgents, /session-startup\.md#herdr-space-name/);
 });
