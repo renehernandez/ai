@@ -212,7 +212,9 @@
             },
             { "path": ["retry", "enabled"], "value": false },
             { "path": ["retry", "provider", "maxRetries"], "value": 0 },
-            { "path": ["retry", "provider", "timeoutMs"], "value": 300000 }
+            { "path": ["retry", "provider", "timeoutMs"], "value": 300000 },
+            { "path": ["hideThinkingBlock"], "value": true },
+            { "path": ["quietStartup"], "value": "header" }
           ]
         },
         "piClaudeBridge": {
@@ -261,7 +263,9 @@
               "path": ["extensions"],
               "value": "~/.agents/hooks/pi/side.ts",
               "merge": "append-unique"
-            }
+            },
+            { "path": ["hideThinkingBlock"], "value": true },
+            { "path": ["quietStartup"], "value": "header" }
           ]
         }
       },

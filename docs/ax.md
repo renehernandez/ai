@@ -177,8 +177,10 @@ changes without replacing the original file.
 Only the `personal` profile manages the Claude bridge settings:
 `profiles.personal.configs` sets `~/.pi/agent/settings.json` and
 `~/.pi/agent/claude-bridge.json` for the Claude bridge on the Max plan. The
-`work` profile manages one Pi settings leaf, the plain-Pi `/side` entry in
-`extensions` (see [Side sessions](#side-sessions)). Both profiles manage only
+`work` profile manages three Pi settings leaves: the plain-Pi `/side` entry in
+`extensions` (see [Side sessions](#side-sessions)), `hideThinkingBlock`, and
+`quietStartup` (see [Pi display defaults](#pi-display-defaults)). Both
+profiles manage only
 one model leaf per GPT route model through global `runtime.configs.piModels`:
 the `contextWindow` of `gpt-6.2-sol`, `gpt-6.2-astra`, and `gpt-6.1-terra`
 under `providers.openai-codex.modelOverrides`. Each work workstation still
@@ -460,6 +462,30 @@ A worker that meets an unanswered question fails its launch after 60 seconds.
 
 Direct unmanaged `pi` launches outside Herdr do not acquire the managed
 wrapper's guarantees.
+
+### Pi display defaults
+
+Both profiles set two display leaves in `~/.pi/agent/settings.json`:
+
+| Managed leaf | Value | Effect |
+| --- | --- | --- |
+| `hideThinkingBlock` | `true` | Thinking blocks are hidden. Press `Ctrl+T` (`app.thinking.toggle`) to show them. |
+| `quietStartup` | `"header"` | The startup header keeps the Pi version and key hints. Pi hides the model scope line and the loaded-resource listing. |
+
+AX does not use `quietStartup: true`, because that also hides the key hints.
+
+These leaves are Pi's global defaults for sessions that use the default agent
+directory, so plain Pi sessions on the machine get them too. A session started
+with `PI_CODING_AGENT_DIR` pointing elsewhere reads that directory's settings
+instead. A trusted project's `.pi/settings.json` can override them.
+
+In a default-directory session, `Ctrl+T` changes the global preference, not
+only the current session. Later sessions start with the toggled value until the
+next `pnpm ax sync` sets `hideThinkingBlock` back to `true`.
+
+To roll back, merge the revert. Config sync never deletes a managed leaf, so
+the revert leaves both values in `~/.pi/agent/settings.json`. Remove or change
+them by hand or with `/settings`.
 
 ### Side sessions
 
