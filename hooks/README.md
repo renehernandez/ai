@@ -36,8 +36,11 @@ pnpm ax hooks validate
 ```
 
 Status and validate perform no network access and no mutation. They verify hook
-path presence, configured link targets, and every AX-owned Codex and Claude
-registration. Missing, duplicate, or stale owned registrations fail validation.
+path presence, configured link targets, and every Codex and Claude registration
+that `runtime.hooks.registrations` currently declares. Missing, duplicate, or
+stale entries of a declared registration fail validation. They ignore entries
+that an earlier sync left in the harness files for a registration that is no
+longer declared.
 Codex trust remains reported as unverified because only the app owns and can
 confirm its exact-definition trust hash. Status and validate do not compare hook
 file contents or establish remote-ref freshness; sync restores source content.
@@ -162,6 +165,13 @@ operating-system security boundary.
 Codex and Claude settings targets. Hook sync removes stale entries owned by the
 same hook identity, adds the desired entry once, and preserves unrelated hooks
 and settings. Do not hand-edit managed registration or managed hook links.
+
+Tracked `ax.config.json` declares no registration.
+Pi enforces `block-agent-force-push` and
+`block-delete-outside-cwd` in-process through `hooks/pi/policy.ts`. Entries an
+earlier sync wrote into `~/.claude/settings.json` and `~/.codex/hooks.json`
+remain in those files. Sync neither updates nor removes them, and status and
+validate do not inspect them.
 
 Codex trust hashes remain app-owned. After a merged-main live sync, review and
 trust a newly registered hook in Codex instead of editing `config.toml`.
