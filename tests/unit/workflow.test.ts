@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import test from "node:test";
+import { parseRoute } from "../../hooks/pi/provider-route.ts";
 import { resolvePiRoutes } from "../../scripts/ax/pi-routes.ts";
 import { read } from "../../scripts/charter-validator-reader.ts";
 import {
@@ -924,20 +925,18 @@ test("GREEN pi-workflow: init reads the installed route table of the selected pr
       const tracked = join(home, `${profile}.json`);
       await initialize(tracked, { cwd: home });
       const { routes } = JSON.parse(await readFile(tracked, "utf8"));
-      assert.equal(
-        routes.implementer.model,
-        profile === "work"
-          ? "global.anthropic.claude-opus-5-5"
-          : "claude-opus-5-5",
-      );
-      assert.equal(
-        routes["review-correctness"].model,
-        profile === "work"
-          ? "global.anthropic.claude-sonnet-5-5"
-          : "claude-sonnet-5-5",
-      );
-      assert.equal(routes["review-architecture"].model, "gpt-6.2-sol", profile);
-      assert.equal(routes["consult-primary"].model, "gpt-6.2-astra", profile);
+      const shipped = resolvePiRoutes(profile);
+      for (const role of [
+        "implementer",
+        "review-correctness",
+        "review-architecture",
+        "consult-primary",
+      ])
+        assert.equal(
+          routes[role].model,
+          parseRoute(shipped[role].routes[0]).model,
+          `${profile}/${role}`,
+        );
     }
   } finally {
     process.env.HOME = previousHome;
@@ -5537,10 +5536,7 @@ test("RED pi-workflow: init fails naming a missing planner route", async () => {
 });
 
 // A person's `/side` command starts the side role in a Herdr tab; the runner never launches or reviews it.
-const sideRoute = {
-  label: "Opus · Side",
-  routes: ["claude-bridge/claude-opus-5-5:medium"],
-};
+const sideRoute = resolvePiRoutes("personal").side;
 
 test("GREEN pi-workflow: a route table that lists the person-started side role leaves the runner's roles unchanged", async () => {
   const f = await fixture();

@@ -43,7 +43,7 @@ never gate progression; their MCP access is limited to research by instruction
 only.
 
 You never write the plan. Write an author brief and run `author`: a fresh
-`author-default` (Opus) writes it, or `author-deep` (Fable) when the user asks
+`author-default` writes it, or `author-deep` when the user asks
 for the deep author or the brief carries `migration`,
 `cross-component-contract`, or `rehearsal` risk flags. Every revision, including
 one folding in consult advice or a kept planning fix, goes to a fresh author,

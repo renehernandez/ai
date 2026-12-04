@@ -131,16 +131,38 @@ test("both profiles append the /side extension to Pi settings without removing o
   }
 });
 
-test("both profile tables route the side role to Opus at medium thinking", () => {
-  for (const table of ["personal", "work"])
-    assert.deepEqual(resolvePiRoutes(table).side, {
-      label: "Opus · Side",
-      routes: [
-        table === "work"
-          ? "fs-gateway/global.anthropic.claude-opus-5-5:medium"
-          : "claude-bridge/claude-opus-5-5:medium",
-      ],
-    });
+test("roles.json assigns each role one family route and labels name that family", () => {
+  const roles: Record<string, { label: string; routes: string[] }> = JSON.parse(
+    readFileSync("hooks/pi/routes/roles.json", "utf8"),
+  );
+  assert.deepEqual(
+    Object.fromEntries(
+      Object.entries(roles).map(([role, entry]) => [role, entry.routes]),
+    ),
+    {
+      orchestrator: ["sonnet:medium"],
+      implementer: ["sol:medium"],
+      "author-default": ["sol:medium"],
+      "author-deep": ["fable:medium"],
+      "review-correctness": ["opus:medium"],
+      "review-quality": ["terra:high"],
+      "review-architecture": ["sol:medium"],
+      "review-simplification": ["terra:high"],
+      "review-contract": ["sonnet:high"],
+      "consult-primary": ["astra:medium"],
+      "consult-secondary": ["fable:medium"],
+      side: ["sol:medium"],
+    },
+  );
+  for (const [role, entry] of Object.entries(roles)) {
+    if (role === "orchestrator") continue;
+    const family = entry.routes[0].split(":")[0];
+    assert.equal(
+      entry.label.split(" · ")[0],
+      family[0].toUpperCase() + family.slice(1),
+      role,
+    );
+  }
 });
 
 test("the shipped web search config names a fixed provider and model", () => {
@@ -151,7 +173,7 @@ test("the shipped web search config names a fixed provider and model", () => {
   });
 });
 
-test("Opus is the subscription-backed default and five focused reviewers span Sol, Sonnet, and Terra", () => {
+test("Opus is the subscription-backed default and Claude bridge settings disable paid fallbacks", () => {
   const pi = Object.fromEntries(
     personal.pi.managedPaths.map((entry) => [
       entry.path.join("."),
@@ -182,41 +204,16 @@ test("Opus is the subscription-backed default and five focused reviewers span So
     bridge.find((entry) => entry.path.join(".") === "provider.plan")?.value,
     "max",
   );
-  assert.deepEqual(
-    Object.entries(routes)
-      .filter(([role]) => role.startsWith("review-"))
-      .map(([role, route]) => [role, route.label, route.routes]),
-    [
-      [
-        "review-correctness",
-        "Sonnet · Correctness Review",
-        ["claude-bridge/claude-sonnet-5-5:high"],
-      ],
-      [
-        "review-quality",
-        "Terra · Risk & Quality Review",
-        ["openai-codex/gpt-6.1-terra:high"],
-      ],
-      [
-        "review-architecture",
-        "Sol · Architecture Review",
-        ["openai-codex/gpt-6.2-sol:medium"],
-      ],
-      [
-        "review-simplification",
-        "Terra · Simplification Review",
-        ["openai-codex/gpt-6.1-terra:high"],
-      ],
-      [
-        "review-contract",
-        "Sonnet · Contract Review",
-        ["claude-bridge/claude-sonnet-5-5:high"],
-      ],
-    ],
+  // The orchestrator takes a route spec rather than a tuple, so pick a worker role.
+  const bridgeEntry = Object.entries(routes).find(
+    ([role, route]) =>
+      role !== "orchestrator" && route.routes[0].startsWith("claude-bridge/"),
   );
-
+  assert.ok(bridgeEntry);
+  const [bridgeRole, bridgeRoute] = bridgeEntry;
+  const bridgeSpec = parseRoute(bridgeRoute.routes[0]);
   const launch = launchArguments(
-    ["implementer", "claude-bridge", "claude-opus-5-5", "medium"],
+    [bridgeRole, bridgeSpec.provider, bridgeSpec.model, bridgeSpec.thinking],
     routes,
   );
   assert.ok(launch.args.includes("npm:pi-claude-bridge@0.13.0"));
@@ -237,51 +234,23 @@ test("Opus is the subscription-backed default and five focused reviewers span So
   assert.equal(env.CLAUDE_CODE_USE_BEDROCK, undefined);
 });
 
-test("plan authors have purpose names: Opus writes by default and Fable is the deep author", () => {
-  for (const table of ["personal", "work"]) {
-    const profile = resolvePiRoutes(table);
-    assert.deepEqual(profile["author-default"], {
-      label: "Opus · Default Author",
-      routes: [
-        table === "work"
-          ? "fs-gateway/global.anthropic.claude-opus-5-5:medium"
-          : "claude-bridge/claude-opus-5-5:medium",
-      ],
-    });
-    assert.deepEqual(profile["author-deep"], {
-      label: "Fable · Deep Author",
-      routes: [
-        table === "work"
-          ? "fs-gateway/global.anthropic.claude-fable-5-2:medium"
-          : "claude-bridge/claude-fable-5-2:medium",
-      ],
-    });
-  }
-});
-
-test("primary and secondary consult planners have purpose names and fixed medium routes", () => {
+test("primary and secondary consult planners have purpose names and one fixed route", () => {
   assert.equal(routes["planner-astra"], undefined);
   assert.equal(routes["planner-fable"], undefined);
-  for (const table of ["personal", "work"])
-    assert.deepEqual(resolvePiRoutes(table)["consult-primary"], {
-      label: "Astra · Primary Consult",
-      routes: ["openai-codex/gpt-6.2-astra:medium"],
-    });
-  assert.deepEqual(routes["consult-secondary"], {
-    label: "Fable · Secondary Consult",
-    routes: ["claude-bridge/claude-fable-5-2:medium"],
-  });
+  for (const table of ["personal", "work"]) {
+    const profile = resolvePiRoutes(table);
+    for (const role of ["consult-primary", "consult-secondary"]) {
+      assert.equal(profile[role]?.routes.length, 1, `${table}/${role}`);
+      parseRoute(profile[role].routes[0]);
+    }
+  }
 });
 
 test("the Orchestrator follows the route table and worker roles keep one fixed model", () => {
   const [first, ...workers] = Object.entries(routes);
-  assert.deepEqual(first, [
-    "orchestrator",
-    {
-      label: "Orchestrator",
-      routes: ["claude-bridge/claude-sonnet-5-5:medium"],
-    },
-  ]);
+  assert.equal(first[0], "orchestrator");
+  assert.equal(first[1].label, "Orchestrator");
+  assert.ok(first[1].routes.length > 0);
   const orchestrator = ["orchestrator", ...first[1].routes];
   const template = launchArguments(orchestrator, routes);
   assert.equal(

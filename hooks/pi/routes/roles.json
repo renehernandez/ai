@@ -4,20 +4,20 @@
     "routes": ["sonnet:medium"]
   },
   "implementer": {
-    "label": "Opus 5.5 · Implement",
-    "routes": ["opus:medium"]
+    "label": "Sol · Implement",
+    "routes": ["sol:medium"]
   },
   "author-default": {
-    "label": "Opus · Default Author",
-    "routes": ["opus:medium"]
+    "label": "Sol · Default Author",
+    "routes": ["sol:medium"]
   },
   "author-deep": {
     "label": "Fable · Deep Author",
     "routes": ["fable:medium"]
   },
   "review-correctness": {
-    "label": "Sonnet · Correctness Review",
-    "routes": ["sonnet:high"]
+    "label": "Opus · Correctness Review",
+    "routes": ["opus:medium"]
   },
   "review-quality": {
     "label": "Terra · Risk & Quality Review",
@@ -44,7 +44,7 @@
     "routes": ["fable:medium"]
   },
   "side": {
-    "label": "Opus · Side",
-    "routes": ["opus:medium"]
+    "label": "Sol · Side",
+    "routes": ["sol:medium"]
   }
 }
