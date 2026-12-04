@@ -13,6 +13,8 @@ import {
   tokenize,
   unwrap,
 } from "../shell-command.ts";
+import { findNewSpaceCreation } from "./new-space-policy.ts";
+import { packageManagerOptions, packageSubcommand } from "./package-manager.ts";
 
 // `planner` is the orchestrator's earlier name; it keeps identical policy so sessions launched under it still work.
 export const roles = [
@@ -320,114 +322,6 @@ const dependencyChanges = new Set([
   "update",
   "upgrade",
 ]);
-// Leading global options each manager accepts before its subcommand; any other option fails closed.
-const packageManagerOptions = new Map([
-  [
-    "npm",
-    {
-      values: new Set([
-        "--prefix",
-        "-C",
-        "--workspace",
-        "-w",
-        "--registry",
-        "--userconfig",
-        "--globalconfig",
-        "--cache",
-        "--loglevel",
-        "--location",
-      ]),
-      flags: new Set([
-        "--help",
-        "-h",
-        "--version",
-        "-v",
-        "--global",
-        "-g",
-        "--silent",
-        "-s",
-        "--quiet",
-        "-q",
-        "--verbose",
-        "-d",
-        "--json",
-        "--workspaces",
-        "-ws",
-        "--include-workspace-root",
-        "--yes",
-        "-y",
-        "--offline",
-        "--prefer-offline",
-        "--ignore-scripts",
-        "--foreground-scripts",
-      ]),
-    },
-  ],
-  [
-    "pnpm",
-    {
-      values: new Set([
-        "--dir",
-        "-C",
-        "--filter",
-        "-F",
-        "--filter-prod",
-        "--reporter",
-        "--loglevel",
-        "--workspace-concurrency",
-      ]),
-      flags: new Set([
-        "--help",
-        "-h",
-        "--version",
-        "-v",
-        "--recursive",
-        "-r",
-        "--workspace-root",
-        "-w",
-        "--global",
-        "-g",
-        "--silent",
-        "-s",
-        "--stream",
-        "--parallel",
-        "--aggregate-output",
-        "--if-present",
-        "--offline",
-        "--prefer-offline",
-        "--color",
-        "--no-color",
-      ]),
-    },
-  ],
-]);
-
-type PackageManagerOptions = { values: Set<string>; flags: Set<string> };
-
-// The index of a package manager's subcommand after its leading global options, or why it cannot be found.
-function packageSubcommand(
-  words: ShellWord[],
-  options: PackageManagerOptions,
-): { index: number } | { error: string } {
-  let index = 1;
-  while (index < words.length) {
-    const word = words[index];
-    if (word.dynamic) return { error: word.value || "<dynamic subcommand>" };
-    if (!word.value.startsWith("-")) break;
-    const equals = /^(--[^=]+)=/u.exec(word.value);
-    if (equals ? options.values.has(equals[1]) : options.flags.has(word.value))
-      index += 1;
-    else if (options.values.has(word.value)) {
-      // A missing or dynamic separate value could word-split into the subcommand, so it fails closed.
-      const value = words[index + 1];
-      if (!value) return { error: `<missing value for ${word.value}>` };
-      if (value.dynamic)
-        return { error: value.value || "<dynamic subcommand>" };
-      index += 2;
-    } else return { error: `<unclassified option ${word.value}>` };
-  }
-  return { index };
-}
 
 function dependencyChange(words: ShellWord[]): string | undefined {
   const { words: unwrapped, splitCommand } = unwrap(words);
@@ -463,155 +357,6 @@ export function findDependencyChange(command: string): string | undefined {
   for (const words of tokenize(command)) {
     const match = dependencyChange(words);
     if (match) return match;
-  }
-  return undefined;
-}
-
-// Script runner options that consume the next word, and those that run inline code instead of a script.
-const runnerValueOptions = new Set([
-  "--import",
-  "--require",
-  "-r",
-  "--loader",
-  "--experimental-loader",
-  "--conditions",
-  "-C",
-]);
-const inlineCodeOptions = new Set(["-e", "--eval", "-p", "--print"]);
-const newSpaceReadOnly = new Set(["--list", "--help", "-h"]);
-const concealing = (value: string) => /[$`]/u.test(value);
-
-// The script word's index after a node or tsx runner's options; undefined for inline code or no script.
-function scriptPosition(words: ShellWord[]): number | undefined {
-  let index = 1;
-  while (index < words.length) {
-    const word = words[index];
-    if (word.dynamic || !word.value.startsWith("-")) return index;
-    if (inlineCodeOptions.has(word.value)) return undefined;
-    index +=
-      !word.value.includes("=") && runnerValueOptions.has(word.value) ? 2 : 1;
-  }
-  return undefined;
-}
-
-// A tsx subcommand such as `watch` or an unlisted value option shifts the script, so a word naming
-// new-space.ts other than the picked one fails closed, as in execRunnerCreation.
-function runnerScriptPosition(words: ShellWord[]): number | undefined {
-  const picked = scriptPosition(words);
-  const named = words.findIndex(
-    (word, index) => index > 0 && basename(word.value) === "new-space.ts",
-  );
-  return named > 0 && named !== picked ? named : picked;
-}
-
-// The shown form when the word at index executes new-space.ts with anything but a read-only argument.
-function newSpaceForm(words: ShellWord[], index: number | undefined) {
-  const script = index === undefined ? undefined : words[index];
-  const name = basename(script?.value ?? "");
-  // A path such as "$HOME/…/new-space.ts" still names the script; `node "$S"` cannot be resolved.
-  if (!script || concealing(name) || name !== "new-space.ts") return undefined;
-  const rest = words.slice((index ?? 0) + 1);
-  if (
-    rest.length === 1 &&
-    !rest[0].dynamic &&
-    newSpaceReadOnly.has(rest[0].value)
-  )
-    return undefined;
-  return ["new-space.ts", ...rest.map((word) => word.value || "<dynamic>")]
-    .join(" ")
-    .trim();
-}
-
-// Options npx, npm exec, and pnpm exec or dlx accept before the program word; `-c` and `--call`
-// run the rest as one shell command.
-const execRunnerOptions: PackageManagerOptions = {
-  values: new Set(["--package", "-p"]),
-  flags: new Set(["--yes", "-y", "--no", "--quiet", "-q", "--silent", "-s"]),
-};
-const execShellOptions = new Set(["-c", "--call", "--shell-mode"]);
-
-// The program an npx-style runner executes, after its own options. A dynamic or unclassified
-// option fails closed: any later word naming new-space.ts then counts as executing it.
-function execRunnerCreation(words: ShellWord[]): string | undefined {
-  const { values, flags } = execRunnerOptions;
-  let index = 0;
-  while (index < words.length) {
-    const word = words[index];
-    if (word.value === "--") return newSpaceCreation(words.slice(index + 1));
-    if (!word.dynamic && !word.value.startsWith("-"))
-      return newSpaceCreation(words.slice(index));
-    const [name, attached] = word.value.split(/=(.*)/su);
-    if (!word.dynamic && execShellOptions.has(name))
-      return findNewSpaceCreation(
-        [attached, ...words.slice(index + 1).map((w) => w.value)]
-          .filter((value) => value !== undefined)
-          .join(" "),
-      );
-    if (word.dynamic) break;
-    if (attached !== undefined ? values.has(name) : flags.has(word.value))
-      index += 1;
-    else if (values.has(word.value) && words[index + 1]?.dynamic === false)
-      index += 2;
-    else break;
-  }
-  const script = words.findIndex(
-    (word) => basename(word.value) === "new-space.ts",
-  );
-  return script < 0 ? undefined : newSpaceForm(words, script);
-}
-
-function newSpaceCreation(words: ShellWord[]): string | undefined {
-  const { words: unwrapped, splitCommand, splitArgs = [] } = unwrap(words);
-  if (splitCommand) {
-    if (splitCommand.dynamic) return undefined;
-    // env passes its trailing words to the last command of the split string.
-    const commands = tokenize(splitCommand.value);
-    const last = commands.pop() ?? [];
-    for (const command of [...commands, [...last, ...splitArgs]]) {
-      const form = newSpaceCreation(command);
-      if (form) return form;
-    }
-    return undefined;
-  }
-  const first = unwrapped[0];
-  if (!first) return undefined;
-  const executable = basename(first.value);
-  // A variable executable could be a script runner, as herdrForm treats it.
-  if (
-    executable === "node" ||
-    executable === "tsx" ||
-    (first.dynamic && concealing(executable))
-  )
-    return newSpaceForm(unwrapped, runnerScriptPosition(unwrapped));
-  if (executable === "new-space.ts") return newSpaceForm(unwrapped, 0);
-  if (SHELLS.has(executable)) {
-    const flag = unwrapped.findIndex((word) => isShellCommandFlag(word.value));
-    const nested = flag >= 0 ? unwrapped[flag + 1] : undefined;
-    return nested && !nested.dynamic
-      ? findNewSpaceCreation(nested.value)
-      : undefined;
-  }
-  if (executable === "npx") return execRunnerCreation(unwrapped.slice(1));
-  const options = packageManagerOptions.get(executable);
-  if (!options) return undefined;
-  const found = packageSubcommand(unwrapped, options);
-  if ("error" in found) return undefined;
-  const subcommand = unwrapped[found.index]?.value;
-  const runs =
-    executable === "pnpm"
-      ? ["exec", "dlx"].includes(subcommand)
-      : subcommand === "exec";
-  if (runs) return execRunnerCreation(unwrapped.slice(found.index + 1));
-  if (executable === "pnpm" && (subcommand === "node" || subcommand === "tsx"))
-    return newSpaceCreation(unwrapped.slice(found.index));
-  return undefined;
-}
-
-// Agents may list or ask for help, but only a person's `/new-space` creates a worktree and space.
-export function findNewSpaceCreation(command: string): string | undefined {
-  for (const words of tokenize(command)) {
-    const form = newSpaceCreation(words);
-    if (form) return form;
   }
   return undefined;
 }
@@ -765,7 +510,7 @@ export function toolDenial(
       input.command,
       cwd,
       origin === "agent" && compoundRoles.has(role),
-      origin === "agent" && orchestratorRoles.has(role),
+      origin === "agent" && isOrchestratorRole(role),
     );
     if (denial || origin !== "agent") return denial;
     const form = findNewSpaceCreation(input.command as string);
@@ -773,7 +518,7 @@ export function toolDenial(
       ? `New-space policy: \`${form}\` creates a worktree and opens a Herdr space; agents may run only \`new-space.ts --list\` or \`--help\`. Ask the user to type \`/new-space <project>\`.`
       : undefined;
   }
-  if (orchestratorRoles.has(role) && (name === "edit" || name === "write"))
+  if (isOrchestratorRole(role) && (name === "edit" || name === "write"))
     return orchestratorWriteDenial(input, cwd);
   if (role.startsWith("author-") && (name === "edit" || name === "write"))
     return authorWriteDenial(input, cwd);

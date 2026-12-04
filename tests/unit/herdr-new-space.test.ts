@@ -965,6 +965,15 @@ test("policy: agents may not execute the creating form of new-space.ts", () => {
   );
 });
 
+test("policy: shell discipline takes precedence over new-space denial", () => {
+  for (const role of shellRoles)
+    assert.match(
+      denial(role, `node ${SCRIPT} ai; echo done`) ?? "",
+      /^Shell discipline /u,
+      role,
+    );
+});
+
 test("policy: listing, help, and commands that only name the file stay available", () => {
   for (const command of [
     `node ${SCRIPT} --list`,
