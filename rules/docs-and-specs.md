@@ -41,7 +41,7 @@ summary. Ordinary config snippets and scalar command output are exempt.
 ## OpenSpec routing
 
 Ordinary language routes through the five modes. Generated `openspec-*`
-adapters and `/opsx:*` commands are explicit developer commands; do not infer
+adapters and Pi's `/opsx-*` commands are explicit developer commands; do not infer
 them from ordinary requests to explore, plan, implement, review, finish, or
 archive work.
 

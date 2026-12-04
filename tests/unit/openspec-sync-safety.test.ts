@@ -3,9 +3,12 @@ import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
+  readlinkSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -17,6 +20,7 @@ import test from "node:test";
 import {
   gitDirtyPaths,
   inspectOpenSpec,
+  normalizeLifecycleOverlay,
   type OpenSpecConfig,
   openspecPaths,
   parseGitPorcelainZ,
@@ -44,6 +48,8 @@ const skillNames = [
   "openspec-propose",
 ];
 const commandNames = ["apply.md", "archive.md", "explore.md", "propose.md"];
+const applyStates =
+  "   **Handle states:**\n   - Otherwise: proceed to implementation\n";
 const lifecycleOverlays = {
   "openspec-apply-change": [
     "Execute",
@@ -64,18 +70,15 @@ const lifecycleOverlays = {
 } as const;
 
 const defaultConfig: OpenSpecConfig = {
-  tools: ["codex", "claude"],
+  tools: ["pi"],
   schema: "spec-driven",
   profile: "custom",
   delivery: "both",
   workflows,
   canonicalSkillsDir: ".agents/skills",
   canonicalCommandsDir: ".agents/commands",
-  skillTargets: {
-    codex: ".codex/skills",
-    claude: ".claude/skills",
-  },
-  commandTargets: { claude: ".claude/commands" },
+  skillTargets: { pi: ".pi/skills" },
+  commandTargets: { pi: ".pi/prompts" },
 };
 
 function withRepository(callback: (root: string) => void): void {
@@ -119,15 +122,16 @@ function writeConfiguredInventory(root: string): void {
     writeFileSync(
       join(skillRoot, "SKILL.md"),
       managedContent(
-        `---\nname: ${name}\ndescription: Explicit-only developer command. Invoke only when the user explicitly names this OpenSpec adapter or its /opsx command.\n---\n# ${name}\n\n## Explicit Invocation Boundary\n\nDo not infer this adapter from ordinary language. Route ordinary work through the owning lifecycle mode.\n\n<!-- ax-openspec-skill: ${name}; explicit-only -->\n\n${lifecycleOverlay(name)}\n`,
+        normalizeLifecycleOverlay(
+          `---\nname: ${name}\ndescription: Explicit-only developer command. Invoke only when the user explicitly names this OpenSpec adapter or its /opsx command.\n---\n# ${name}\n\n## Explicit Invocation Boundary\n\nDo not infer this adapter from ordinary language. Route ordinary work through the owning lifecycle mode.\n\n<!-- ax-openspec-skill: ${name}; explicit-only -->\n\n${upstreamBody(name)}`,
+          name,
+        ),
       ),
       "utf-8",
     );
-    for (const target of [".codex/skills", ".claude/skills"]) {
-      const linkPath = join(root, target, name);
-      mkdirSync(dirname(linkPath), { recursive: true });
-      symlinkSync(relative(dirname(linkPath), skillRoot), linkPath);
-    }
+    const linkPath = join(root, ".pi/skills", name);
+    mkdirSync(dirname(linkPath), { recursive: true });
+    symlinkSync(relative(dirname(linkPath), skillRoot), linkPath);
   }
   const canonicalCommands = join(root, ".agents", "commands", "opsx");
   mkdirSync(canonicalCommands, { recursive: true });
@@ -136,37 +140,39 @@ function writeConfiguredInventory(root: string): void {
     writeFileSync(
       join(canonicalCommands, name),
       managedContent(
-        `# ${name}\n\n<!-- ax-openspec-command: ${name}; explicit-only -->\n<!-- Invoke only as /opsx:${command}; do not infer from ordinary language. -->\n\n${lifecycleOverlay(name)}\n`,
+        normalizeLifecycleOverlay(
+          `# ${name}\n\n<!-- ax-openspec-command: ${name}; explicit-only -->\n<!-- Invoke only as /opsx-${command}; do not infer from ordinary language. -->\n\n${upstreamBody(name)}`,
+          name,
+        ),
       ),
       "utf-8",
     );
+    const commandLink = join(root, ".pi/prompts", `opsx-${name}`);
+    mkdirSync(dirname(commandLink), { recursive: true });
+    symlinkSync(
+      relative(dirname(commandLink), join(canonicalCommands, name)),
+      commandLink,
+    );
   }
-  const commandLink = join(root, ".claude", "commands", "opsx");
-  mkdirSync(dirname(commandLink), { recursive: true });
-  symlinkSync(relative(dirname(commandLink), canonicalCommands), commandLink);
 }
 
-function lifecycleOverlay(assetName: string): string {
-  const skillName = assetName.endsWith(".md")
-    ? `openspec-${assetName.replace(/\.md$/, "")}${assetName === "apply.md" || assetName === "archive.md" ? "-change" : ""}`
-    : assetName;
-  const [mode, requiredText] =
-    lifecycleOverlays[skillName as keyof typeof lifecycleOverlays];
-  const completeText = {
-    "openspec-apply-change": `${requiredText}. Preserve one repository writer, implement final units independently from POC commits, and return provider or terminal actions to Finish.`,
-    "openspec-archive-change": `${requiredText}. Synchronize delta specs into canonical specs before moving the verified change to the dated archive; Finish does not perform archival as cleanup.`,
-    "openspec-explore": `${requiredText}, repository files, trackers, or providers. Return evidence and route any durable artifact to Plan.`,
-    "openspec-propose": `${requiredText}, but it does not implement, publish, merge, deploy, or clean up.`,
-  }[skillName];
-  const prefix =
-    skillName === "openspec-explore"
-      ? "This adapter runs only inside Explore."
-      : skillName === "openspec-propose"
-        ? "This adapter runs only inside Plan."
-        : skillName === "openspec-archive-change"
-          ? "This adapter runs only in the last final Execute unit."
-          : "This adapter runs only inside Execute";
-  return `## AX Lifecycle Overlay\n\n${prefix} ${completeText}\n\n<!-- ax-openspec-lifecycle: ${mode} -->`;
+function upstreamBody(assetName: string): string {
+  if (assetName === "apply.md" || assetName === "openspec-apply-change") {
+    return applyStates;
+  }
+  if (assetName !== "archive.md" && assetName !== "openspec-archive-change") {
+    return "";
+  }
+  return archiveFixture(
+    assetName === "archive.md" ? "prompt" : "skill",
+  ).replace(/^---\n[\s\S]*?\n---\n/, "");
+}
+
+function archiveFixture(form: "skill" | "prompt"): string {
+  return readFileSync(
+    new URL(`../fixtures/openspec-1.15.0/archive-${form}.txt`, import.meta.url),
+    "utf-8",
+  );
 }
 
 function managedContent(content: string): string {
@@ -228,9 +234,9 @@ test("reports stale content and harness links as repairable partial state", () =
       "---\nname: openspec-apply-change\ndescription: stale\n---\n",
       "utf-8",
     );
-    const codexLink = join(root, ".codex", "skills", "openspec-archive-change");
-    rmSync(codexLink);
-    mkdirSync(codexLink);
+    const skillLink = join(root, ".pi", "skills", "openspec-archive-change");
+    rmSync(skillLink);
+    mkdirSync(skillLink);
 
     const report = inspectOpenSpec({ targetRoot: root, config: defaultConfig });
     assert.equal(report.state, "partial_repairable");
@@ -329,7 +335,7 @@ test("interactive setup previews every resolved configuration field", () => {
           }),
         /openspec_context_not_confirmed/,
       );
-      assert.match(preview, /tools: codex, claude/);
+      assert.match(preview, /tools: pi/);
       assert.match(preview, /schema: spec-driven/);
       assert.match(preview, /workflow profile: custom/);
       assert.match(preview, /delivery: both/);
@@ -367,11 +373,7 @@ rules:
     ]);
     const fakeRoot = mkdtempSync(join(tmpdir(), "openspec-review-bin-"));
     const fakeOpenSpec = join(fakeRoot, "openspec");
-    writeFileSync(
-      fakeOpenSpec,
-      '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "openspec-test 1.0"; fi\nexit 0\n',
-      "utf-8",
-    );
+    writeFileSync(fakeOpenSpec, generatorScript(), "utf-8");
     chmodSync(fakeOpenSpec, 0o755);
     const previousPath = process.env.PATH;
     process.env.PATH = `${fakeRoot}:/usr/bin:/bin`;
@@ -493,31 +495,7 @@ test("generated lifecycle overlays converge twice and hard-block archive bypasse
     const bin = join(root, "bin");
     mkdirSync(bin);
     const fakeOpenSpec = join(bin, "openspec");
-    writeFileSync(
-      fakeOpenSpec,
-      `#!/bin/sh
-if [ "$1" = "--version" ]; then echo "openspec-test 1.0"; exit 0; fi
-for root in .agents/skills/openspec-archive-change .agents/skills/openspec-explore; do mkdir -p "$root"; done
-cat > .agents/skills/openspec-archive-change/SKILL.md <<'EOF'
----
-name: openspec-archive-change
-description: upstream archive
----
-Proceed if user confirms
-Archive without syncing
-Don't block archive on warnings - just inform and confirm
-EOF
-cat > .agents/skills/openspec-explore/SKILL.md <<'EOF'
----
-name: openspec-explore
-description: upstream explore
----
-You MAY create OpenSpec artifacts because that's capturing thinking, not implementing.
-EOF
-exit 0
-`,
-      "utf-8",
-    );
+    writeFileSync(fakeOpenSpec, generatorScript(), "utf-8");
     chmodSync(fakeOpenSpec, 0o755);
     const previousPath = process.env.PATH;
     process.env.PATH = `${bin}:/usr/bin:/bin`;
@@ -534,19 +512,25 @@ exit 0
         assert.match(content, new RegExp(`ax-openspec-lifecycle: ${mode}`));
         assert.ok(content.includes(requiredText));
       }
-      const archive = readFileSync(
-        join(root, ".agents", "skills", "openspec-archive-change", "SKILL.md"),
-        "utf-8",
-      );
-      assert.doesNotMatch(
-        archive,
-        /confirm user wants to proceed|Proceed if user confirms|Archive without syncing|Don't block archive on warnings|Sync skipped|without an override/,
-      );
-      assert.match(archive, /\n {3}- STOP; incomplete work blocks archival\n/);
-      assert.doesNotMatch(
-        archive,
-        /\n- STOP; incomplete work blocks archival\n/,
-      );
+      for (const path of [
+        ".agents/skills/openspec-archive-change/SKILL.md",
+        ".agents/commands/opsx/archive.md",
+      ]) {
+        const archive = readFileSync(join(root, path), "utf-8");
+        assert.doesNotMatch(
+          archive,
+          /confirm they want to proceed|confirmation to continue|Proceed if user confirms|Archive without syncing|"Cancel".*(?:proceed|"Cancel")|""Cancel""|with warnings|archived with \d+ incomplete|sync (?:was )?skipped/i,
+        );
+        assert.equal(
+          archive.match(/\n {3}- STOP; incomplete work blocks archival\n/g)
+            ?.length,
+          2,
+        );
+        assert.match(
+          archive,
+          /Do not archive unless required delta specs are synchronized\./,
+        );
+      }
       const second = syncOpenSpec({ targetRoot: root, config: defaultConfig });
       assert.equal(second.status, "current");
       assert.deepEqual(second.changedPaths, []);
@@ -631,6 +615,13 @@ test("rejects configured path escapes and symlink-parent escapes", () => {
         linked.findings.join("\n"),
         /openspec_symlink_parent_escape/,
       );
+      rmSync(join(root, ".agents"));
+      mkdirSync(join(root, ".pi"));
+      symlinkSync(outside, join(root, ".pi/prompts"));
+      assert.throws(
+        () => syncOpenSpec({ targetRoot: root, config: defaultConfig }),
+        /openspec_symlink_parent_escape:.*\.pi\/prompts/,
+      );
     } finally {
       rmSync(outside, { force: true, recursive: true });
     }
@@ -686,15 +677,12 @@ test("status and validate locate OpenSpec without executing it", () => {
     writeConfiguredInventory(root);
     const bin = join(root, "bin");
     const invocationLog = join(root, "openspec-invocations.log");
+    commitFixture(root);
     mkdirSync(bin);
     const fakeOpenSpec = join(bin, "openspec");
     writeFileSync(
       fakeOpenSpec,
-      `#!/bin/sh
-printf '%s\\n' "$*" >> ${JSON.stringify(invocationLog)}
-if [ "$1" = "--version" ]; then echo "openspec-test 1.0"; fi
-exit 0
-`,
+      generatorScript({ argvLog: invocationLog }),
       "utf-8",
     );
     chmodSync(fakeOpenSpec, 0o755);
@@ -737,21 +725,7 @@ test("OpenSpec planning refuses a touched-path edit before transaction preparati
     ]);
     const fakeRoot = mkdtempSync(join(tmpdir(), "openspec-concurrent-bin-"));
     const fakeOpenSpec = join(fakeRoot, "openspec");
-    writeFileSync(
-      fakeOpenSpec,
-      `#!/bin/sh
-if [ "$1" = "--version" ]; then echo "openspec-test 1.0"; exit 0; fi
-cat > .agents/skills/openspec-apply-change/SKILL.md <<'EOF'
----
-name: openspec-apply-change
-description: Changed upstream adapter
----
-# Changed upstream apply adapter
-EOF
-exit 0
-`,
-      "utf-8",
-    );
+    writeFileSync(fakeOpenSpec, generatorScript(), "utf-8");
     chmodSync(fakeOpenSpec, 0o755);
     const target = join(
       root,
@@ -909,21 +883,7 @@ test("sync refuses to overwrite a dirty managed OpenSpec path", () => {
     const bin = join(root, "bin");
     mkdirSync(bin);
     const fakeOpenSpec = join(bin, "openspec");
-    writeFileSync(
-      fakeOpenSpec,
-      `#!/bin/sh
-if [ "$1" = "--version" ]; then echo "openspec-test 1.0"; exit 0; fi
-cat > .agents/skills/openspec-apply-change/SKILL.md <<'EOF'
----
-name: openspec-apply-change
-description: Upstream generated content
----
-# Apply changed by generator
-EOF
-exit 0
-`,
-      "utf-8",
-    );
+    writeFileSync(fakeOpenSpec, generatorScript(), "utf-8");
     chmodSync(fakeOpenSpec, 0o755);
     const previousPath = process.env.PATH;
     process.env.PATH = `${bin}:/usr/bin:/bin`;
@@ -937,6 +897,352 @@ exit 0
     }
     assert.equal(readFileSync(dirtySkill, "utf-8"), dirtyContent);
   });
+});
+
+function generatorScript(
+  options: {
+    omitArchive?: boolean;
+    extras?: boolean;
+    noOutput?: boolean;
+    argvLog?: string;
+  } = {},
+): string {
+  const archiveSkill = archiveFixture("skill");
+  const archivePrompt = archiveFixture("prompt");
+  const skills = options.extras
+    ? [...skillNames, "openspec-sync-specs", "openspec-unknown"]
+    : skillNames;
+  const prompts = options.extras
+    ? [...commandNames, "sync.md", "unknown.md"]
+    : commandNames;
+  const generated = options.noOutput
+    ? []
+    : [
+        ...skills.map(
+          (name) =>
+            `mkdir -p .pi/skills/${name}\ncat > .pi/skills/${name}/SKILL.md <<'EOF'\n${name === "openspec-archive-change" ? archiveSkill : `---\nname: ${name}\ndescription: upstream\n---\n# Generated ${name}\n${upstreamBody(name)}`}EOF`,
+        ),
+        "mkdir -p .pi/prompts",
+        ...prompts
+          .filter((name) => !options.omitArchive || name !== "archive.md")
+          .map(
+            (name) =>
+              `cat > .pi/prompts/opsx-${name} <<'EOF'\n${name === "archive.md" ? archivePrompt : `---\ndescription: upstream\n---\n$@\n# Generated ${name}\n${upstreamBody(name)}`}EOF`,
+          ),
+      ];
+  return [
+    "#!/bin/sh",
+    "set -eu",
+    options.argvLog ? `printf '%s\\n' "$@" >> '${options.argvLog}'` : "",
+    'if [ "$1" = "--version" ]; then echo "openspec-test 1.0"; exit 0; fi',
+    ...generated,
+    "",
+  ].join("\n");
+}
+
+function withGenerator(script: string, callback: () => void): void {
+  const bin = mkdtempSync(join(tmpdir(), "openspec-pi-bin-"));
+  const exe = join(bin, "openspec");
+  const previousPath = process.env.PATH;
+  try {
+    writeFileSync(exe, script, { mode: 0o755 });
+    process.env.PATH = `${bin}:/usr/bin:/bin`;
+    callback();
+  } finally {
+    process.env.PATH = previousPath;
+    rmSync(bin, { force: true, recursive: true });
+  }
+}
+
+function commitFixture(root: string): void {
+  git(root, ["add", "."]);
+  git(root, [
+    "-c",
+    "user.name=AX Test",
+    "-c",
+    "user.email=ax@example.test",
+    "commit",
+    "-m",
+    "fixture",
+  ]);
+}
+
+test("Pi-only config defaults and inactive target retirement", () => {
+  withRepository((root) => {
+    writeConfiguredInventory(root);
+    const legacySkill = join(root, ".codex/skills", skillNames[0]);
+    const legacyCommand = join(root, ".claude/commands/opsx");
+    for (const [link, canonical] of [
+      [legacySkill, join(root, ".agents/skills", skillNames[0])],
+      [legacyCommand, join(root, ".agents/commands/opsx")],
+    ]) {
+      mkdirSync(dirname(link), { recursive: true });
+      symlinkSync(relative(dirname(link), canonical), link);
+    }
+    commitFixture(root);
+    const log = join(root, "argv.log");
+    withGenerator(generatorScript({ argvLog: log }), () => {
+      assert.equal(
+        inspectOpenSpec({ targetRoot: root, config: {} }).state,
+        "configured",
+      );
+      assert.throws(
+        () =>
+          syncOpenSpec({ targetRoot: root, config: { commandTargets: {} } }),
+        /openspec_config_command_targets_empty/,
+      );
+      for (const tool of ["codex", "claude"]) {
+        assert.throws(
+          () =>
+            syncOpenSpec({
+              targetRoot: root,
+              config: {
+                tools: [tool],
+                skillTargets: { [tool]: `.${tool}/skills` },
+                commandTargets: { [tool]: `.${tool}/commands` },
+              },
+            }),
+          new RegExp(
+            `openspec_config_invalid:[\\s\\S]*openspec_config_unknown_tool: ${tool}`,
+          ),
+        );
+      }
+      assert.throws(
+        () =>
+          syncOpenSpec({
+            targetRoot: root,
+            config: { skillTargets: { pi: ".pi/skills", codex: ".pi/skills" } },
+          }),
+        /openspec_config_invalid:[\s\S]*openspec_path_collision: \.pi\/skills overlaps \.pi\/skills/,
+      );
+      mkdirSync(join(root, ".alias"));
+      symlinkSync("../.pi", join(root, ".alias", "pi"));
+      assert.throws(
+        () =>
+          syncOpenSpec({
+            targetRoot: root,
+            config: {
+              skillTargets: { pi: ".pi/skills", codex: ".alias/pi/skills" },
+            },
+          }),
+        /openspec_path_collision: \.alias\/pi\/skills overlaps \.pi\/skills/,
+      );
+      assert.equal(existsSync(log), false);
+      assert.ok(readlinkSync(legacySkill));
+      assert.ok(readlinkSync(legacyCommand));
+      const result = syncOpenSpec({
+        targetRoot: root,
+        config: {
+          skillTargets: { pi: ".pi/skills", codex: ".codex/skills" },
+          commandTargets: { pi: ".pi/prompts", claude: ".claude/commands" },
+        },
+      });
+      assert.equal(result.status, "synchronized");
+      assert.ok(result.changedPaths.includes(legacySkill));
+      assert.ok(result.changedPaths.includes(legacyCommand));
+      assert.equal(existsSync(legacySkill), false);
+      assert.equal(existsSync(legacyCommand), false);
+    });
+  });
+});
+
+test("configured Pi generation imports the exact requested assets and retires owned links only", () => {
+  withRepository((root) => {
+    writeConfiguredInventory(root);
+    const log = join(root, "argv.log");
+    const unrelated = join(root, ".pi/prompts/opsx-verify.md");
+    writeFileSync(unrelated, "unmanaged prompt");
+    commitFixture(root);
+    withGenerator(generatorScript({ extras: true, argvLog: log }), () => {
+      const first = syncOpenSpec({ targetRoot: root, config: {} });
+      assert.equal(first.status, "synchronized");
+      assert.deepEqual(readFileSync(log, "utf-8").trim().split("\n"), [
+        "--version",
+        "init",
+        ".",
+        "--tools",
+        "pi",
+        "--profile",
+        "custom",
+      ]);
+      assert.deepEqual(
+        readdirSync(join(root, ".pi/skills")).sort(),
+        skillNames,
+      );
+      assert.deepEqual(
+        readdirSync(join(root, ".agents/skills")).sort(),
+        skillNames,
+      );
+      assert.deepEqual(
+        readdirSync(join(root, ".agents/commands/opsx")).sort(),
+        commandNames,
+      );
+      assert.deepEqual(readdirSync(join(root, ".pi/prompts")).sort(), [
+        ...commandNames.map((name) => `opsx-${name}`),
+        "opsx-verify.md",
+      ]);
+      for (const name of commandNames) {
+        const canonical = join(root, ".agents/commands/opsx", name);
+        assert.match(
+          readFileSync(canonical, "utf-8"),
+          name === "archive.md" ? /Archive a completed change/ : /# Generated/,
+        );
+        assert.equal(
+          readlinkSync(join(root, ".pi/prompts", `opsx-${name}`)),
+          `../../.agents/commands/opsx/${name}`,
+        );
+      }
+      assert.equal(
+        syncOpenSpec({ targetRoot: root, config: {} }).status,
+        "current",
+      );
+      commitFixture(root);
+      const config = { workflows: ["sync"] };
+      assert.equal(
+        syncOpenSpec({ targetRoot: root, config }).status,
+        "synchronized",
+      );
+      assert.deepEqual(readdirSync(join(root, ".agents/skills")), [
+        "openspec-sync-specs",
+      ]);
+      assert.deepEqual(readdirSync(join(root, ".agents/commands/opsx")), [
+        "sync.md",
+      ]);
+      assert.deepEqual(readdirSync(join(root, ".pi/prompts")).sort(), [
+        "opsx-sync.md",
+        "opsx-verify.md",
+      ]);
+      assert.equal(
+        readlinkSync(join(root, ".pi/skills/openspec-sync-specs")),
+        "../../.agents/skills/openspec-sync-specs",
+      );
+      assert.equal(
+        readlinkSync(join(root, ".pi/prompts/opsx-sync.md")),
+        "../../.agents/commands/opsx/sync.md",
+      );
+      assert.equal(readFileSync(unrelated, "utf-8"), "unmanaged prompt");
+      assert.equal(
+        inspectOpenSpec({ targetRoot: root, config }).state,
+        "configured",
+      );
+    });
+  });
+});
+
+test("retires an owned dangling prompt without exposing unrelated links to generation", () => {
+  withRepository((root) => {
+    writeConfiguredInventory(root);
+    const owned = join(root, ".pi/prompts/opsx-sync.md");
+    symlinkSync("../../.agents/commands/opsx/sync.md", owned);
+    const unrelated = join(root, ".pi/prompts/opsx-unknown.md");
+    const anchor = join(root, "notes.md");
+    writeFileSync(anchor, "unchanged");
+    symlinkSync(anchor, unrelated);
+    commitFixture(root);
+    assert.match(
+      inspectOpenSpec({ targetRoot: root, config: {} }).findings.join("\n"),
+      /openspec_command_target_unexpected:.*opsx-sync\.md/,
+    );
+    withGenerator(generatorScript({ extras: true }), () => {
+      const result = syncOpenSpec({ targetRoot: root, config: {} });
+      assert.ok(result.changedPaths.includes(owned));
+      assert.throws(() => readlinkSync(owned), { code: "ENOENT" });
+      assert.equal(readlinkSync(unrelated), anchor);
+      assert.equal(readFileSync(anchor, "utf-8"), "unchanged");
+    });
+  });
+});
+
+test("retires owned Pi prompt links with skills-only delivery and an empty command map", () => {
+  withRepository((root) => {
+    writeConfiguredInventory(root);
+    const owned = commandNames.map((name) =>
+      join(root, ".pi/prompts", `opsx-${name}`),
+    );
+    rmSync(join(root, ".agents/commands/opsx/archive.md"));
+    const lookalike = join(root, ".pi/prompts/opsx-sync.md");
+    writeFileSync(lookalike, "unmanaged prompt");
+    const unrelated = join(root, ".pi/prompts/opsx-verify.md");
+    symlinkSync("opsx-sync.md", unrelated);
+    commitFixture(root);
+    const options = {
+      targetRoot: root,
+      config: { ...defaultConfig, delivery: "skills", commandTargets: {} },
+    };
+    const before = inspectOpenSpec(options);
+    for (const path of owned)
+      assert.ok(
+        before.findings.includes(`openspec_command_target_unexpected: ${path}`),
+      );
+    withGenerator(generatorScript({ extras: true }), () => {
+      const result = syncOpenSpec(options);
+      assert.equal(result.status, "synchronized");
+      for (const path of owned) {
+        assert.ok(result.changedPaths.includes(path));
+        assert.throws(() => lstatSync(path), { code: "ENOENT" });
+      }
+      assert.equal(readFileSync(lookalike, "utf-8"), "unmanaged prompt");
+      assert.equal(readlinkSync(unrelated), "opsx-sync.md");
+      assert.equal(inspectOpenSpec(options).state, "configured");
+      const repeat = syncOpenSpec(options);
+      assert.equal(repeat.status, "current");
+      assert.deepEqual(repeat.changedPaths, []);
+    });
+  });
+});
+
+test("refuses clean prompt collisions, dirty prompt leaves, and incomplete fresh output", () => {
+  for (const seed of [
+    "regular",
+    "symlink",
+    "directory",
+    "dirty",
+    "stale",
+    "no output",
+  ]) {
+    withRepository((root) => {
+      writeConfiguredInventory(root);
+      const leaf = join(root, ".pi/prompts/opsx-archive.md");
+      if (seed === "dirty") commitFixture(root);
+      if (seed !== "no output") {
+        rmSync(leaf);
+        if (seed === "symlink" || seed === "dirty")
+          symlinkSync("./unrelated.md", leaf);
+        else if (seed === "directory") {
+          mkdirSync(leaf);
+          writeFileSync(join(leaf, "keep"), "keep directory");
+        } else writeFileSync(leaf, "keep regular prompt");
+      }
+      if (seed !== "dirty") commitFixture(root);
+      const previous = hashPath(leaf);
+      const tree = gitDirtyPaths(root);
+      const expected = {
+        regular: /openspec_prompt_collision:.*opsx-archive\.md/,
+        symlink: /openspec_prompt_collision:.*opsx-archive\.md/,
+        directory:
+          /openspec_candidate_invalid: openspec_prompt_not_file:.*opsx-archive\.md/,
+        dirty: /openspec_dirty_path:.*\.pi\/prompts\/opsx-archive\.md/,
+        stale:
+          /openspec_candidate_invalid:[\s\S]*openspec_command_missing:.*archive\.md/,
+        "no output": /openspec_candidate_invalid/,
+      }[seed];
+      assert.ok(expected);
+      withGenerator(
+        generatorScript({
+          omitArchive: seed === "stale",
+          noOutput: seed === "no output",
+        }),
+        () => {
+          assert.throws(
+            () => syncOpenSpec({ targetRoot: root, config: {} }),
+            expected,
+          );
+        },
+      );
+      assert.equal(hashPath(leaf), previous);
+      assert.deepEqual(gitDirtyPaths(root), tree);
+    });
+  }
 });
 
 function withoutGitRepositoryEnv(): NodeJS.ProcessEnv {

@@ -1989,3 +1989,14 @@ test("GREEN skill-rule-evals: session handoff, worker handoff, and orchestration
   assert.match(workflow, /with `worker-handoff`/);
   assert.match(workflow, /Only the user's statements in this session create/);
 });
+
+test("GREEN skill-rule-evals: the OpenSpec config exposes only Pi entrypoints", () => {
+  const config = JSON.parse(read("ax.config.json")) as typeof axConfig;
+  assert.deepEqual(config.runtime.openspec, {
+    tools: ["pi"],
+    canonicalSkillsDir: ".agents/skills",
+    canonicalCommandsDir: ".agents/commands",
+    skillTargets: { pi: ".pi/skills" },
+    commandTargets: { pi: ".pi/prompts" },
+  });
+});

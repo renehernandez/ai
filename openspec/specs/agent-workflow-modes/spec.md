@@ -30,7 +30,7 @@ The system SHALL route ordinary discovery, planning, implementation, and complet
 - **AND** no `openspec-*` adapter is inferred
 
 #### Scenario: Developer explicitly invokes OpenSpec
-- **WHEN** the user names an `openspec-*` adapter or `/opsx:*` command
+- **WHEN** the user names an `openspec-*` adapter or invokes a Pi `/opsx-*` command
 - **THEN** that adapter may run as an explicit developer command
 - **AND** its authority remains limited to the invoked OpenSpec operation
 

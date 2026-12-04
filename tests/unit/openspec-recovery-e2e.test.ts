@@ -36,18 +36,15 @@ import {
 } from "../../scripts/ax/transaction-engine.ts";
 
 const config: OpenSpecConfig = {
-  tools: ["codex", "claude"],
+  tools: ["pi"],
   schema: "spec-driven",
   profile: "custom",
   delivery: "both",
   workflows: ["propose", "explore", "apply", "archive"],
   canonicalSkillsDir: ".agents/skills",
   canonicalCommandsDir: ".agents/commands",
-  skillTargets: {
-    codex: ".codex/skills",
-    claude: ".claude/skills",
-  },
-  commandTargets: { claude: ".claude/commands" },
+  skillTargets: { pi: ".pi/skills" },
+  commandTargets: { pi: ".pi/prompts" },
 };
 
 const workflowAssets = [
@@ -182,37 +179,44 @@ function writeConfiguredInventory(root: string): void {
       join(skillRoot, "SKILL.md"),
       managedContent(
         normalizeLifecycleOverlay(
-          `---\nname: ${skillName}\ndescription: ${explicitOnlyDescription}\n---\n# ${skillName}\n\n## Explicit Invocation Boundary\n\n${explicitOnlyBoundary}\n\n<!-- ax-openspec-skill: ${skillName}; explicit-only -->\n${archiveUpstreamFixture(skillName)}`,
+          `---\nname: ${skillName}\ndescription: ${explicitOnlyDescription}\n---\n# ${skillName}\n\n## Explicit Invocation Boundary\n\n${explicitOnlyBoundary}\n\n<!-- ax-openspec-skill: ${skillName}; explicit-only -->\n${upstreamBody(skillName)}`,
           skillName,
         ),
       ),
       "utf-8",
     );
-    for (const targetRoot of [".codex/skills", ".claude/skills"]) {
-      const linkPath = join(root, targetRoot, skillName);
-      mkdirSync(dirname(linkPath), { recursive: true });
-      symlinkSync(relative(dirname(linkPath), skillRoot), linkPath);
-    }
+    const linkPath = join(root, ".pi/skills", skillName);
+    mkdirSync(dirname(linkPath), { recursive: true });
+    symlinkSync(relative(dirname(linkPath), skillRoot), linkPath);
     writeFileSync(
       join(canonicalCommands, commandName),
       managedContent(
         normalizeLifecycleOverlay(
-          `# ${commandName}\n\n<!-- ax-openspec-command: ${commandName}; explicit-only -->\n<!-- Invoke only as /opsx:${commandName.replace(/\.md$/, "")}; do not infer from ordinary language. -->\n${archiveUpstreamFixture(commandName)}`,
+          `# ${commandName}\n\n<!-- ax-openspec-command: ${commandName}; explicit-only -->\n<!-- Invoke only as /opsx-${commandName.replace(/\.md$/, "")}; do not infer from ordinary language. -->\n${upstreamBody(commandName)}`,
           commandName,
         ),
       ),
       "utf-8",
     );
+    const commandLink = join(root, ".pi/prompts", `opsx-${commandName}`);
+    mkdirSync(dirname(commandLink), { recursive: true });
+    symlinkSync(
+      relative(dirname(commandLink), join(canonicalCommands, commandName)),
+      commandLink,
+    );
   }
-
-  const commandLink = join(root, ".claude", "commands", "opsx");
-  mkdirSync(dirname(commandLink), { recursive: true });
-  symlinkSync(relative(dirname(commandLink), canonicalCommands), commandLink);
 }
 
-function archiveUpstreamFixture(assetName: string): string {
+function upstreamBody(assetName: string): string {
+  if (assetName === "apply.md" || assetName === "openspec-apply-change") {
+    return "   **Handle states:**\n   - Otherwise: proceed to implementation\n";
+  }
   if (!/archive/.test(assetName)) return "";
-  return "Proceed if user confirms\nArchive without syncing\nDon't block archive on warnings\n";
+  const kind = assetName === "archive.md" ? "prompt" : "skill";
+  return readFileSync(
+    new URL(`../fixtures/openspec-1.15.0/archive-${kind}.txt`, import.meta.url),
+    "utf-8",
+  ).replace(/^---\n[\s\S]*?\n---\n/, "");
 }
 
 function managedContent(content: string): string {

@@ -7,6 +7,35 @@ import { read } from "../../scripts/charter-validator-reader.ts";
 
 const root = process.cwd();
 
+test("RED authority: ordinary language is not an OpenSpec adapter invocation", () => {
+  const rule = read("rules/docs-and-specs.md");
+  assert.match(rule, /Ordinary language routes through the five modes/);
+  assert.match(
+    rule,
+    /do not infer\s+them from ordinary requests to explore, plan, implement, review, finish, or\s+archive work/,
+  );
+  assert.doesNotMatch(rule, /`\/opsx:\*`/);
+});
+
+test("GREEN authority: explicitly invoking a Pi OpenSpec prompt selects the matching adapter", () => {
+  assert.match(
+    read("rules/docs-and-specs.md"),
+    /Pi's `\/opsx-\*` commands are explicit developer commands/,
+  );
+  assert.match(
+    read("openspec/specs/agent-workflow-modes/spec.md"),
+    /invokes a Pi `\/opsx-\*` command\s*- \*\*THEN\*\* that adapter may run/,
+  );
+  for (const id of ["apply", "archive", "explore", "propose"]) {
+    assert.match(
+      read(`.agents/commands/opsx/${id}.md`),
+      new RegExp(
+        `Invoke only as /opsx-${id}; do not infer from ordinary language`,
+      ),
+    );
+  }
+});
+
 test("GREEN authority: managed Pi workflow keeps Ready publication separate from merge", () => {
   const workflow = read("skills/herdr-orchestration/references/workflow.md");
   assert.match(workflow, /Merge requires separate\s+user authority/);
