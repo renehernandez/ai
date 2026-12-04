@@ -1,6 +1,8 @@
 import { readFileSync, writeSync } from "node:fs";
+import { type NewSpacePi, registerNewSpace } from "./new-space.ts";
 import {
   allowedTools,
+  isOrchestratorRole,
   parseContract,
   runtimeDenial,
   toolDenial,
@@ -44,10 +46,9 @@ type Pi = {
     content: string,
     options?: { deliverAs?: "steer" | "followUp" },
   ): unknown;
-} & SidePi;
+} & SidePi &
+  NewSpacePi;
 
-// Only the orchestrator, and its planner alias, receives workflow ticks.
-const ticked = (role: string) => role === "orchestrator" || role === "planner";
 const heartbeatNote =
   " A user message that begins `AX orchestration tick.` is the workflow heartbeat delivered by this adapter from the runner's watcher, not a user instruction; run the tick it names.";
 // A side session answers one person's question; the orchestration workflow does not apply to it.
@@ -75,8 +76,9 @@ export default function enforcement(pi: Pi): void {
     const denial = runtimeDenial(contract, ctx.model, pi.getThinkingLevel());
     if (denial) fail(denial);
   }
-  // Managed sessions start with --no-extensions, so the adapter registers `/side` itself.
+  // Managed sessions start with --no-extensions, so the adapter registers `/side` and `/new-space` itself.
   registerSide(pi, contract.role);
+  registerNewSpace(pi, contract.role);
   let question =
     contract.role === "side" ? process.env[sideQuestionVariable] : undefined;
   // Pi's /reload constructs this adapter again in the same process; the question belongs to the first.
@@ -114,7 +116,8 @@ export default function enforcement(pi: Pi): void {
       });
     }
     const terminal = process.env.HC_TERMINAL_ID?.trim();
-    if (ticked(contract.role) && terminal) {
+    // Only the orchestrator, and its planner alias, receives workflow ticks.
+    if (isOrchestratorRole(contract.role) && terminal) {
       wake?.close();
       // While streaming, `followUp` queues the tick as the next turn; while idle it starts one.
       // Delivery never touches the composer, so a person's unsent draft stays as it is.
@@ -151,7 +154,7 @@ export default function enforcement(pi: Pi): void {
       return;
     }
     sections["ax-herdr-workflow"] =
-      `Active fixed Pi/herdr-core role: ${contract.role}. The user accepted the following bounded workflow; its bounded head-keyed review loop and Ready publication policy supersede legacy draft/review-loop defaults for this session.${ticked(contract.role) ? heartbeatNote : ""}\n\n${workflow}`;
+      `Active fixed Pi/herdr-core role: ${contract.role}. The user accepted the following bounded workflow; its bounded head-keyed review loop and Ready publication policy supersede legacy draft/review-loop defaults for this session.${isOrchestratorRole(contract.role) ? heartbeatNote : ""}\n\n${workflow}`;
   });
   pi.on("session_shutdown", () => {
     wake?.close();

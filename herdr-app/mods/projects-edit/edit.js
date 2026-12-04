@@ -106,20 +106,35 @@ export const branchName = (random = Math.random) =>
 // step?(text, cancellable), cancelled?() }. A step is cancellable until the
 // add starts: stopping later would leave a worktree with no space. A run
 // cancelled meanwhile stops before the add.
-// Resolves { branch, path }; throws with git's error, having created nothing
-// past the step that failed.
+// Resolves { branch, path }. A step before the add that fails throws with
+// git's error and has created nothing.
+// An exec result may carry `failure`: the process did not exit normally (a
+// timeout, signal or spawn error). Herdr's exec never sets it. Before the add,
+// such a call throws with `operational: true` instead of reading as absent; a
+// failed add throws with the `attempted` { branch, path }, and an add that did
+// not complete also with `operational: true` and its `failure`. A result with
+// `notStarted` (Herdr's exec never sets it) means the add never ran: it throws
+// like a probe failure, with `notStarted` and no `attempted`.
 export async function newWorktree(io, dir, name) {
-  const git = async (args, timeout) => {
-    const r = await io.exec("git", args, {
-      cwd: dir,
-      ...(timeout ? { timeout } : {}),
-    });
-    return {
-      ok: r.code === 0,
-      out: (r.stdout ?? "").trim(),
-      err: (r.stderr || r.stdout || "").trim(),
-    };
+  const stopped = (words, failure) => {
+    const error = new Error(`${words.join(" ")} did not complete: ${failure}`);
+    return Object.assign(error, { operational: true });
   };
+  const run = async (cmd, args, opts) => {
+    const r = await io.exec(cmd, args, opts);
+    if (r.failure) throw stopped([cmd, ...args], r.failure);
+    return r;
+  };
+  const result = (r) => ({
+    ok: r.code === 0,
+    out: (r.stdout ?? "").trim(),
+    err: (r.stderr || r.stdout || "").trim(),
+    failure: r.failure,
+  });
+  const git = async (args, timeout) =>
+    result(
+      await run("git", args, { cwd: dir, ...(timeout ? { timeout } : {}) }),
+    );
   const has = async (ref) =>
     (await git(["rev-parse", "--verify", "--quiet", ref])).ok;
   const root = worktreeRoot(await io.settings(), io.home);
@@ -152,7 +167,7 @@ export async function newWorktree(io, dir, name) {
     if (
       (await has(`refs/heads/${b}`)) ||
       (await has(`refs/remotes/origin/${b}`)) ||
-      (await io.exec("test", ["-e", path])).code === 0
+      (await run("test", ["-e", path])).code === 0
     )
       continue;
     branch = b;
@@ -160,10 +175,48 @@ export async function newWorktree(io, dir, name) {
   if (!branch) throw new Error("No free branch name found. Try again.");
   if (io.cancelled?.()) throw new Error("Cancelled.");
   io.step?.(`Adding ${branch} from origin/${base}…`, false);
-  const added = await git(
-    ["worktree", "add", "--no-track", "-b", branch, path, `origin/${base}`],
-    LONG,
-  );
-  if (!added.ok) throw new Error(added.err || "git worktree add failed.");
+  const addArgs = [
+    "worktree",
+    "add",
+    "--no-track",
+    "-b",
+    branch,
+    path,
+    `origin/${base}`,
+  ];
+  const raw = await io.exec("git", addArgs, { cwd: dir, timeout: LONG });
+  if (raw.notStarted)
+    throw Object.assign(stopped(["git", ...addArgs], raw.failure), {
+      notStarted: true,
+    });
+  const added = result(raw);
+  if (!added.ok || added.failure)
+    throw Object.assign(new Error(added.err || "git worktree add failed."), {
+      attempted: { branch, path },
+      ...(added.failure ? { operational: true, failure: added.failure } : {}),
+    });
   return { branch, path };
+}
+
+// Herdr passes argv unexpanded, so sh expands $HOME; the launcher picks the selected profile's route.
+export const ORCHESTRATOR_ARGV = [
+  "sh",
+  "-c",
+  'exec node "$HOME/.agents/hooks/pi/launch.ts" orchestrator',
+];
+
+// A fresh worktree of the project at dir, then a space in it that starts the
+// managed orchestrator. io: newWorktree's io plus newSpace(args). A newSpace
+// error keeps its properties and gains the `worktree` { path, branch }.
+export async function newProjectSpace(io, dir, name) {
+  const made = await newWorktree(io, dir, name);
+  try {
+    await io.newSpace({ folder: made.path, argv: ORCHESTRATOR_ARGV });
+  } catch (e) {
+    const error =
+      e !== null && typeof e === "object" ? e : new Error(String(e));
+    error.worktree = { path: made.path, branch: made.branch };
+    throw error;
+  }
+  return { path: made.path, branch: made.branch };
 }

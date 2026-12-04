@@ -810,6 +810,14 @@ test("GREEN pi-workflow: dispatch binds the caller's live terminal, and workers 
     ),
     /Every managed role, the orchestrator included, stays denied `herdr-app do space\.rename` and every other `herdr-app do` form\. The adapter's automatic orchestrator space rename.*is not an agent tool call\./,
   );
+  // A person's `/new-space` creates a space outside the runner; agents only list projects.
+  assert.match(
+    read("skills/herdr-orchestration/references/workflow.md").replace(
+      /\s+/g,
+      " ",
+    ),
+    /A person's `\/new-space <project>`, registered only for the `orchestrator` role and its `planner` alias, runs the `herdr-new-space` script through the adapter's own exec, outside the runner.*The policy denies agent shell calls in every role that execute `new-space\.ts`.*a dynamic or unknown option before the program fails closed.*residual gap/,
+  );
 });
 
 test("RED pi-workflow: a worker that is not the orchestrator's idle child is never sent its assignment", async () => {

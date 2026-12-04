@@ -292,6 +292,7 @@
             "github-adapter-review",
             "gitlab-adapter-review",
             "glab-stacked-diffs",
+            "herdr-new-space",
             "herdr-orchestration",
             "linear-breakdown",
             "linear-project-overview",
