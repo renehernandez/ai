@@ -15,13 +15,10 @@ function normalized(path: string): string {
 
 test("internal linearis skill exposes portable repository-owned metadata", () => {
   const skill = read("skills/linearis/SKILL.md");
-  const metadata = read("skills/linearis/agents/openai.yaml");
 
   assert.match(skill, /^name: linearis$/m);
   assert.match(skill, /^description: Use when /m);
   assert.match(skill, /^allowed-tools: Bash\(linearis:\*\), Bash\(jq:\*\)$/m);
-  assert.match(metadata, /display_name: "Linearis"/);
-  assert.match(metadata, /Use \$linearis/);
   assert.equal(existsSync(join(root, "skills/linearis/LICENSE.md")), false);
 });
 
@@ -86,7 +83,6 @@ test("Linear semantic skills prefer the integration and fall back to linearis", 
     assert.match(skill, /fall back to `linearis`/i);
     const source = read(path);
     assert.match(source, /^allowed-tools: .*mcp__linear__\*/m);
-    assert.match(source, /^allowed-tools: .*mcp__codex_apps__linear_\*/m);
   }
 
   assert.match(overview, /workflow `summary` to Linearis `description`/i);

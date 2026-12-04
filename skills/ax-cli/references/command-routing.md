@@ -22,7 +22,7 @@ the selected profile's `profiles.<name>.configs`; a profile that omits a tool,
 such as `work` for Pi, leaves that file to the machine. Profile configs need a
 selected profile, so an uninitialized `configs` command stops like status.
 JSON arrays and objects at a managed path are owned as a whole; other values
-are preserved. Validation includes the Codex config loader for TOML and JSON
+are preserved. Validation includes the mise validator for TOML and JSON
 structure for Pi/herdr-core. It does not prove provider authentication or inference.
 Never hand-edit a managed value. Use top-level sync when model configuration
 and runtime adapters change together so they share one transaction.

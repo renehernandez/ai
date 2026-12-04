@@ -255,12 +255,9 @@ scoped terminal actions.
 
 - Use project-native setup and verification commands from nearby repository
   instructions. This file does not define a universal setup command.
-- Store reusable Codex automation definitions under [automations/](automations/)
+- Store reusable automation definitions under [automations/](automations/)
   and keep prompts self-contained and repo-aware.
 - Load installed rule files under [rules/](rules/) that apply to the active
   profile.
-- In Codex, map shell instructions to the available shell tool, read each
-  selected skill fully, use `apply_patch` for manual edits, and keep delegated
-  work bounded.
 - Fullscript GitLab, infrastructure, CI, Cloudflare, and related organization
   rules apply whenever their systems are in scope.

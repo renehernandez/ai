@@ -806,6 +806,7 @@ test("GREEN pi-config: the repository ships the projects mods, layout and keys",
   const config = JSON.parse(
     readFileSync(join(repoRoot, "ax.config.json"), "utf8"),
   );
+  assert.equal(config.runtime.configs.codex, undefined);
   assert.deepEqual(config.runtime.configs.herdrApp, {
     target: "~/.config/herdr-app",
   });

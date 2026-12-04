@@ -467,19 +467,9 @@ test("configs status identifies exact drift before sync and validate converge it
     const fixture = createRuntimeSource(root);
     const tracked = JSON.parse(readFileSync(fixture.configPath, "utf-8"));
     tracked.runtime.configs = {
-      codex: {
-        target: "~/.codex/config.toml",
-        managed: {
-          features: {
-            memories: true,
-            multi_agent_v2: {
-              enabled: true,
-              max_concurrent_threads_per_session: 10,
-            },
-          },
-          agents: { max_depth: 1 },
-          memories: { generate_memories: true, use_memories: true },
-        },
+      mise: {
+        target: "~/.config/mise/config.toml",
+        managed: { tools: { node: "26.3.0" } },
       },
     };
     writeFileSync(
@@ -489,27 +479,24 @@ test("configs status identifies exact drift before sync and validate converge it
     );
 
     const home = join(root, "home");
-    const codexHome = join(home, ".codex");
-    mkdirSync(codexHome, { recursive: true });
-    const configPath = join(codexHome, "config.toml");
-    writeFileSync(
-      configPath,
-      `[features]\nmemories = true\n\n[features.multi_agent_v2]\nenabled = true\nmax_concurrent_threads_per_session = 4\n\n[agents]\nmax_depth = 1\n\n[memories]\ngenerate_memories = true\nuse_memories = true\n`,
-      "utf-8",
-    );
+    const miseConfigDir = join(home, ".config", "mise");
+    mkdirSync(miseConfigDir, { recursive: true });
+    const configPath = join(miseConfigDir, "config.toml");
+    writeFileSync(configPath, '[tools]\nnode = "26.0.0"\n', "utf-8");
 
     const fakeBin = join(root, "bin");
     mkdirSync(fakeBin);
-    const fakeCodex = join(fakeBin, "codex");
+    const fakeMise = join(fakeBin, "mise");
     writeFileSync(
-      fakeCodex,
+      fakeMise,
       `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "2026.11.0"; exit 0; fi
 echo "config loader rejected candidate" >&2
 exit 23
 `,
       "utf-8",
     );
-    chmodSync(fakeCodex, 0o755);
+    chmodSync(fakeMise, 0o755);
     const env = { HOME: home, PATH: `${fakeBin}:/usr/bin:/bin` };
 
     const uninitializedTopLevelSync = runAx(
@@ -528,10 +515,7 @@ exit 23
       uninitializedTopLevelSync.stderr,
       /runtime_profile_uninitialized.*ax sync --profile <name>/,
     );
-    assert.match(
-      readFileSync(configPath, "utf-8"),
-      /max_concurrent_threads_per_session = 4/,
-    );
+    assert.match(readFileSync(configPath, "utf-8"), /node = "26\.0\.0"/);
     assert.equal(existsSync(fixture.runtimeRoot), false);
 
     const rejectedTopLevelSync = runAx(
@@ -558,16 +542,15 @@ exit 23
     );
 
     writeFileSync(
-      fakeCodex,
+      fakeMise,
       `#!/bin/sh
-test "$1" = "features" || exit 20
-test "$2" = "list" || exit 21
-grep -q "max_concurrent_threads_per_session = 10" "$CODEX_HOME/config.toml" || exit 22
-exit 0
+if [ "$1" = "--version" ]; then echo "2026.11.0"; exit 0; fi
+test "$*" = "ls --global --offline --json" || exit 20
+grep -q 'node = "26.3.0"' "$MISE_GLOBAL_CONFIG_FILE" || exit 22
 `,
       "utf-8",
     );
-    chmodSync(fakeCodex, 0o755);
+    chmodSync(fakeMise, 0o755);
 
     const status = runAx(
       ["--config", fixture.configPath, "configs", "status", "--json"],
@@ -575,13 +558,13 @@ exit 0
     );
     assert.equal(status.status, 1, status.stderr || status.stdout);
     const statusReport = JSON.parse(status.stdout) as {
-      tools: { codex: { drift: Array<{ path: string; expected: number }> } };
+      tools: { mise: { drift: Array<{ path: string; expected: string }> } };
     };
-    assert.deepEqual(statusReport.tools.codex.drift, [
+    assert.deepEqual(statusReport.tools.mise.drift, [
       {
-        path: "features.multi_agent_v2.max_concurrent_threads_per_session",
-        expected: 10,
-        actual: 4,
+        path: "tools.node",
+        expected: "26.3.0",
+        actual: "26.0.0",
         reason: "different",
       },
     ]);
@@ -599,10 +582,7 @@ exit 0
       { cwd: root, sourceRoot: fixture.sourceRoot, env },
     );
     assert.equal(sync.status, 0, sync.stderr || sync.stdout);
-    assert.match(
-      readFileSync(configPath, "utf-8"),
-      /max_concurrent_threads_per_session = 10/,
-    );
+    assert.match(readFileSync(configPath, "utf-8"), /node = "26\.3\.0"/);
 
     const validate = runAx(
       ["--config", fixture.configPath, "configs", "validate", "--json"],
@@ -612,9 +592,9 @@ exit 0
     assert.equal(
       (
         JSON.parse(validate.stdout) as {
-          tools: { codex: { validator: string } };
+          tools: { mise: { validator: string } };
         }
-      ).tools.codex.validator,
+      ).tools.mise.validator,
       "passed",
     );
 
@@ -675,8 +655,8 @@ exit 0
     writeFileSync(
       configPath,
       readFileSync(configPath, "utf-8").replace(
-        "max_concurrent_threads_per_session = 10",
-        "max_concurrent_threads_per_session = 4",
+        'node = "26.3.0"',
+        'node = "26.0.0"',
       ),
     );
     const topLevelValidate = runAx(
@@ -695,16 +675,16 @@ exit 0
       ok: boolean;
       managedConfigs: {
         ok: boolean;
-        tools: { codex: { validator: string; drift: unknown[] } };
+        tools: { mise: { validator: string; drift: unknown[] } };
       };
     };
     assert.equal(validationReport.ok, false);
     assert.equal(validationReport.managedConfigs.ok, false);
     assert.equal(
-      validationReport.managedConfigs.tools.codex.validator,
+      validationReport.managedConfigs.tools.mise.validator,
       "not_run",
     );
-    assert.equal(validationReport.managedConfigs.tools.codex.drift.length, 1);
+    assert.equal(validationReport.managedConfigs.tools.mise.drift.length, 1);
   });
 });
 

@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { parse } from "smol-toml";
 import { gitRepositoryEnv } from "./charter-validator-git.ts";
 
 const executeGit = execFileSync;
@@ -46,6 +47,10 @@ export function createIndexReader(root: string): (path: string) => string {
 }
 
 export const read = createIndexReader(process.cwd());
+
+export function readToml(path: string) {
+  return parse(read(path));
+}
 
 function readObjects(
   root: string,

@@ -388,7 +388,11 @@ const behaviorScenarioContracts = {
     greenName: "GREEN nitro-raw-evidence:",
     owns: (change: Change) =>
       change.path === "rules/fullscript/nitro-review.md" ||
-      change.path.startsWith("skills/nitro-review-feedback/"),
+      (change.path.startsWith("skills/nitro-review-feedback/") &&
+        !(
+          change.deleted === true &&
+          change.path === "skills/nitro-review-feedback/agents/openai.yaml"
+        )),
     redEvidence: {
       source: {
         binding: {
@@ -442,7 +446,15 @@ const behaviorScenarioContracts = {
     redName: "RED authority:",
     greenName: "GREEN authority:",
     owns: (change: Change) =>
-      ["AGENTS.md", "instructions/AGENTS.md"].includes(change.path) ||
+      [
+        "AGENTS.md",
+        "instructions/AGENTS.md",
+        "automations/cross-repo-agent-docs-health-brief/automation.toml",
+        "automations/fillario-bug-opportunities/automation.toml",
+        "automations/fillario-refactoring-opportunities/automation.toml",
+        "automations/fillario-repo-health-brief/automation.toml",
+        "automations/monitor-ship-pr-threads/automation.toml",
+      ].includes(change.path) ||
       /^(?:skills\/(?:brainstorming|execute|finish|linear-breakdown|linear-project-overview|linearis|plan)\/|rules\/(?:agent-surface-routing|ci-infra-and-cloudflare|command-and-tools|docs-and-specs|git-and-review|investigation-and-implementation)\.md$)/.test(
         change.path,
       ),
@@ -522,51 +534,41 @@ const behaviorScenarioContracts = {
   },
   "hook-registration": {
     principles: ["canonical-ownership", "authority"],
-    path: "tests/unit/hook-registration-contract.test.ts",
+    path: "tests/unit/pi-enforcement.test.ts",
     redName: "RED hook-registration:",
     greenName: "GREEN hook-registration:",
     owns: (change: Change) =>
       change.path === "hooks/README.md" ||
       /^hooks\/pi\/(?:routes\/[^/]+|web-search)\.json$/.test(change.path) ||
       (change.path.startsWith("hooks/") && change.path.endsWith(".ts")) ||
-      change.path === "scripts/ax/hook-registration.ts" ||
-      (change.path === "ax.config.json" &&
-        /"registrations"/.test(change.additions)) ||
-      (change.path === "scripts/ax/runtime-sync.ts" &&
-        /hookRegistration|hook-registration/.test(change.additions)),
+      (change.deleted === true &&
+        change.path === "scripts/ax/hook-registration.ts"),
     redEvidence: {
       source: {
         binding: {
-          allowedModules: [
-            "node:assert/strict",
-            "node:test",
-            "../../scripts/ax/hook-registration.ts",
-          ],
-          forbidDynamicModuleAccess: true,
           kind: "import",
-          module: "../../scripts/ax/hook-registration.ts",
-          name: "assertRegistrationTargetSafe",
+          module: "../../hooks/pi/policy.ts",
+          name: "toolDenial",
         },
-        callee: /^assertRegistrationTargetSafe$/,
+        callee: /^toolDenial$/,
+        text: /["']bash["']/,
       },
-      assertion: { callee: /^assert\.throws$/ },
+      assertion: {
+        callee: /^assert\.match$/,
+        expectedText: /^\/\^(?:Force-push|Deletion) policy:\/u$/,
+      },
     },
     greenEvidence: {
       source: {
         binding: {
-          allowedModules: [
-            "node:assert/strict",
-            "node:test",
-            "../../scripts/ax/hook-registration.ts",
-          ],
-          forbidDynamicModuleAccess: true,
           kind: "import",
-          module: "../../scripts/ax/hook-registration.ts",
-          name: "renderHookRegistrationDocument",
+          module: "../../hooks/pi/policy.ts",
+          name: "toolDenial",
         },
-        callee: /^renderHookRegistrationDocument$/,
+        callee: /^toolDenial$/,
+        text: /["']bash["']/,
       },
-      assertion: { callee: /^assert\.match$/ },
+      assertion: { callee: /^assert\.ok$/ },
     },
   },
   "hook-entrypoint": {
@@ -681,9 +683,6 @@ export function canonicalOwnerFor(path: string): string | undefined {
   }
   if (path === "scripts/ax.ts" || path.startsWith("scripts/ax/")) {
     return "skills/ax-cli/SKILL.md";
-  }
-  if (path === "hooks/startup-git-sync.ts") {
-    return "rules/session-startup.md";
   }
   if (path.startsWith("hooks/")) {
     return "rules/command-and-tools.md";

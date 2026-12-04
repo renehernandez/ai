@@ -78,16 +78,6 @@ test("GREEN: Start Project owns complete read-only intake, not breakdown", () =>
   assert.doesNotMatch(intake, /^allowed-tools:.*(?:Write|Edit|Bash)/m);
 });
 
-test("start-project metadata advertises intake rather than implementation", () => {
-  const metadata = read("skills/start-project/agents/openai.yaml");
-
-  assert.match(metadata, /display_name: "Start Project"/);
-  assert.match(metadata, /short_description:.*(?:map|intake|context)/i);
-  assert.match(metadata, /default_prompt:.*\$start-project/);
-  assert.match(metadata, /default_prompt:.*Project Brief/i);
-  assert.doesNotMatch(metadata, /(?:implement|publish|provider-write)/i);
-});
-
 test("Explore routes explicit retrospective outcomes without a new lifecycle mode", () => {
   const explore = read("skills/explore/SKILL.md");
   assert.match(

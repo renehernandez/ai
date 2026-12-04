@@ -31,81 +31,61 @@ function withTempDir(callback: (root: string) => void): void {
   }
 }
 
-function config(): AxRuntimeConfig {
-  return {
+const misePins = {
+  node: "26.3.0",
+  pnpm: "12.16.1",
+  "npm:@earendil-works/pi-coding-agent": "1.5.0",
+  "npm:@fission-ai/openspec": "1.15.0",
+};
+
+function miseOptions(root: string, tools: Record<string, string> = misePins) {
+  const config: AxRuntimeConfig = {
     version: 1,
     runtime: {
       canonicalSkillsDir: "~/.agents/skills",
       skillSymlinkTargets: ["~/.codex/skills"],
       configs: {
-        codex: {
-          target: "~/.codex/config.toml",
-          managed: {
-            features: {
-              memories: true,
-              multi_agent_v2: {
-                enabled: true,
-                max_concurrent_threads_per_session: 10,
-              },
-            },
-            agents: { max_depth: 1 },
-            memories: {
-              generate_memories: true,
-              use_memories: true,
-            },
-          },
-        },
+        mise: { target: "~/.config/mise/config.toml", managed: { tools } },
       },
     },
     profiles: { personal: { include: [], paths: [] } },
     blocks: {},
   };
-}
-
-function matchingToml(): string {
-  return `model = "gpt-test"
-
-[features]
-js_repl = false
-memories = true
-
-[features.multi_agent_v2]
-enabled = true
-max_concurrent_threads_per_session = 10
-
-[agents]
-max_depth = 1
-
-[memories]
-generate_memories = true
-use_memories = true
-
-[projects."/machine/specific/path"]
-trust_level = "trusted"
-`;
-}
-
-function options(root: string) {
-  const home = join(root, "isolated-home");
   return {
     sourceRoot: join(root, "source"),
-    config: config(),
+    config,
     runtimeRoot: join(root, "isolated-runtime"),
-    home,
+    home: join(root, "isolated-home"),
     liveHome: join(root, "live-home"),
     sourceVerified: false,
-    validator: (candidateHome: string) => {
+    miseValidator: (candidateHome: string) => {
       assert.match(
         readFileSync(join(candidateHome, "config.toml"), "utf-8"),
-        /max_concurrent_threads_per_session = 10/,
+        /^"npm:@earendil-works\/pi-coding-agent" = "1\.5\.0"$/m,
       );
       return { status: 0 };
     },
   };
 }
 
-function writeConfig(home: string, content: string): string {
-  const path = join(home, ".codex", "config.toml");
+function matchingToml(): string {
+  return `[tools]\n${Object.entries(misePins)
+    .map(
+      ([name, version]) =>
+        `${JSON.stringify(name)} = ${JSON.stringify(version)}\n`,
+    )
+    .join("")}`;
+}
+
+const userMiseConfig = `# personal tools
+[tools]
+"npm:ccmanager" = "latest"
+ruby = "3.4.1"
+"npm:@fission-ai/openspec" = "1.2.0" # pinned by hand
+`;
+
+function writeMiseConfig(home: string, content: string): string {
+  const path = join(home, ".config", "mise", "config.toml");
   mkdirSync(join(path, ".."), { recursive: true });
   writeFileSync(path, content, "utf-8");
   return path;
@@ -113,86 +93,52 @@ function writeConfig(home: string, content: string): string {
 
 test("status reports exact managed paths and path-specific drift", () => {
   withTempDir((root) => {
-    const input = options(root);
-    const path = writeConfig(input.home, matchingToml());
+    const input = miseOptions(root);
+    const path = writeMiseConfig(input.home, matchingToml());
     const matching = inspectManagedConfigs(input);
 
     assert.equal(matching.ok, true);
-    assert.deepEqual(matching.tools.codex.managedPaths, [
-      "agents.max_depth",
-      "features.memories",
-      "features.multi_agent_v2.enabled",
-      "features.multi_agent_v2.max_concurrent_threads_per_session",
-      "memories.generate_memories",
-      "memories.use_memories",
+    assert.deepEqual(matching.tools.mise.managedPaths, [
+      "tools.node",
+      "tools.npm:@earendil-works/pi-coding-agent",
+      "tools.npm:@fission-ai/openspec",
+      "tools.pnpm",
     ]);
 
-    writeFileSync(
-      path,
-      matchingToml().replace("max_depth = 1", "max_depth = 2"),
-    );
+    writeFileSync(path, matchingToml().replace('"26.3.0"', '"26.0.0"'));
     const drifted = inspectManagedConfigs(input);
     assert.equal(drifted.ok, false);
-    assert.deepEqual(drifted.tools.codex.drift, [
+    assert.deepEqual(drifted.tools.mise.drift, [
       {
-        path: "agents.max_depth",
-        expected: 1,
-        actual: 2,
+        path: "tools.node",
+        expected: "26.3.0",
+        actual: "26.0.0",
         reason: "different",
       },
     ]);
-    assert.match(drifted.findings[0], /codex\.agents\.max_depth/);
-  });
-});
-
-test("sync changes managed scalars while preserving unowned source content", () => {
-  withTempDir((root) => {
-    const input = options(root);
-    const original = matchingToml()
-      .replace("memories = true", 'memories = "wrong" # managed comment')
-      .replace("max_depth = 1", "max_depth = 2");
-    const path = writeConfig(input.home, `# machine comment\n${original}`);
-
-    const result = syncManagedConfigs(input);
-    const synchronized = readFileSync(path, "utf-8");
-
-    assert.deepEqual(result.changedPaths, [path]);
-    assert.match(synchronized, /^# machine comment/m);
-    assert.match(synchronized, /memories = true # managed comment/);
-    assert.match(synchronized, /max_depth = 1/);
-    assert.match(synchronized, /js_repl = false/);
-    assert.match(
-      synchronized,
-      /\[projects\."\/machine\/specific\/path"]\ntrust_level = "trusted"/,
-    );
+    assert.match(drifted.findings[0], /mise\.tools\.node/);
   });
 });
 
 test("sync inserts managed keys before an array-of-tables boundary", () => {
   withTempDir((root) => {
-    const input = options(root);
-    const original = matchingToml()
-      .replace("[agents]\nmax_depth = 1", "[agents]")
-      .replace(
-        "[memories]",
-        '[[plugins]]\nname = "machine-plugin"\n\n[memories]',
-      );
-    const path = writeConfig(input.home, original);
+    const input = miseOptions(root);
+    const original = `${matchingToml().replace(/^"node".*\n/m, "")}\n[[plugins]]\nname = "machine-plugin"\n`;
+    const path = writeMiseConfig(input.home, original);
 
     syncManagedConfigs(input);
 
-    const synchronized = readFileSync(path, "utf-8");
     assert.match(
-      synchronized,
-      /\[agents]\nmax_depth = 1\n\n\[\[plugins]]\nname = "machine-plugin"/,
+      readFileSync(path, "utf-8"),
+      /node = "26\.3\.0"\n\n\[\[plugins]]\nname = "machine-plugin"/,
     );
   });
 });
 
 test("sync creates a minimal private config when the target is absent", () => {
   withTempDir((root) => {
-    const input = options(root);
-    const path = join(input.home, ".codex", "config.toml");
+    const input = miseOptions(root);
+    const path = join(input.home, ".config", "mise", "config.toml");
 
     const result = syncManagedConfigs(input);
 
@@ -204,8 +150,8 @@ test("sync creates a minimal private config when the target is absent", () => {
 
 test("matching sync validates but does not rewrite the target", () => {
   withTempDir((root) => {
-    const input = options(root);
-    const path = writeConfig(input.home, matchingToml());
+    const input = miseOptions(root);
+    const path = writeMiseConfig(input.home, matchingToml());
     chmodSync(path, 0o640);
     const prepared = prepareManagedConfigs(input);
     let applyCalled = false;
@@ -223,57 +169,32 @@ test("matching sync validates but does not rewrite the target", () => {
   });
 });
 
-test("validator failure leaves the original target unchanged", () => {
-  withTempDir((root) => {
-    const input = options(root);
-    const path = writeConfig(
-      input.home,
-      matchingToml().replace("max_depth = 1", "max_depth = 2"),
-    );
-    const original = readFileSync(path, "utf-8");
-
-    assert.throws(
-      () =>
-        prepareManagedConfigs({
-          ...input,
-          validator: () => ({ status: 1, stderr: "strict config rejected" }),
-        }),
-      /managed_config_validator_failed: strict config rejected/,
-    );
-    assert.equal(readFileSync(path, "utf-8"), original);
-  });
-});
-
 test("concurrent target changes abort the atomic apply", () => {
   withTempDir((root) => {
-    const input = options(root);
-    const path = writeConfig(
+    const input = miseOptions(root);
+    const path = writeMiseConfig(
       input.home,
-      matchingToml().replace("max_depth = 1", "max_depth = 2"),
+      matchingToml().replace('"26.3.0"', '"26.0.0"'),
     );
     const prepared = prepareManagedConfigs(input);
-    const desktopUpdate = `${matchingToml()}\n# desktop update\n`;
+    const userUpdate = `${matchingToml()}\n# user update\n`;
 
     assert.throws(
       () =>
         applyPreparedManagedConfigs(prepared, {
-          beforeApply: () => writeFileSync(path, desktopUpdate, "utf-8"),
+          beforeApply: () => writeFileSync(path, userUpdate, "utf-8"),
         }),
       /managed_config_target_changed/,
     );
-    assert.equal(readFileSync(path, "utf-8"), desktopUpdate);
+    assert.equal(readFileSync(path, "utf-8"), userUpdate);
   });
 });
 
 test("unverified source requires isolated HOME as well as runtime state", () => {
   withTempDir((root) => {
     const liveHome = join(root, "live-home");
-    const input = {
-      ...options(root),
-      home: liveHome,
-      liveHome,
-    };
-    writeConfig(liveHome, matchingToml());
+    const input = { ...miseOptions(root), home: liveHome, liveHome };
+    writeMiseConfig(liveHome, matchingToml());
 
     assert.throws(
       () => syncManagedConfigs(input),
@@ -285,14 +206,10 @@ test("unverified source requires isolated HOME as well as runtime state", () => 
 test("physical HOME identity prevents a symlink alias from reaching live config", () => {
   withTempDir((root) => {
     const liveHome = join(root, "live-home");
-    writeConfig(liveHome, matchingToml());
+    writeMiseConfig(liveHome, matchingToml());
     const homeAlias = join(root, "isolated-looking-home");
     symlinkSync(liveHome, homeAlias);
-    const input = {
-      ...options(root),
-      home: homeAlias,
-      liveHome,
-    };
+    const input = { ...miseOptions(root), home: homeAlias, liveHome };
 
     assert.throws(
       () => syncManagedConfigs(input),
@@ -303,12 +220,13 @@ test("physical HOME identity prevents a symlink alias from reaching live config"
 
 test("symlinked targets and noncanonical managed paths fail closed", () => {
   withTempDir((root) => {
-    const input = options(root);
-    const codexDir = join(input.home, ".codex");
-    mkdirSync(codexDir, { recursive: true });
+    const input = miseOptions(root);
+    const miseDir = join(input.home, ".config", "mise");
+    mkdirSync(miseDir, { recursive: true });
+    const path = join(miseDir, "config.toml");
     const external = join(root, "external.toml");
     writeFileSync(external, matchingToml());
-    symlinkSync(external, join(codexDir, "config.toml"));
+    symlinkSync(external, path);
 
     assert.equal(inspectManagedConfigs(input).ok, false);
     assert.match(
@@ -316,86 +234,36 @@ test("symlinked targets and noncanonical managed paths fail closed", () => {
       /managed_config_target_unsafe/,
     );
 
-    rmSync(join(codexDir, "config.toml"));
-    writeFileSync(
-      join(codexDir, "config.toml"),
-      `features.memories = false\n\n[features.multi_agent_v2]\nenabled = true\nmax_concurrent_threads_per_session = 10\n\n[agents]\nmax_depth = 1\n\n[memories]\ngenerate_memories = true\nuse_memories = true\n`,
-    );
+    rmSync(path);
+    writeFileSync(path, 'tools.node = "26.0.0"\n');
     assert.throws(
-      () => prepareManagedConfigs(input),
-      /managed_config_path_uneditable: features.memories/,
+      () => prepareManagedConfigs(miseOptions(root, { node: misePins.node })),
+      /managed_config_path_uneditable: tools\.node/,
     );
   });
 });
 
-test("validate remains read-only and requires convergence plus Codex config loading", () => {
+test("validate remains read-only and requires convergence plus mise config loading", () => {
   withTempDir((root) => {
-    const input = options(root);
-    const path = writeConfig(input.home, matchingToml());
+    const input = miseOptions(root);
+    const path = writeMiseConfig(input.home, matchingToml());
 
     const report = validateManagedConfigs(input);
-    assert.equal(report.tools.codex.validator, "passed");
+    assert.equal(report.tools.mise.validator, "passed");
     assert.equal(readFileSync(path, "utf-8"), matchingToml());
 
-    writeFileSync(
-      path,
-      matchingToml().replace("use_memories = true", "use_memories = false"),
-    );
+    writeFileSync(path, matchingToml().replace('"26.3.0"', '"26.0.0"'));
     const drifted = validateManagedConfigs({
       ...input,
-      validator: () => {
+      miseValidator: () => {
         throw new Error("validator must not run for a drifted config");
       },
     });
     assert.equal(drifted.ok, false);
-    assert.equal(drifted.tools.codex.validator, "not_run");
-    assert.match(drifted.findings[0], /memories\.use_memories/);
+    assert.equal(drifted.tools.mise.validator, "not_run");
+    assert.match(drifted.findings[0], /tools\.node/);
   });
 });
-
-const misePins = {
-  node: "26.3.0",
-  pnpm: "12.16.1",
-  "npm:@earendil-works/pi-coding-agent": "1.5.0",
-  "npm:@fission-ai/openspec": "1.15.0",
-};
-
-function miseOptions(root: string, tools: Record<string, string> = misePins) {
-  const input = options(root);
-  return {
-    ...input,
-    config: {
-      ...input.config,
-      runtime: {
-        ...input.config.runtime,
-        configs: {
-          mise: { target: "~/.config/mise/config.toml", managed: { tools } },
-        },
-      },
-    },
-    miseValidator: (candidateHome: string) => {
-      assert.match(
-        readFileSync(join(candidateHome, "config.toml"), "utf-8"),
-        /^"npm:@earendil-works\/pi-coding-agent" = "1\.5\.0"$/m,
-      );
-      return { status: 0 };
-    },
-  };
-}
-
-const userMiseConfig = `# personal tools
-[tools]
-"npm:ccmanager" = "latest"
-ruby = "3.4.1"
-"npm:@fission-ai/openspec" = "1.2.0" # pinned by hand
-`;
-
-function writeMiseConfig(home: string, content: string): string {
-  const path = join(home, ".config", "mise", "config.toml");
-  mkdirSync(join(path, ".."), { recursive: true });
-  writeFileSync(path, content, "utf-8");
-  return path;
-}
 
 test("mise pins use quoted npm keys, keep unowned tools and comments, and converge once", () => {
   withTempDir((root) => {

@@ -26,15 +26,10 @@ test("mode-owned helper scripts stay inside their portable skill folder", () => 
   }
 });
 
-test("each mode package is self-contained and exposes OpenAI metadata", () => {
+test("each mode package is self-contained", () => {
   for (const mode of modeNames) {
     const skillRoot = join(repoRoot, "skills", mode);
     assert.equal(existsSync(join(skillRoot, "SKILL.md")), true, mode);
-    assert.equal(
-      existsSync(join(skillRoot, "agents", "openai.yaml")),
-      true,
-      `${mode} metadata`,
-    );
   }
 });
 

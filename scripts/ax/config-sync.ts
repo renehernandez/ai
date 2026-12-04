@@ -34,7 +34,6 @@ import { hashPath, type ObservedHash } from "./source-snapshot.ts";
 import {
   flattenManagedLeaves,
   parseToml,
-  runCodexConfigValidator,
   runMiseConfigValidator,
   updateTomlDocument,
   validateTomlCandidate,
@@ -179,7 +178,6 @@ export type ManagedConfigOptions = {
   home?: string;
   liveHome?: string;
   sourceVerified?: boolean;
-  validator?: TomlConfigValidator;
   miseValidator?: TomlConfigValidator;
 };
 
@@ -191,7 +189,6 @@ export type ManagedLeaf = {
 
 type ResolvedToolConfig = {
   name:
-    | "codex"
     | "mise"
     | "pi"
     | "piModels"
@@ -231,9 +228,7 @@ export type PreparedManagedConfigs = {
   runtimeRoot: string;
 };
 
-const CODEX_TARGET = "~/.codex/config.toml";
 const CONFIG_TARGETS = {
-  codex: CODEX_TARGET,
   mise: "~/.config/mise/config.toml",
   pi: "~/.pi/agent/settings.json",
   piModels: "~/.pi/agent/models.json",
@@ -391,11 +386,6 @@ function prepareCore(
           .join(", ")}`,
       );
     }
-    if (tool.name === "codex")
-      validateTomlCandidate(
-        candidate ?? "",
-        input.validator ?? runCodexConfigValidator,
-      );
     if (tool.name === "mise")
       validateTomlCandidate(
         candidate ?? "",
@@ -577,7 +567,7 @@ function compareTool(
 }
 
 function isToml(name: string): boolean {
-  return name === "codex" || name === "mise";
+  return name === "mise";
 }
 
 function compareLeaves(

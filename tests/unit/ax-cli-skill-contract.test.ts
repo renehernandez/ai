@@ -7,7 +7,6 @@ const commands = readFileSync(
   "skills/ax-cli/references/command-routing.md",
   "utf8",
 );
-const metadata = readFileSync("skills/ax-cli/agents/openai.yaml", "utf8");
 
 test("AX runtime routing keeps one authoritative mutation boundary", () => {
   assert.match(skill, /^name: ax-cli$/m);
@@ -45,12 +44,10 @@ test("AX managed configs follow the selected profile and leave omitted tools to 
 test("AX feature proof isolates both runtime and tool configuration", () => {
   assert.match(commands, /HOME=<isolated-home>/);
   assert.match(commands, /--runtime-root <isolated-runtime-root>/);
-  assert.match(metadata, /default_prompt:/);
-  assert.match(metadata, /ax sync/i);
 });
 
 test("AX excludes retired workflow and mutation surfaces", () => {
-  const corpus = `${skill}\n${commands}\n${metadata}`;
+  const corpus = `${skill}\n${commands}`;
   for (const pattern of [
     /top-level `install\|update/,
     /\bax commit\b/,

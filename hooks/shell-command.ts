@@ -1,10 +1,3 @@
-export type JsonObject = Record<string, unknown>;
-
-export type CommandLookup = {
-  command: string;
-  path: string[];
-};
-
 export type ShellWord = {
   value: string;
   dynamic: boolean;
@@ -37,40 +30,6 @@ const COMMAND_PREFIXES = new Set([
 
 export function isShellCommandFlag(value: string): boolean {
   return /^-[A-Za-z]*c[A-Za-z]*$/u.test(value);
-}
-
-export function asObject(value: unknown): JsonObject | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as JsonObject)
-    : undefined;
-}
-
-export function getNested(payload: JsonObject, path: string[]): unknown {
-  let current: unknown = payload;
-  for (const key of path) {
-    const object = asObject(current);
-    if (!object) return undefined;
-    current = object[key];
-  }
-  return current;
-}
-
-export function commandFromPayload(
-  payload: JsonObject,
-): CommandLookup | undefined {
-  const candidates = [
-    ["tool_input", "command"],
-    ["tool_input", "cmd"],
-    ["input", "command"],
-    ["input", "cmd"],
-    ["arguments", "command"],
-    ["arguments", "cmd"],
-  ];
-  for (const path of candidates) {
-    const value = getNested(payload, path);
-    if (typeof value === "string") return { command: value, path };
-  }
-  return undefined;
 }
 
 export function tokenize(command: string): ShellWord[][] {

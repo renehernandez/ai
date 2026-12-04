@@ -23,7 +23,7 @@ bin/bootstrap personal
 Use `work` for the work profile. The script is safe to re-run and stops at the
 first failing step, naming it. In order, it:
 
-1. installs the `Brewfile`: mise, plus the Herdr, Claude Code, and Codex apps.
+1. installs the `Brewfile`: mise, plus the Herdr and Claude Code apps.
    Homebrew does not pin these; they update to the latest release.
 2. installs herdr-core (`hc`) into `~/.local/bin` with its vendor installer
    when `hc` is missing or older than the recorded minimum. The installer
@@ -43,7 +43,7 @@ first failing step, naming it. In order, it:
    PATH, each with a suggested removal command. It never uninstalls anything.
 
 Afterwards, run `hc server restart` after any PATH change (running terminals
-keep going), and sign in where needed: Claude Code, `codex login`, and Pi's `/login`. To change a version,
+keep going), and sign in where needed: Claude Code and Pi's `/login`. To change a version,
 edit its pin (`runtime.configs.mise` in `ax.config.json`, the repo
 `mise.toml`, or `packageManager`) and re-run bootstrap from `main`. pnpm is
 pinned in all three places; a unit test keeps them in agreement.
@@ -120,8 +120,8 @@ Scoped `skills`, `instructions`, `hooks`, and `configs` status/validate
 commands apply the same offline boundary to one surface.
 
 The `configs` scope compares tracked leaf values with the local tool config.
-`configs validate` additionally runs the installed Codex config loader
-against a temporary candidate home. It does not mutate the target.
+`configs validate` additionally runs each tool's validator against a temporary
+candidate home. It does not mutate the target.
 
 ## Synchronize managed tool configs
 
@@ -130,17 +130,6 @@ A profile may declare its own `configs` in the same shape; sync, status and
 validate apply the global declarations plus the selected profile's. A tool
 declared both globally and by the selected profile is an error, and a profile
 that omits a tool leaves that file to the machine.
-The first handler manages these exact TOML leaves in
-`~/.codex/config.toml`:
-
-| Managed leaf | Value |
-| --- | --- |
-| `features.memories` | `true` |
-| `features.multi_agent_v2.enabled` | `true` |
-| `features.multi_agent_v2.max_concurrent_threads_per_session` | `10` |
-| `agents.max_depth` | `1` |
-| `memories.generate_memories` | `true` |
-| `memories.use_memories` | `true` |
 
 Parent tables are grouping only. AX preserves every unowned value and unowned
 source text, including project trust entries, plugins, MCP servers, providers,
@@ -154,15 +143,14 @@ pnpm ax configs validate
 ```
 
 Status reports each missing or differing leaf. Sync starts from the existing
-file, constructs a source-preserving candidate, parses the complete TOML, and
-runs `codex features list` against a temporary `CODEX_HOME`. This loads the
-complete config schema and types without requiring auth or connectivity. AX then
-verifies that Codex Desktop has not changed the original bytes and uses a
-recoverable transaction. A matching file is not rewritten. Validate is
-read-only and requires both convergence and a successful Codex load.
+file, constructs a source-preserving candidate, parses the complete TOML,
+runs the tool's validator against the candidate, verifies that the original
+bytes have not changed, and uses a recoverable transaction. A matching file
+is not rewritten. Validate is read-only and requires both convergence and a
+successful validator run.
 
 `runtime.configs.mise` manages the `[tools]` pins in
-`~/.config/mise/config.toml` the same way, leaving other tools and comments
+`~/.config/mise/config.toml`, leaving other tools and comments
 untouched. Keys outside the bare-key set, such as
 `"npm:@earendil-works/pi-coding-agent"`, are written quoted. Its validator runs
 `mise ls --global --offline` against the candidate with isolated mise
@@ -620,8 +608,9 @@ managed assets.
 Before merge, run AX behavior only with isolated HOME, cache, skill,
 instruction, hook, profile, and config roots. Feature branches, dirty source,
 and disposable worktrees cannot target canonical live runtime roots.
-`--runtime-root` does not redirect `~/.codex/config.toml`; config proof
-therefore requires an isolated HOME and an isolated runtime root. AX rejects an
+`--runtime-root` does not redirect managed tool configs such as
+`~/.config/mise/config.toml`; config proof therefore requires an isolated HOME
+and an isolated runtime root. AX rejects an
 unverified source that points either surface at the operating system user's
 live home.
 

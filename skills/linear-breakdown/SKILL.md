@@ -1,7 +1,7 @@
 ---
 name: linear-breakdown
 description: Use when collaboratively turning plans, OpenSpec changes, specs, design docs, or implementation proposals into Linear issues, milestones, projects, or delivery slices.
-allowed-tools: Read, Glob, Grep, AskUserQuestion, Bash(linearis:*), Bash(jq:*), mcp__linear__*, mcp__codex_apps__linear_*
+allowed-tools: Read, Glob, Grep, AskUserQuestion, Bash(linearis:*), Bash(jq:*), mcp__linear__*
 ---
 
 # Linear Breakdown

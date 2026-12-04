@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   lstatSync,
@@ -13,8 +14,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { prepareManagedConfigs } from "../../scripts/ax/config-sync.ts";
+import { defaultRuntimeRoot } from "../../scripts/ax/profile-state.ts";
 import {
+  assertVerifiedLiveSource,
   type AxRuntimeConfig,
+  sourceIsVerifiedForLiveMutation,
   syncRuntime,
 } from "../../scripts/ax/runtime-sync.ts";
 
@@ -33,6 +37,85 @@ function withTempDir(callback: (root: string) => void): void {
     rmSync(root, { force: true, recursive: true });
   }
 }
+
+function runGit(args: string[], cwd: string): string {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
+  );
+  const result = spawnSync(
+    "git",
+    [
+      "-c",
+      "user.email=ax@example.test",
+      "-c",
+      "user.name=AX Test",
+      "-c",
+      "commit.gpgsign=false",
+      "-c",
+      "core.hooksPath=/dev/null",
+      ...args,
+    ],
+    { cwd, encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  assert.equal(
+    result.status,
+    0,
+    `git ${args.join(" ")} failed\n${result.error?.message ?? ""}\n${result.stderr}\n${result.stdout}`,
+  );
+  return result.stdout.trim();
+}
+
+function commitFile(
+  cwd: string,
+  path: string,
+  content: string,
+  message: string,
+): void {
+  writeFileSync(join(cwd, path), content, "utf8");
+  runGit(["add", path], cwd);
+  runGit(["commit", "-m", message], cwd);
+}
+
+function withGitFixture(
+  callback: (root: string, plain: string, disposable: string) => void,
+): void {
+  withTempDir((root) => {
+    const remote = join(root, "remote.git");
+    const seed = join(root, "seed");
+    const plain = join(root, "plain", "source");
+    const disposable = join(root, ".codex", "worktrees", "fixture", "source");
+    runGit(["init", "--bare", "-b", "main", remote], root);
+    runGit(["init", "-b", "main", seed], root);
+    commitFile(seed, "README.md", "base\n", "base");
+    runGit(["remote", "add", "origin", remote], seed);
+    runGit(["push", "origin", "main"], seed);
+    runGit(["clone", remote, plain], root);
+    runGit(["clone", remote, disposable], root);
+    callback(root, plain, disposable);
+  });
+}
+
+test("a clean default-branch worktree under .codex/worktrees is refused as a live-runtime source", () => {
+  withGitFixture((root, plain, disposable) => {
+    assert.equal(sourceIsVerifiedForLiveMutation(plain), true);
+    assert.equal(sourceIsVerifiedForLiveMutation(disposable), false);
+    const { HOME, AX_ISOLATED_RUNTIME } = process.env;
+    try {
+      process.env.HOME = join(root, "home");
+      delete process.env.AX_ISOLATED_RUNTIME;
+      assert.throws(
+        () => assertVerifiedLiveSource(disposable, defaultRuntimeRoot()),
+        /disposable worktree requires an isolated runtime root/u,
+      );
+    } finally {
+      if (HOME === undefined) delete process.env.HOME;
+      else process.env.HOME = HOME;
+      if (AX_ISOLATED_RUNTIME === undefined)
+        delete process.env.AX_ISOLATED_RUNTIME;
+      else process.env.AX_ISOLATED_RUNTIME = AX_ISOLATED_RUNTIME;
+    }
+  });
+});
 
 function fixture(root: string): Fixture {
   const sourceRoot = join(root, "source");

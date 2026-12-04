@@ -6,15 +6,6 @@ import test from "node:test";
 const root = process.cwd();
 
 const modes = ["execute", "explore", "finish", "plan", "review"];
-const restoredSpecialists = [
-  "brainstorming",
-  "change-request-create",
-  "github-adapter-review",
-  "gitlab-adapter-review",
-  "nitro-review-feedback",
-  "openspec-tasks",
-  "start-project",
-];
 const retainedSpecialists = [
   "ai-readiness-upkeep",
   "ax-cli",
@@ -141,11 +132,6 @@ test("retired lifecycle packages and root workflow state are absent", () => {
       true,
       name,
     );
-    assert.equal(
-      existsSync(join(root, "skills", name, "agents", "openai.yaml")),
-      true,
-      `${name} OpenAI metadata`,
-    );
   }
   for (const name of retiredLifecycleSkills) {
     assert.equal(existsSync(join(root, "skills", name)), false, name);
@@ -155,13 +141,6 @@ test("retired lifecycle packages and root workflow state are absent", () => {
       existsSync(join(root, "skills", name, "SKILL.md")),
       true,
       name,
-    );
-  }
-  for (const name of restoredSpecialists) {
-    assert.equal(
-      existsSync(join(root, "skills", name, "agents", "openai.yaml")),
-      true,
-      `${name} OpenAI metadata`,
     );
   }
   for (const name of retiredRootHelpers) {

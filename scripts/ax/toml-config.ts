@@ -300,27 +300,6 @@ function versionBelow(found: number[], minimum: number[]): boolean {
   return index >= 0 && found[index] < minimum[index];
 }
 
-export function runCodexConfigValidator(
-  candidateHome: string,
-): ReturnType<TomlConfigValidator> {
-  const result = spawnSync("codex", ["features", "list"], {
-    encoding: "utf-8",
-    env: {
-      ...process.env,
-      CODEX_HOME: candidateHome,
-      TERM: process.env.TERM || "xterm-256color",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 60_000,
-  });
-  return {
-    status: result.status,
-    stdout: result.stdout ?? "",
-    stderr: result.stderr ?? "",
-    error: result.error?.message,
-  };
-}
-
 export function parseToml(
   content: string,
   path: string,

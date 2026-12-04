@@ -193,6 +193,16 @@ const managedSkills = (
   }
 ).skills.flatMap(({ names }) => names);
 
+test("the staged config installs skills only for Pi and declares no Claude or Codex target", () => {
+  const config = JSON.parse(read("ax.config.json")) as typeof axConfig;
+  assert.deepEqual(config.runtime.skillSymlinkTargets, ["~/.pi/agent/skills"]);
+  assert.deepEqual(Object.keys(config.runtime.instructionSymlinkTargets), [
+    "agents",
+    "pi",
+  ]);
+  assert.equal("targets" in config.runtime.hooks, false);
+});
+
 const verifiedReport = {
   branch: "feature",
   head: "68593b1531b5ad5a30e9e5c686571e11b13c63f0",
@@ -1121,10 +1131,7 @@ test("GREEN skill-rule-evals: both profiles install the startup rule that names 
     startup,
     /automatically for the `orchestrator` role only[\s\S]*No\s+managed role, the orchestrator included, runs the rename itself/,
   );
-  assert.match(
-    startup,
-    /\*\*Unmanaged top-level sessions\*\* \(Codex, Claude Code, and plain Pi/,
-  );
+  assert.match(startup, /\*\*Unmanaged top-level sessions\*\* \(plain Pi in a/);
   const boundary = read(
     "skills/herdr-orchestration/references/workflow.md",
   ).replace(/\s+/g, " ");
@@ -1999,4 +2006,15 @@ test("GREEN skill-rule-evals: the OpenSpec config exposes only Pi entrypoints", 
     skillTargets: { pi: ".pi/skills" },
     commandTargets: { pi: ".pi/prompts" },
   });
+});
+
+test("managed skills ship no Codex adapter metadata", () => {
+  for (const name of managedSkills) {
+    const path = `skills/${name}/agents/openai.yaml`;
+    assert.throws(
+      () => read(path),
+      /staged repository path is unavailable/u,
+      path,
+    );
+  }
 });

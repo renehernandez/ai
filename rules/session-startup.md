@@ -54,7 +54,7 @@ the sidebar, with a short summary of about 40 characters or less, such as
   managed policy denies `herdr-app do space.rename` to every role, so only the
   orchestrator's adapter renames the space, and the `planner` alias,
   implementers, reviewers, authors, consult planners, and `side` never do.
-- **Unmanaged top-level sessions** (Codex, Claude Code, and plain Pi in a
+- **Unmanaged top-level sessions** (plain Pi in a
   Herdr terminal without a `parent`): name the space when a substantive task
   starts and again whenever the work changes direction, using the two steps
   below. The steps apply to these sessions only.

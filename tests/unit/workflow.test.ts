@@ -6485,3 +6485,10 @@ test("GREEN pi-workflow: every worker prompt's one example parses through its re
     ),
   );
 });
+
+test("herdr-orchestration ships no Codex adapter metadata", () => {
+  assert.throws(
+    () => read("skills/herdr-orchestration/agents/openai.yaml"),
+    /staged repository path is unavailable/u,
+  );
+});
