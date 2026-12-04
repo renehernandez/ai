@@ -575,6 +575,19 @@ the web, and has no shell, edits, or MCP. Its terminal carries `ax.role=side`
 and no `ax.workflow` label, so the runner, its watcher, and `cleanup` never
 treat it as a worker, and the runner never launches it.
 
+A person's `/new-space <project>`, registered only for the `orchestrator` role
+and its `planner` alias, runs the `herdr-new-space` script through the
+adapter's own exec, outside the runner, to create a fresh worktree and a Herdr
+space that starts the orchestrator, as `cmd-k cmd-s` does. The policy denies
+agent shell calls in every role that execute `new-space.ts` with anything but
+`--list`, `--help`, or `-h`. Behind `npx`, `npm exec`, or `pnpm exec` or `dlx`
+it skips the runner's own known options, and a dynamic or unknown option before
+the program fails closed when a later word names `new-space.ts`. It inspects
+command text only, so a renamed copy,
+a dynamic path such as `node "$S" ai`, an unknown runner, or inline
+interpreter code remains a residual gap, as it already is for any interpreter
+that calls `herdr-app do`.
+
 These controls govern managed launches and tools. They are not an operating
 system sandbox, and direct unmanaged Pi sessions do not acquire these guarantees.
 Do not change live runtime configuration to work around a failed control.

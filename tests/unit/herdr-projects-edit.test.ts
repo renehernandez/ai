@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 import {
   branchName,
   clickItem,
   menuWrites,
+  newProjectSpace,
   newWorktree,
+  ORCHESTRATOR_ARGV,
   projectMenuRows,
   saveConfig,
 } from "../../herdr-app/mods/projects-edit/edit.js";
@@ -271,6 +275,191 @@ test("a failed fetch or add reports git's error; a cancelled run adds nothing", 
   );
   r = repo({ fail: { worktree: "fatal: already exists" } });
   await assert.rejects(newWorktree(r.io(), "/src/ai", "ai"), /already exists/);
+});
+
+// The repo's io with exec results that match `when` replaced by `answer`.
+function failing(
+  r: ReturnType<typeof repo>,
+  when: (cmd: string, args: string[]) => boolean,
+  answer: Record<string, unknown>,
+) {
+  const io = r.io();
+  return {
+    ...io,
+    exec: async (
+      cmd: string,
+      args: string[],
+      opts?: { cwd?: string; timeout?: number },
+    ) => {
+      const real = await io.exec(cmd, args, opts);
+      return when(cmd, args) ? answer : real;
+    },
+  };
+}
+const TIMEOUT = { code: null, stdout: "", stderr: "", failure: "timed out" };
+const SPAWN = { code: null, stdout: "", stderr: "", failure: "spawn ENOENT" };
+const added = (r: ReturnType<typeof repo>) =>
+  r.calls.filter((c) => c.args[0] === "worktree").length;
+
+test("a probe or fetch that did not complete stops before the add, never read as absent", async () => {
+  const probes = {
+    "rev-parse": (cmd: string, args: string[]) =>
+      cmd === "git" && args[0] === "rev-parse",
+    "test -e": (cmd: string) => cmd === "test",
+    fetch: (cmd: string, args: string[]) => args[0] === "fetch",
+  };
+  for (const [name, when] of Object.entries(probes))
+    for (const answer of [TIMEOUT, SPAWN]) {
+      const r = repo();
+      const error = await newWorktree(
+        failing(r, when, answer),
+        "/src/ai",
+        "ai",
+      ).then(
+        () => assert.fail(`${name} ${answer.failure} resolved`),
+        (e) => e,
+      );
+      assert.equal(error.operational, true, name);
+      assert.equal(error.attempted, undefined, name);
+      assert.match(error.message, /did not complete: /u);
+      assert.ok(error.message.includes(answer.failure));
+      assert.equal(added(r), 0, `${name}: no add`);
+      if (name === "fetch") assert.equal(r.calls.length, 1, "nothing more");
+    }
+});
+
+test("a failed add keeps git's message and names the attempted branch and path", async () => {
+  const path = `${ROOT}/ai/${first}`;
+  const hook = "error: post-checkout hook failed";
+  let r = repo({ fail: { worktree: hook } });
+  let error = await newWorktree(r.io(), "/src/ai", "ai").catch((e) => e);
+  assert.equal(error.message, hook);
+  assert.deepEqual(error.attempted, { branch: first, path });
+  assert.equal(error.operational, undefined);
+  assert.equal(error.failure, undefined);
+  r = repo();
+  error = await newWorktree(
+    failing(r, (_c, args) => args[0] === "worktree", TIMEOUT),
+    "/src/ai",
+    "ai",
+  ).catch((e) => e);
+  assert.equal(error.message, "git worktree add failed.");
+  assert.deepEqual(error.attempted, { branch: first, path });
+  assert.equal(error.operational, true);
+  assert.equal(error.failure, "timed out");
+  assert.equal(added(r), 1);
+});
+
+test("an add the caller never started stops like a probe, without attempted", async () => {
+  const r = repo();
+  const failure = "not started: out of time";
+  const error = await newWorktree(
+    failing(r, (_c, args) => args[0] === "worktree", {
+      ...TIMEOUT,
+      failure,
+      notStarted: true,
+    }),
+    "/src/ai",
+    "ai",
+  ).catch((e) => e);
+  assert.equal(error.notStarted, true);
+  assert.equal(error.operational, true);
+  assert.equal(error.attempted, undefined);
+  assert.match(error.message, /^git worktree add .* did not complete: /u);
+  assert.ok(error.message.endsWith(failure));
+});
+
+test("a new project space opens one orchestrator space in the new worktree", async () => {
+  const r = repo();
+  const spaces: unknown[] = [];
+  const made = await newProjectSpace(
+    { ...r.io(), newSpace: async (args: unknown) => spaces.push(args) },
+    "/src/ai",
+    "ai",
+  );
+  const path = `${ROOT}/ai/${first}`;
+  assert.deepEqual(made, { path, branch: first });
+  assert.deepEqual(spaces, [{ folder: path, argv: ORCHESTRATOR_ARGV }]);
+  assert.equal(r.calls.at(-1)?.args[0], "worktree", "after the add");
+});
+
+test("a failed or cancelled worktree opens no space; a failed space names the worktree", async () => {
+  for (const opts of [
+    { fail: { fetch: "fatal: offline" } },
+    { fail: { worktree: "fatal: exists" } },
+  ]) {
+    const r = repo(opts);
+    let opened = 0;
+    await assert.rejects(
+      newProjectSpace(
+        { ...r.io(), newSpace: async () => opened++ },
+        "/src/ai",
+        "ai",
+      ),
+    );
+    assert.equal(opened, 0);
+  }
+  let r = repo();
+  let opened = 0;
+  await assert.rejects(
+    newProjectSpace(
+      { ...r.io(), cancelled: () => true, newSpace: async () => opened++ },
+      "/src/ai",
+      "ai",
+    ),
+    /Cancelled/,
+  );
+  assert.equal(opened, 0);
+  const path = `${ROOT}/ai/${first}`;
+  const refused = Object.assign(new Error("no window"), { uncertain: true });
+  r = repo();
+  const error = await newProjectSpace(
+    {
+      ...r.io(),
+      newSpace: async () => {
+        throw refused;
+      },
+    },
+    "/src/ai",
+    "ai",
+  ).catch((e) => e);
+  assert.equal(error, refused, "the same error object");
+  assert.equal(error.message, "no window");
+  assert.equal(error.uncertain, true);
+  assert.deepEqual(error.worktree, { path, branch: first });
+  r = repo();
+  const wrapped = await newProjectSpace(
+    {
+      ...r.io(),
+      newSpace: async () => {
+        throw "gone";
+      },
+    },
+    "/src/ai",
+    "ai",
+  ).catch((e) => e);
+  assert.ok(wrapped instanceof Error);
+  assert.equal(wrapped.message, "gone");
+  assert.deepEqual(wrapped.worktree, { path, branch: first });
+});
+
+test("the orchestrator argv is AX's managed cmd-n and Pi program argv", () => {
+  const { herdrKeys, herdrPrograms } = JSON.parse(
+    readFileSync(join(import.meta.dirname, "../../ax.config.json"), "utf8"),
+  ).runtime.configs;
+  const managed = (
+    config: { managedPaths: { path: string[]; value: unknown }[] },
+    path: string,
+  ) =>
+    config.managedPaths.find((entry) => entry.path.join(" ") === path)?.value;
+  assert.deepEqual(managed(herdrKeys, "global cmd-n"), {
+    command: "space.new",
+    args: { argv: ORCHESTRATOR_ARGV },
+  });
+  assert.deepEqual(
+    managed(herdrPrograms, "programs pi run"),
+    ORCHESTRATOR_ARGV,
+  );
 });
 
 test("worktrees go where settings.json's worktrees.directory says", async () => {

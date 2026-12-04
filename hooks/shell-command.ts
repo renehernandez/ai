@@ -163,10 +163,12 @@ export function basename(command: string): string {
   return command.slice(command.lastIndexOf("/") + 1);
 }
 
+// `env -S` runs its split string followed by its trailing words: splitCommand and splitArgs.
 export function unwrap(words: ShellWord[]): {
   words: ShellWord[];
   ambiguous: boolean;
   splitCommand?: ShellWord;
+  splitArgs?: ShellWord[];
 } {
   const withoutRedirections: ShellWord[] = [];
   let ambiguous = false;
@@ -215,6 +217,7 @@ export function unwrap(words: ShellWord[]): {
             words: [],
             ambiguous,
             splitCommand: remaining[index + 1],
+            splitArgs: remaining.slice(index + 2),
           };
         }
         if (/^-S.+/u.test(word.value)) {
@@ -225,6 +228,7 @@ export function unwrap(words: ShellWord[]): {
               value: word.value.slice(2),
               dynamic: word.dynamic,
             },
+            splitArgs: remaining.slice(index + 1),
           };
         }
         if (word.value.startsWith("--split-string=")) {
@@ -235,6 +239,7 @@ export function unwrap(words: ShellWord[]): {
               value: word.value.slice("--split-string=".length),
               dynamic: word.dynamic,
             },
+            splitArgs: remaining.slice(index + 1),
           };
         }
         if (word.value.startsWith("--chdir=")) {

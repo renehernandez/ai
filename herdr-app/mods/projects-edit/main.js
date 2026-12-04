@@ -9,8 +9,8 @@
 //   { menu: "tab", space, machine, folder }          Terminal and agents, started at folder
 //   { choosing: true }                     New space in…: pick a project by key (cmd-k cmd-s, sent by the sidebar)
 //
-// Every space made here starts the AX-managed Pi orchestrator (PI) in its
-// shell; the tab menu's Terminal is the plain shell.
+// Every space made here starts the AX-managed Pi orchestrator
+// (ORCHESTRATOR_ARGV) in its shell; the tab menu's Terminal is the plain shell.
 //
 // A project is a local git repo's main checkout, picked with the system folder
 // picker (a popup closes on click, so the dialog hosts the picker). A new
@@ -42,7 +42,8 @@ import {
 import {
   clickItem,
   menuWrites,
-  newWorktree,
+  newProjectSpace,
+  ORCHESTRATOR_ARGV,
   projectMenuRows,
   saveConfig,
 } from "./edit.js";
@@ -73,12 +74,6 @@ const newSpace = (path) =>
     height: 150,
     props: { newSpace: path },
   });
-// Herdr passes argv unexpanded, so sh expands $HOME; the launcher picks the selected profile's route.
-const PI = [
-  "sh",
-  "-c",
-  'exec node "$HOME/.agents/hooks/pi/launch.ts" orchestrator',
-];
 const configPath = () => `${appHome()}/${CONFIG_FILE}`;
 // Popup row heights, for a popup as tall as its rows (padding: p(5) twice).
 const ROW = {
@@ -180,7 +175,7 @@ export default class ProjectsEdit extends View {
     if (checking()) return;
     cx.spawn(async (cx) => {
       try {
-        const { path: folder } = await newWorktree(
+        await newProjectSpace(
           {
             exec,
             home: home(),
@@ -191,11 +186,11 @@ export default class ProjectsEdit extends View {
               cx.notify();
             },
             cancelled: () => this.creating.cancelled,
+            newSpace: (args) => run("space.new", args),
           },
           dir,
           this.creating.name,
         );
-        run("space.new", { folder, argv: PI });
         this.dismiss();
       } catch (e) {
         this.creating.error = String(e?.message ?? e);
@@ -312,7 +307,9 @@ export default class ProjectsEdit extends View {
               ),
             ),
             ...(projects.length ? [rule()] : []),
-            item("space", "New space", () => run("space.new", { argv: PI })),
+            item("space", "New space", () =>
+              run("space.new", { argv: ORCHESTRATOR_ARGV }),
+            ),
             item("project", "New project…", newProject),
           ],
         };

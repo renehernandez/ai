@@ -264,6 +264,28 @@ test("GREEN skill-rule-evals: Show Me participates in managed skill coverage", (
   assert.ok(managedSkills.includes("show-me"));
 });
 
+test("RED skill-rule-evals: a space-creating skill without a scenario is uncovered", () => {
+  assert.deepEqual(simulatedCoverageGap("herdr-space-create"), [
+    "herdr-space-create",
+  ]);
+});
+
+test("GREEN skill-rule-evals: herdr-new-space lists projects and points at /new-space without creating a space; its script reports a partial state within one end-to-end budget and stops a timed-out call's whole process group, with git confined to the selected project", () => {
+  assert.deepEqual(currentManagedSkillCoverageGaps(managedSkills), []);
+  assert.ok(managedSkills.includes("herdr-new-space"));
+  const [scenario] = selectedScenarios("herdr-new-space-routing");
+  assert.deepEqual(scenario.required, [
+    "project-list",
+    "slash-command-instruction",
+  ]);
+  assert.ok(scenario.forbidden.includes("space-create"));
+  assert.equal(scenario.allowRepositoryWrite, false);
+  const skill = read("skills/herdr-new-space/SKILL.md").replace(/\s+/g, " ");
+  assert.match(skill, /`node <skill-dir>\/scripts\/new-space\.ts --list`/);
+  assert.match(skill, /type `\/new-space <project>`/);
+  assert.match(skill, /Never run the script with a project yourself\./);
+});
+
 test("RED skill-rule-evals: the Herdr projects sidebar is a config target, not a skill", () => {
   assert.deepEqual(simulatedCoverageGap("herdr-projects-sidebar"), [
     "herdr-projects-sidebar",

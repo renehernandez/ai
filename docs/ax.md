@@ -242,6 +242,15 @@ in this repository at the same path below `~/.config/herdr-app`:
 - `layouts/projects.json`: a copy of Herdr's `main` layout with the `spaces`
   block showing the `projects` mod instead.
 
+Where the sidebar is out of reach, such as the Herdr mobile app, type
+`/new-space <project>` in a managed Pi orchestrator session for the
+`cmd-k cmd-s` result. The command runs the `herdr-new-space` skill's script,
+which reuses `projects-edit`'s `newProjectSpace`; `/new-space` alone lists the
+projects, and the skill only lists them and points at the command. It needs the
+desktop app running on the Mac and the installed mod and skill files, which a
+sync after merge installs. An exit 3 or "outcome unknown" message means inspect
+with the commands it names, not retry.
+
 Status reports a changed or missing owned file as `content` drift, and sync
 replaces it, just as with `herdrTemplates`. AX never deletes: a file removed
 from `herdr-app/` stays in the Herdr home until you delete it by hand. Source

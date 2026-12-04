@@ -31,6 +31,7 @@ const retainedSpecialists = [
   "github-adapter-review",
   "gitlab-adapter-review",
   "glab-stacked-diffs",
+  "herdr-new-space",
   "linear-breakdown",
   "linear-project-overview",
   "linearis",
