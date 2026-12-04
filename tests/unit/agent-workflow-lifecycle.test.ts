@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { read } from "../../scripts/charter-validator-reader.ts";
+import { read, readToml } from "../../scripts/charter-validator-reader.ts";
 
 const root = process.cwd();
 
@@ -267,7 +267,6 @@ test("GREEN authority: Linear uses the connected integration before the Linearis
   const breakdown = read("skills/linear-breakdown/SKILL.md");
   const surfaceRouting = read("rules/agent-surface-routing.md");
   const gitRule = read("rules/git-and-review.md");
-  const linearisMetadata = read("skills/linearis/agents/openai.yaml");
 
   assert.match(commands, /Linear MCP or app integration first/i);
   assert.match(commands, /Fall back to `linearis`/i);
@@ -282,7 +281,7 @@ test("GREEN authority: Linear uses the connected integration before the Linearis
     assert.match(semanticOwner, /Linear MCP or app integration first/i);
     assert.match(semanticOwner, /Fall back to\s+`linearis`/i);
     assert.match(semanticOwner, /^allowed-tools: .*mcp__linear__\*/m);
-    assert.match(
+    assert.doesNotMatch(
       semanticOwner,
       /^allowed-tools: .*mcp__codex_apps__linear_\*/m,
     );
@@ -292,7 +291,25 @@ test("GREEN authority: Linear uses the connected integration before the Linearis
   assert.match(surfaceRouting, /selection follows.*command-and-tools\.md/is);
   assert.match(surfaceRouting, /`linearis` supplies fallback CLI mechanics/i);
   assert.match(gitRule, /through the selected Linear provider route/i);
-  assert.match(linearisMetadata, /fallback CLI adapter/i);
+});
+
+test("the five affected automation prompts omit retired harness references", () => {
+  const monitor = "automations/monitor-ship-pr-threads/automation.toml";
+  for (const path of [
+    "automations/fillario-repo-health-brief/automation.toml",
+    "automations/fillario-bug-opportunities/automation.toml",
+    "automations/fillario-refactoring-opportunities/automation.toml",
+    "automations/cross-repo-agent-docs-health-brief/automation.toml",
+    monitor,
+  ]) {
+    const { prompt } = readToml(path);
+    assert.ok(typeof prompt === "string", path);
+    const text =
+      path === monitor
+        ? prompt.replace("`codex/file-objects-refactor`", "")
+        : prompt;
+    assert.doesNotMatch(text, /claude|codex|openai\.yaml/iu, path);
+  }
 });
 
 test("RED authority: consumers do not redefine the accepted-proposal contract or magic confirmation words", () => {
@@ -608,14 +625,12 @@ test("RED semantic-delivery: agent publication guidance contains no force-push e
   const git = read("rules/git-and-review.md");
   const implementation = read("rules/investigation-and-implementation.md");
   const stacked = read("skills/glab-stacked-diffs/SKILL.md");
-  const startup = read("hooks/startup-git-sync.ts");
 
   for (const text of [entrypoint, portableEntrypoint, git, implementation]) {
     assert.doesNotMatch(text, /Force-push only for/i);
     assert.doesNotMatch(text, /authorized history rewrite/i);
   }
   assert.doesNotMatch(stacked, /Agents may run `glab stack sync`/i);
-  assert.doesNotMatch(startup, /git\(cwd, \["rebase", remoteRef\]\)/u);
 });
 
 test("GREEN semantic-delivery: stack publication is additive and preserves only-child promotion", () => {

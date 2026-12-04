@@ -12,7 +12,7 @@ Use these rules when deciding which instructions and context are available to an
 
 Local agent surfaces can use the local machine's workspace state, repository checkout, shell, configured plugins, skills, hooks, approvals, and user-level `~/.agents` instructions.
 
-When a remote client is controlling a local desktop host, assume the underlying host remains the source of project files, shell state, terminal output, diffs, test results, approvals, and local context. For Codex, this includes ChatGPT remote control of Codex Desktop. If the host is offline, asleep, disconnected, or remote control is disabled, do not assume this local context is available.
+When a remote client is controlling a local desktop host, assume the underlying host remains the source of project files, shell state, terminal output, diffs, test results, approvals, and local context. If the host is offline, asleep, disconnected, or remote control is disabled, do not assume this local context is available.
 
 For local VialMate work, start from the actual worktree and GitHub state before acting. Do not substitute a cloud repository view for local state unless the user explicitly asks for cloud-only work.
 

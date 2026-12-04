@@ -260,10 +260,8 @@ scoped terminal actions.
 ## Harness entrypoints
 
 - Use the current project's own setup and verification commands.
-- Store reusable Codex automations in the shared `automations/` source and keep
+- Store reusable automations in the shared `automations/` source and keep
   prompts self-contained and repo-aware.
 - Load the installed rule files relevant to the active runtime profile.
-- In Codex, map shell guidance to the available shell tool, read selected skills
-  fully, use `apply_patch` for manual edits, and keep delegated work bounded.
 - Fullscript-specific rules apply to Fullscript repositories, internal GitLab,
   internal CI, Cloudflare resources, and organization-owned infrastructure.

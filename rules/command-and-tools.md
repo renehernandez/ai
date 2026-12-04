@@ -4,7 +4,6 @@ These rules apply to command execution, network access, and tool installation ac
 
 ## Network Requests
 
-- Never use the Claude `WebFetch` tool because proxy restrictions can cause self-signed certificate failures.
 - Use `curl` through the shell for web content when the harness allows shell commands.
 - When fetching web pages for content, include `-H "Accept: text/markdown"` to request Markdown. Many sites, including Cloudflare and GitHub, return cleaner Markdown than HTML.
 - If the response content type is not `text/markdown`, fall back to HTML parsing.
@@ -41,8 +40,6 @@ These rules apply to command execution, network access, and tool installation ac
 
 ## Harness Mapping
 
-- In Claude Code, apply shell instructions to the `Bash` tool.
-- In Codex, apply shell instructions to the available shell command tool.
 - If a rule names a tool that is unavailable in the current harness, use the closest safe equivalent and report the fallback when it affects verification or behavior.
 
 ## Provider Tools
@@ -77,10 +74,9 @@ machine-local tool configs.
   `pnpm ax hooks sync` use that local selection and mutate only that surface.
 - Use `pnpm ax configs sync` to converge only the exact managed TOML leaves in
   tracked config. Preserve every unowned value and do not hand-edit a managed
-  leaf in `~/.codex/config.toml`.
+  leaf.
 - Leave unrelated paths outside AX's exact configured targets untouched.
-- Do not hand-copy runtime assets, create managed symlinks manually, or edit
-  managed hook registration directly.
+- Do not hand-copy runtime assets or create managed symlinks manually.
 - Portable shared skills keep executable helpers in the owning skill directory
   or a real package dependency.
 
@@ -100,10 +96,7 @@ interrupted, rerun it.
 - Scoped `skills`, `instructions`, and `hooks` status/validate commands apply
   the same offline boundary to one surface.
 - `configs status` compares exact managed leaves. `configs validate` also runs
-  the installed Codex config loader against a temporary candidate and
-  remains read-only.
-- Codex hook trust is app-owned state. Report an untrusted status; do not edit
-  trust hashes manually.
+  the tool's own validator against a temporary candidate and remains read-only.
 
 ## Repo-local OpenSpec sync
 

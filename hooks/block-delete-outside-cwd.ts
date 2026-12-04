@@ -1,12 +1,8 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   basename,
-  commandFromPayload,
-  getNested,
   isShellCommandFlag,
-  type JsonObject,
   SHELLS,
   tokenize,
   unwrap,
@@ -18,37 +14,7 @@ type BlockReason = {
   detail: string;
 };
 
-const HOOK_NAME = "block-delete-outside-cwd";
-const HOOK_EVENT = "PreToolUse";
-const DESCRIPTION =
-  "Blocks supported shell deletion commands unless every target can be proven to stay inside the hook payload cwd.";
 const DELETE_COMMANDS = new Set(["rm", "rmdir", "unlink"]);
-
-function cwdFromPayload(payload: JsonObject): string | undefined {
-  for (const path of [["cwd"], ["tool_input", "cwd"], ["input", "cwd"]]) {
-    const value = getNested(payload, path);
-    if (typeof value === "string" && value.trim()) return value;
-  }
-  return undefined;
-}
-
-function stringFieldFromMalformedJson(
-  payload: string,
-  names: string[],
-): string | undefined {
-  const alternatives = names.map((name) => name.replace(/[^A-Za-z0-9_]/gu, ""));
-  const match = new RegExp(
-    `"(?:${alternatives.join("|")})"\\s*:\\s*("(?:\\\\.|[^"\\\\])*")`,
-    "u",
-  ).exec(payload);
-  if (!match) return undefined;
-  try {
-    const value = JSON.parse(match[1]);
-    return typeof value === "string" ? value : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 function pathWithin(path: string, root: string): boolean {
   const rel = relative(root, path);
@@ -446,132 +412,3 @@ function substitutionContainsDeletion(value: string): boolean {
   }
   return false;
 }
-
-function writeJson(value: unknown): void {
-  process.stdout.write(`${JSON.stringify(value)}\n`);
-}
-
-function deny(reason: BlockReason, command: string, cwd: string): void {
-  writeJson({
-    hookSpecificOutput: {
-      hookEventName: HOOK_EVENT,
-      permissionDecision: "deny",
-      permissionDecisionReason: [
-        `Blocked ${reason.operation} because ${reason.detail}.`,
-        `Protected cwd: ${cwd}.`,
-        `Rejected target: ${reason.target}.`,
-        `Blocked command: ${command.trim().replace(/\s+/g, " ").slice(0, 180) || "<empty command>"}.`,
-        "Delete only paths that can be statically proven to stay inside the current working directory.",
-      ].join(" "),
-    },
-  });
-}
-
-function writeDiagnostic(message: string): void {
-  process.stderr.write(`[${HOOK_NAME}] ${message}\n`);
-}
-
-function printDiscovery(): void {
-  writeJson({
-    name: HOOK_NAME,
-    type: "codex-pre-tool-use",
-    event: HOOK_EVENT,
-    matcher: "^Bash$",
-    runner: "pnpm exec tsx",
-    command: "pnpm exec tsx ~/.agents/hooks/block-delete-outside-cwd.ts",
-    description: DESCRIPTION,
-    purpose:
-      "Keep supported shell deletion targets contained by the session working directory.",
-    flags: ["--agent-discovery", "--hook-info", "--help"],
-    blocks: [
-      "rm, rmdir, or unlink outside cwd",
-      "find -delete outside cwd",
-      "git clean outside cwd",
-      "ambiguous deletion targets",
-    ],
-    failureBehavior:
-      "Identifiable deletion commands fail closed when cwd, targets, wrappers, or shell structure cannot be proven safe; unrelated commands only emit diagnostics.",
-  });
-}
-
-function printHelp(): void {
-  process.stdout.write(
-    `${HOOK_NAME}\n\n${DESCRIPTION}\n\nUsage:\n  pnpm exec tsx ~/.agents/hooks/block-delete-outside-cwd.ts\n  pnpm exec tsx ~/.agents/hooks/block-delete-outside-cwd.ts --agent-discovery\n  pnpm exec tsx ~/.agents/hooks/block-delete-outside-cwd.ts --help\n`,
-  );
-}
-
-function main(): void {
-  if (
-    process.argv.includes("--agent-discovery") ||
-    process.argv.includes("--hook-info")
-  ) {
-    printDiscovery();
-    return;
-  }
-  if (process.argv.includes("--help") || process.argv.includes("-h")) {
-    printHelp();
-    return;
-  }
-  let rawPayload = "";
-  try {
-    rawPayload = readFileSync(0, "utf8");
-  } catch (error) {
-    writeDiagnostic(`Could not read hook payload: ${(error as Error).message}`);
-    return;
-  }
-  let payload: JsonObject;
-  try {
-    payload = JSON.parse(rawPayload) as JsonObject;
-  } catch (error) {
-    const command = stringFieldFromMalformedJson(rawPayload, [
-      "command",
-      "cmd",
-    ]);
-    if (command && containsDeletionCommand(command)) {
-      deny(
-        {
-          operation: "deletion",
-          target: "<untrusted malformed payload>",
-          detail: "the hook payload is malformed",
-        },
-        command,
-        stringFieldFromMalformedJson(rawPayload, ["cwd"]) ?? "<unknown>",
-      );
-      return;
-    }
-    writeDiagnostic(
-      `Could not parse hook payload as JSON: ${(error as Error).message}`,
-    );
-    return;
-  }
-  const lookup = commandFromPayload(payload);
-  if (!lookup) {
-    writeDiagnostic(
-      "No supported command field was present in the hook payload.",
-    );
-    return;
-  }
-  const cwd = cwdFromPayload(payload);
-  if (!cwd) {
-    if (containsDeletionCommand(lookup.command))
-      deny(
-        {
-          operation: "deletion",
-          target: "<unknown>",
-          detail: "the hook payload has no valid cwd",
-        },
-        lookup.command,
-        "<missing>",
-      );
-    else writeDiagnostic("No valid cwd was present for an unrelated command.");
-    return;
-  }
-  const reason = evaluateCommand(lookup.command, cwd);
-  if (reason) deny(reason, lookup.command, resolve(cwd));
-}
-
-if (
-  process.argv[1] &&
-  realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
-)
-  main();

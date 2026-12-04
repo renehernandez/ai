@@ -1,3 +1,5 @@
+// charter-contracts: hook-registration
+
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -558,22 +560,6 @@ test("runtime model and thinking drift and unsupported reviewer tools are denied
   ])
     assert.ok(toolDenial(contract.role, name, {}, process.cwd()));
   assert.equal(toolDenial(contract.role, "read", {}, process.cwd()), undefined);
-  assert.ok(
-    toolDenial(
-      "implementer",
-      "bash",
-      { command: "git push --force" },
-      process.cwd(),
-    ),
-  );
-  assert.ok(
-    toolDenial(
-      "implementer",
-      "bash",
-      { command: "rm /tmp/outside" },
-      process.cwd(),
-    ),
-  );
   assert.equal(
     toolDenial("implementer", "bash", { command: "git status" }, process.cwd()),
     undefined,
@@ -613,6 +599,66 @@ test("runtime model and thinking drift and unsupported reviewer tools are denied
       process.cwd(),
     ),
     undefined,
+  );
+});
+
+test("RED hook-registration: Pi's tool boundary denies a force-push and a deletion outside cwd, for an agent call and a person's own command", () => {
+  assert.match(
+    toolDenial(
+      "implementer",
+      "bash",
+      { command: "git push --force" },
+      process.cwd(),
+    ) as string,
+    /^Force-push policy:/u,
+  );
+  assert.match(
+    toolDenial(
+      "implementer",
+      "bash",
+      { command: "rm /tmp/outside" },
+      process.cwd(),
+    ) as string,
+    /^Deletion policy:/u,
+  );
+  assert.match(
+    toolDenial(
+      "implementer",
+      "bash",
+      { command: "git push --force" },
+      process.cwd(),
+      "user",
+    ) as string,
+    /^Force-push policy:/u,
+  );
+  assert.match(
+    toolDenial(
+      "implementer",
+      "bash",
+      { command: "rm /tmp/outside" },
+      process.cwd(),
+      "user",
+    ) as string,
+    /^Deletion policy:/u,
+  );
+});
+
+test("GREEN hook-registration: Pi's tool boundary allows an ordinary push and a deletion inside cwd", () => {
+  assert.ok(
+    !toolDenial(
+      "implementer",
+      "bash",
+      { command: "git push origin x" },
+      process.cwd(),
+    ),
+  );
+  assert.ok(
+    !toolDenial(
+      "implementer",
+      "bash",
+      { command: "rm -rf build" },
+      process.cwd(),
+    ),
   );
 });
 

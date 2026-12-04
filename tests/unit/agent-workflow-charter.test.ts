@@ -106,7 +106,7 @@ test("every profile's managed Pi route table and the side session's search confi
     const changes = [{ path, content: "{}", additions: "{}" }];
     validateBehaviorContractCoverage(changes, changes, errors);
     assert.deepEqual(errors, [
-      `${path}: contract hook-registration requires staged executable RED and GREEN scenarios in tests/unit/hook-registration-contract.test.ts`,
+      `${path}: contract hook-registration requires staged executable RED and GREEN scenarios in tests/unit/pi-enforcement.test.ts`,
     ]);
   }
 });
@@ -200,7 +200,7 @@ test("GREEN canonical-ownership: the charter validation gate runs from the nativ
   assert.match(contracts, /const minimalReaderBinding =/);
   assert.match(
     contracts,
-    /change\.path\.startsWith\("hooks\/"\).*change\.path\.endsWith\("\.ts"\)/s,
+    /change\.path\.startsWith\("hooks\/"\).*change\.path\.endsWith\("\.ts"\)/,
   );
   assert.match(
     contracts,

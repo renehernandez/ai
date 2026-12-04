@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { read as readStaged } from "../../scripts/charter-validator-reader.ts";
 
 import {
   assertPocExpansionAllowed,
@@ -2280,4 +2281,11 @@ test("orchestration guidance keeps review coverage explicit and bounded", () => 
   assert.match(execute, /smallest cohesive boundary/);
   assert.match(execute, /run closure only for affected/);
   assert.match(execute, /After draft publication and hosted-review request/);
+});
+
+test("review ships no Codex adapter metadata", () => {
+  assert.throws(
+    () => readStaged("skills/review/agents/openai.yaml"),
+    /staged repository path is unavailable/u,
+  );
 });

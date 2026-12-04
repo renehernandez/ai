@@ -18,9 +18,9 @@ desktop.
    name and path per line).
 2. Tell the user to type `/new-space <project>` in a managed Pi orchestrator
    session, on the Mac or over the Herdr mobile app. `/new-space` alone lists
-   the projects. Where that command does not exist, such as plain Pi, Claude
-   Code, or Codex, give the user the exact `node <script> <project>` command,
-   with the script's full path, to run themselves.
+   the projects. Where that command does not exist, such as plain Pi, give the
+   user the exact `node <script> <project>` command, with the script's full path,
+   to run themselves.
 3. Never run the script with a project yourself. Only the user creates
    worktrees and spaces. The managed policy denies the creating form to agent
    shell calls; do not look for another route.

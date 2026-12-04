@@ -9,14 +9,9 @@ const contract = readFileSync(
 );
 
 test("Linear project overview keeps focused metadata and runtime", () => {
-  const metadata = readFileSync(
-    "skills/linear-project-overview/agents/openai.yaml",
-    "utf8",
-  );
   assert.match(skill, /^name: linear-project-overview$/m);
   assert.match(skill, /^description: Use when /m);
   assert.ok(skill.trim().split(/\s+/u).length <= 500);
-  assert.match(metadata, /display_name: "Linear Project Overview"/);
 });
 
 test("overview field mapping and content contract stay stable", () => {

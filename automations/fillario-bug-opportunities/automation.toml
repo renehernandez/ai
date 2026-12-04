@@ -12,7 +12,6 @@ Inputs for this runtime instance:
 - Provider: GitHub
 - Provider repository identifier: vialmate/app
 - Long-lived main checkout path: /Users/renehernandez/work/vialmate/projects/app
-- Related worktree root: /Users/renehernandez/.codex/worktrees
 - Project rules and plans to inspect only when they affect severity or expected
   behavior: AGENTS.md, .agents/rules/, and docs/plans/
 

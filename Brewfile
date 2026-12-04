@@ -5,4 +5,3 @@
 brew "mise"
 cask "herdr-app"
 cask "claude-code"
-cask "codex"

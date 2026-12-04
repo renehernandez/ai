@@ -17,8 +17,6 @@ test("verification skill pair is registered with complete portable metadata", ()
   ]) {
     assert.ok(personalSkills.includes(name), `${name} must be AX-managed`);
     assert.ok(existsSync(`skills/${name}/SKILL.md`));
-    const metadata = read(`skills/${name}/agents/openai.yaml`);
-    assert.match(metadata, new RegExp(`default_prompt:.*\\$${name}`));
   }
 });
 

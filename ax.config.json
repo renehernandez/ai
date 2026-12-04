@@ -24,24 +24,14 @@
       "session-start"
     ],
     "canonicalSkillsDir": "~/.agents/skills",
-    "skillSymlinkTargets": [
-      "~/.codex/skills",
-      "~/.claude/skills",
-      "~/.pi/agent/skills"
-    ],
+    "skillSymlinkTargets": ["~/.pi/agent/skills"],
     "instructionSymlinkTargets": {
       "agents": "~/.agents",
-      "claude": "~/.claude",
-      "codex": "~/.codex",
       "pi": "~/.pi/agent"
     },
     "hooks": {
       "sourceDir": "hooks",
-      "canonicalDir": "~/.agents/hooks",
-      "targets": {
-        "claude": "~/.claude/hooks",
-        "codex": "~/.codex/hooks"
-      }
+      "canonicalDir": "~/.agents/hooks"
     },
     "configs": {
       "herdrApp": {
@@ -97,25 +87,6 @@
             "pnpm": "12.16.1",
             "npm:@earendil-works/pi-coding-agent": "1.7.0",
             "npm:@fission-ai/openspec": "1.15.0"
-          }
-        }
-      },
-      "codex": {
-        "target": "~/.codex/config.toml",
-        "managed": {
-          "features": {
-            "memories": true,
-            "multi_agent_v2": {
-              "enabled": true,
-              "max_concurrent_threads_per_session": 10
-            }
-          },
-          "agents": {
-            "max_depth": 1
-          },
-          "memories": {
-            "generate_memories": true,
-            "use_memories": true
           }
         }
       },

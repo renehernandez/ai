@@ -1,16 +1,9 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { pathToFileURL } from "node:url";
-
-const repoRoot = process.cwd();
-const hookPath = join(repoRoot, "hooks", "block-delete-outside-cwd.ts");
-const tsxLoader = pathToFileURL(
-  join(repoRoot, "node_modules", "tsx", "dist", "loader.mjs"),
-).href;
+import { evaluateCommand } from "../../hooks/block-delete-outside-cwd.ts";
 
 function withTempDir(callback: (root: string) => void): void {
   const root = mkdtempSync(join(tmpdir(), "block-delete-outside-cwd-"));
@@ -19,55 +12,6 @@ function withTempDir(callback: (root: string) => void): void {
   } finally {
     rmSync(root, { force: true, recursive: true });
   }
-}
-
-function runHook(
-  command: string,
-  cwd?: string,
-): {
-  denied: boolean;
-  reason?: string;
-  stderr: string;
-} {
-  const payload: Record<string, unknown> = { tool_input: { command } };
-  if (cwd !== undefined) payload.cwd = cwd;
-  const result = spawnSync(
-    process.execPath,
-    ["--import", tsxLoader, hookPath],
-    {
-      cwd: repoRoot,
-      encoding: "utf-8",
-      input: JSON.stringify(payload),
-    },
-  );
-  assert.equal(result.status, 0, result.stderr || result.stdout);
-  if (!result.stdout.trim()) {
-    return { denied: false, stderr: result.stderr };
-  }
-  const output = JSON.parse(result.stdout) as {
-    hookSpecificOutput?: {
-      permissionDecision?: string;
-      permissionDecisionReason?: string;
-    };
-  };
-  return {
-    denied: output.hookSpecificOutput?.permissionDecision === "deny",
-    reason: output.hookSpecificOutput?.permissionDecisionReason,
-    stderr: result.stderr,
-  };
-}
-
-function runRawHook(payload: string): { denied: boolean; stderr: string } {
-  const result = spawnSync(
-    process.execPath,
-    ["--import", tsxLoader, hookPath],
-    { cwd: repoRoot, encoding: "utf-8", input: payload },
-  );
-  assert.equal(result.status, 0, result.stderr || result.stdout);
-  return {
-    denied: result.stdout.includes('"permissionDecision":"deny"'),
-    stderr: result.stderr,
-  };
 }
 
 test("allows static deletion targets inside cwd", () => {
@@ -83,7 +27,7 @@ test("allows static deletion targets inside cwd", () => {
       "env FOO=bar rm nested/file",
       "{ rm nested/file; }",
     ]) {
-      assert.equal(runHook(command, cwd).denied, false, command);
+      assert.equal(evaluateCommand(command, cwd), undefined, command);
     }
   });
 });
@@ -124,10 +68,15 @@ test("denies direct, wrapped, piped, and nested-shell deletion outside cwd", () 
       "nohup rm ../outside",
       "timeout 1 rm ../outside",
     ]) {
-      const result = runHook(command, cwd);
-      assert.equal(result.denied, true, command);
-      assert.match(result.reason ?? "", /Protected cwd/u, command);
+      const reason = evaluateCommand(command, cwd);
+      assert.ok(reason, command);
+      assert.ok(reason.target && reason.detail, command);
     }
+    assert.deepEqual(evaluateCommand("rm -rf ../outside", cwd), {
+      operation: "rm",
+      target: "../outside",
+      detail: "the target resolves outside cwd",
+    });
   });
 });
 
@@ -153,21 +102,8 @@ test("fails closed for ambiguous deletion targets and traversal", () => {
       "git clean -fd -- :/",
       "env -C nested rm file",
     ]) {
-      assert.equal(runHook(command, cwd).denied, true, command);
+      assert.ok(evaluateCommand(command, cwd), command);
     }
-    assert.equal(runHook("rm inside", undefined).denied, true);
-    assert.equal(runHook("echo rm", undefined).denied, false);
-    assert.equal(runHook("find . -name file", undefined).denied, false);
-    assert.equal(
-      runRawHook(
-        '{"cwd":"/tmp/workspace","tool_input":{"command":"rm ../outside"}',
-      ).denied,
-      true,
-    );
-    assert.equal(
-      runRawHook('{"tool_input":{"command":"echo rm"}').denied,
-      false,
-    );
   });
 });
 
@@ -179,10 +115,10 @@ test("allows deleting an in-root symlink but denies deleting through it", () => 
     mkdirSync(outside);
     symlinkSync(outside, join(cwd, "external-link"));
 
-    assert.equal(runHook("rm external-link", cwd).denied, false);
-    assert.equal(runHook("rm external-link/file", cwd).denied, true);
-    assert.equal(runHook("git -C external-link clean -fd", cwd).denied, true);
-    assert.equal(runHook("find external-link -delete", cwd).denied, true);
+    assert.equal(evaluateCommand("rm external-link", cwd), undefined);
+    assert.ok(evaluateCommand("rm external-link/file", cwd));
+    assert.ok(evaluateCommand("git -C external-link clean -fd", cwd));
+    assert.ok(evaluateCommand("find external-link -delete", cwd));
   });
 });
 
@@ -190,13 +126,14 @@ test("leaves unrelated commands unaffected", () => {
   withTempDir((root) => {
     const cwd = join(root, "workspace");
     mkdirSync(cwd);
-    assert.equal(runHook("printf 'rm ../outside'", cwd).denied, false);
-    assert.equal(runHook("git status", cwd).denied, false);
-    assert.equal(runHook("find . -name '*.tmp'", cwd).denied, false);
-    assert.equal(runHook('printf "$(printf rm)"', cwd).denied, false);
-    assert.equal(
-      runHook('printf "%s" "$(find . -name file)"', cwd).denied,
-      false,
-    );
+    for (const command of [
+      "printf 'rm ../outside'",
+      "git status",
+      "find . -name '*.tmp'",
+      'printf "$(printf rm)"',
+      'printf "%s" "$(find . -name file)"',
+    ]) {
+      assert.equal(evaluateCommand(command, cwd), undefined, command);
+    }
   });
 });

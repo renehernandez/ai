@@ -152,3 +152,10 @@ test("GitLab Linear relationships are decided before provider mutation", () => {
   assert.match(fixture, /reject before provider mutation/);
   assert.match(fixture, /preserve the section unchanged/);
 });
+
+test("change-request-create ships no Codex adapter metadata", () => {
+  assert.throws(
+    () => read("skills/change-request-create/agents/openai.yaml"),
+    /staged repository path is unavailable/u,
+  );
+});
