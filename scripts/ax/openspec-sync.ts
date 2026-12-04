@@ -127,47 +127,42 @@ type ResolvedOpenSpecConfig = Required<
   rulesWereConfigured: boolean;
 };
 
-const DEFAULT_TOOLS = ["codex", "claude"];
+const PI_TOOL = "pi";
+const PI_SKILLS = ".pi/skills";
+const PI_PROMPTS = ".pi/prompts";
+const DEFAULT_TOOLS = [PI_TOOL];
 const DEFAULT_WORKFLOWS = ["propose", "explore", "apply", "archive"];
 const SUPPORTED_DELIVERIES = new Set(["both", "skills", "commands"]);
 const SUPPORTED_PROFILES = new Set(["custom"]);
 const SCHEMA_ARTIFACTS: Record<string, readonly string[]> = {
   "spec-driven": ["proposal", "specs", "design", "tasks"],
 };
-const WORKFLOW_ASSETS: Record<
-  string,
-  { skillName: string; commandName: string }
-> = {
-  propose: { skillName: "openspec-propose", commandName: "propose.md" },
-  explore: { skillName: "openspec-explore", commandName: "explore.md" },
-  new: { skillName: "openspec-new-change", commandName: "new.md" },
-  continue: {
-    skillName: "openspec-continue-change",
-    commandName: "continue.md",
-  },
-  apply: {
-    skillName: "openspec-apply-change",
-    commandName: "apply.md",
-  },
-  ff: { skillName: "openspec-ff-change", commandName: "ff.md" },
-  sync: { skillName: "openspec-sync-specs", commandName: "sync.md" },
-  archive: {
-    skillName: "openspec-archive-change",
-    commandName: "archive.md",
-  },
-  "bulk-archive": {
-    skillName: "openspec-bulk-archive-change",
-    commandName: "bulk-archive.md",
-  },
-  verify: {
-    skillName: "openspec-verify-change",
-    commandName: "verify.md",
-  },
-  onboard: {
-    skillName: "openspec-onboard",
-    commandName: "onboard.md",
-  },
-};
+function workflowAsset(id: string, skillName: string) {
+  const invocation = `opsx-${id}`;
+  return [
+    id,
+    {
+      skillName,
+      commandName: `${id}.md`,
+      invocation,
+      promptName: `${invocation}.md`,
+    },
+  ] as const;
+}
+
+const WORKFLOW_ASSETS = Object.fromEntries([
+  workflowAsset("propose", "openspec-propose"),
+  workflowAsset("explore", "openspec-explore"),
+  workflowAsset("new", "openspec-new-change"),
+  workflowAsset("continue", "openspec-continue-change"),
+  workflowAsset("apply", "openspec-apply-change"),
+  workflowAsset("ff", "openspec-ff-change"),
+  workflowAsset("sync", "openspec-sync-specs"),
+  workflowAsset("archive", "openspec-archive-change"),
+  workflowAsset("bulk-archive", "openspec-bulk-archive-change"),
+  workflowAsset("verify", "openspec-verify-change"),
+  workflowAsset("onboard", "openspec-onboard"),
+]);
 const OPENSPEC_INSTALL_GUIDANCE =
   "Install the OpenSpec CLI separately and ensure the `openspec` executable is on PATH.";
 const EXPLICIT_ONLY_DESCRIPTION =
@@ -194,6 +189,16 @@ const LIFECYCLE_ASSETS: Record<string, keyof typeof LIFECYCLE_OVERLAYS> = {
   "openspec-propose": "propose",
   "propose.md": "propose",
 };
+const workspaceGuards = {
+  apply: {
+    anchor: "   **Handle states:**",
+    stop: '   **Workspace guard:** If status JSON reports `actionContext.mode: "workspace-planning"` and `allowedEditRoots` is empty, explain that full workspace apply is not supported in this slice. Treat linked repos and folders as read-only context, ask the user to select an affected area through an explicit implementation workflow, and STOP before editing files.',
+  },
+  archive: {
+    anchor: "   **If any artifacts are neither",
+    stop: '   If status reports `actionContext.mode: "workspace-planning"`, explain that workspace archive is not supported in this slice and STOP. Do not move workspace changes into repo-local archives or edit linked repos.',
+  },
+} as const;
 const CONTENT_HASH_MARKER = "ax-openspec-content-sha256";
 
 type ParsedProjectConfig = {
@@ -376,20 +381,12 @@ export function syncOpenSpec(options: OpenSpecSyncOptions): OpenSpecSyncResult {
       );
       try {
         let configReview: OpenSpecSyncResult["configReview"];
-        copyRepositoryCandidate(targetRoot, candidateRoot);
+        copyRepositoryCandidate(targetRoot, candidateRoot, config);
         assertOpenSpecProjectPaths(
           candidateRoot,
           "openspec_candidate_paths_invalid",
         );
-        const candidatePathFindings = validateConfiguredPaths(
-          candidateRoot,
-          config,
-        );
-        if (candidatePathFindings.length > 0) {
-          throw new Error(
-            `openspec_candidate_paths_invalid:\n${candidatePathFindings.map((finding) => `- ${finding}`).join("\n")}`,
-          );
-        }
+        assertCandidatePaths(candidateRoot, config);
         if (
           initial.state === "missing" ||
           initial.state === "partial_context_required"
@@ -416,14 +413,10 @@ export function syncOpenSpec(options: OpenSpecSyncOptions): OpenSpecSyncResult {
         const confirmedConfig = isRegularFile(confirmedConfigPath)
           ? readOpenSpecConfig(candidateRoot)
           : undefined;
-        runOpenSpecGenerator({
-          cliPath: cli.path,
-          candidateRoot,
-          config,
-          initialize:
-            initial.state === "missing" ||
-            initial.state === "partial_context_required",
-        });
+        const retiredPrompts = clearCandidateAssets(candidateRoot, config);
+        runOpenSpecGenerator({ cliPath: cli.path, candidateRoot, config });
+        assertCandidatePaths(candidateRoot, config);
+        for (const path of retiredPrompts) clearCandidatePrompt(path);
         if (confirmedConfig !== undefined) {
           writeOpenSpecConfigContent(candidateRoot, confirmedConfig);
         }
@@ -458,6 +451,16 @@ export function syncOpenSpec(options: OpenSpecSyncOptions): OpenSpecSyncResult {
             throw new Error(
               `openspec_dirty_path: refusing to overwrite locally changed ${relativePath}`,
             );
+          }
+        }
+        for (const { path, canonical, expected } of promptTargets(config)) {
+          const live = join(targetRoot, path);
+          if (
+            expected &&
+            existsOrSymlink(live) &&
+            !hasExactRelativeTarget(join(targetRoot, canonical), live)
+          ) {
+            throw new Error(`openspec_prompt_collision: ${live}`);
           }
         }
         options.beforeTransactionApply?.();
@@ -600,7 +603,6 @@ function runOpenSpecGenerator(input: {
   cliPath: string;
   candidateRoot: string;
   config: ResolvedOpenSpecConfig;
-  initialize: boolean;
 }): void {
   const configHome = mkdtempSync(join(tmpdir(), "ax-openspec-config-"));
   try {
@@ -618,16 +620,14 @@ function runOpenSpecGenerator(input: {
       )}\n`,
       "utf-8",
     );
-    const args = input.initialize
-      ? [
-          "init",
-          ".",
-          "--tools",
-          input.config.tools.join(","),
-          "--profile",
-          input.config.profile,
-        ]
-      : ["update", "."];
+    const args = [
+      "init",
+      ".",
+      "--tools",
+      PI_TOOL,
+      "--profile",
+      input.config.profile,
+    ];
     const result = spawnSync(input.cliPath, args, {
       cwd: input.candidateRoot,
       encoding: "utf-8",
@@ -647,106 +647,108 @@ function runOpenSpecGenerator(input: {
   }
 }
 
+function assertCandidatePaths(
+  root: string,
+  config: ResolvedOpenSpecConfig,
+): void {
+  const findings = [
+    ...validateConfiguredPaths(root, config),
+    ...validateConfiguredPathCollisions(root, config),
+  ];
+  if (findings.length > 0) {
+    throw new Error(
+      `openspec_candidate_paths_invalid:\n${findings.join("\n")}`,
+    );
+  }
+}
+
+function clearCandidatePrompt(path: string): void {
+  if (!existsOrSymlink(path)) return;
+  const stats = lstatSync(path);
+  if (!stats.isFile() && !stats.isSymbolicLink()) {
+    throw new Error(
+      `openspec_candidate_invalid: openspec_prompt_not_file: ${path}`,
+    );
+  }
+  rmSync(path);
+}
+
+function clearCandidateAssets(
+  root: string,
+  config: ResolvedOpenSpecConfig,
+): string[] {
+  const retiredPrompts = promptTargets(config)
+    .filter(
+      ({ path, canonical, expected }) =>
+        !expected &&
+        hasExactRelativeTarget(join(root, canonical), join(root, path)),
+    )
+    .map(({ path }) => join(root, path));
+  for (const path of retiredPrompts) clearCandidatePrompt(path);
+  for (const { promptName } of expectedCommandAssets(config)) {
+    clearCandidatePrompt(join(root, PI_PROMPTS, promptName));
+  }
+  for (const directory of new Set([
+    PI_SKILLS,
+    config.canonicalSkillsDir,
+    ...Object.values(config.skillTargets),
+  ])) {
+    const path = join(root, directory);
+    for (const name of openSpecNames([path])) {
+      rmSync(join(path, name), { force: true, recursive: true });
+    }
+  }
+  for (const path of [
+    join(config.canonicalCommandsDir, "opsx"),
+    ...legacyCommandTargets(config),
+  ]) {
+    rmSync(join(root, path), { force: true, recursive: true });
+  }
+  return retiredPrompts;
+}
+
 function normalizeOpenSpecCandidate(
   root: string,
   config: ResolvedOpenSpecConfig,
 ): void {
   const expected = expectedOpenSpecInventory(config);
-  const canonicalSkills = join(root, config.canonicalSkillsDir);
-  const activeSkillTargets = activeTargets(
-    config.skillTargets,
-    config.tools,
-  ).map(([name, path]) => [name, join(root, path)] as const);
-  const allSkillTargets = Object.entries(config.skillTargets).map(
-    ([name, path]) => [name, join(root, path)] as const,
-  );
-  const expectedSkills = new Set(expected.skillNames);
-  for (const directory of [
-    canonicalSkills,
-    ...allSkillTargets.map(([, path]) => path),
-  ]) {
-    for (const name of openSpecNames([directory])) {
-      if (!expectedSkills.has(name)) {
-        rmSync(join(directory, name), { force: true, recursive: true });
-      }
+  const generatedSkills = join(root, PI_SKILLS);
+  for (const skillName of expected.skillNames) {
+    const canonical = join(root, config.canonicalSkillsDir, skillName);
+    const source = join(generatedSkills, skillName);
+    if (!isRealDirectory(source) || !isRegularFile(join(source, "SKILL.md")))
+      continue;
+    copyPath(source, canonical);
+    normalizeExplicitOnlyAdapter(canonical, skillName);
+    for (const [, target] of activeTargets(config.skillTargets, config.tools)) {
+      replaceRelativeSymlink(root, canonical, join(root, target, skillName));
     }
   }
-  for (const skillName of expected.skillNames) {
-    const canonical = join(canonicalSkills, skillName);
-    if (!isRealDirectory(canonical)) {
-      const source = activeSkillTargets
-        .map(([, path]) => join(path, skillName))
-        .find((path) => isContainedDirectory(root, path));
-      const sourcePath = source ? realPathOrResolved(source) : undefined;
-      rmSync(canonical, { force: true, recursive: true });
-      if (!sourcePath || !existsSync(sourcePath)) {
-        continue;
-      }
-      copyPath(sourcePath, canonical);
-    }
-    if (!isRealDirectory(canonical)) {
-      continue;
-    }
-    normalizeExplicitOnlyAdapter(canonical, skillName);
-    for (const [, targetRoot] of activeSkillTargets) {
-      replaceRelativeSymlink(root, canonical, join(targetRoot, skillName));
-    }
-    for (const [tool, targetRoot] of allSkillTargets) {
-      if (!config.tools.includes(tool)) {
-        rmSync(join(targetRoot, skillName), { force: true, recursive: true });
+  const piSkillTarget = config.skillTargets[PI_TOOL];
+  if (piSkillTarget && resolve(root, piSkillTarget) === generatedSkills) {
+    for (const name of openSpecNames([generatedSkills])) {
+      if (!expected.skillNames.includes(name)) {
+        rmSync(join(generatedSkills, name), { force: true, recursive: true });
       }
     }
   }
 
   const canonicalCommands = join(root, config.canonicalCommandsDir, "opsx");
-  const activeCommandTargets = activeTargets(
-    config.commandTargets,
-    config.tools,
-  ).map(([name, path]) => [name, join(root, path, "opsx")] as const);
-  const allCommandTargets = Object.entries(config.commandTargets).map(
-    ([name, path]) => [name, join(root, path, "opsx")] as const,
-  );
-  if (expected.commandNames.length === 0) {
-    rmSync(canonicalCommands, { force: true, recursive: true });
-    for (const [, target] of allCommandTargets) {
-      rmSync(target, { force: true, recursive: true });
-    }
-    return;
-  }
-  if (!isRealDirectory(canonicalCommands)) {
-    const source = activeCommandTargets
-      .map(([, path]) => path)
-      .find((path) => isContainedDirectory(root, path));
-    const sourcePath = source ? realPathOrResolved(source) : undefined;
-    rmSync(canonicalCommands, { force: true, recursive: true });
-    if (sourcePath && existsSync(sourcePath)) {
-      copyPath(sourcePath, canonicalCommands);
-    }
-  }
-  if (isRealDirectory(canonicalCommands)) {
-    const expectedCommands = new Set(expected.commandNames);
-    for (const entry of readdirSync(canonicalCommands)) {
-      if (!expectedCommands.has(entry)) {
-        rmSync(join(canonicalCommands, entry), {
-          force: true,
-          recursive: true,
-        });
-      }
-    }
-    for (const commandName of expected.commandNames) {
-      const commandPath = join(canonicalCommands, commandName);
-      if (isRegularFile(commandPath)) {
-        normalizeExplicitOnlyCommand(commandPath, commandName);
-      }
-    }
-    for (const [, target] of activeCommandTargets) {
-      replaceRelativeSymlink(root, canonicalCommands, target);
-    }
-  }
-  for (const [tool, target] of allCommandTargets) {
-    if (!config.tools.includes(tool)) {
-      rmSync(target, { force: true, recursive: true });
-    }
+  if (expected.commandNames.length > 0)
+    mkdirSync(canonicalCommands, { recursive: true });
+  for (const asset of promptTargets(config).filter(
+    ({ expected }) => expected,
+  )) {
+    const source = join(root, PI_PROMPTS, asset.promptName);
+    if (!isRegularFile(source)) continue;
+    const canonical = join(root, asset.canonical);
+    copyPath(source, canonical);
+    normalizeExplicitOnlyCommand(
+      canonical,
+      asset.commandName,
+      asset.invocation,
+    );
+    replaceRelativeSymlink(root, canonical, join(root, asset.path));
   }
 }
 
@@ -776,11 +778,18 @@ function normalizeExplicitOnlyAdapter(
   writeFileSync(skillPath, withContentHashMarker(content), "utf-8");
 }
 
-function normalizeExplicitOnlyCommand(path: string, commandName: string): void {
+function commandInvocationMarker(invocation: string): string {
+  return `<!-- Invoke only as /${invocation}; do not infer from ordinary language. -->`;
+}
+
+function normalizeExplicitOnlyCommand(
+  path: string,
+  commandName: string,
+  invocation: string,
+): void {
   let content = stripContentHashMarker(readFileSync(path, "utf-8"));
-  const command = commandName.replace(/\.md$/, "");
   const identity = `<!-- ax-openspec-command: ${commandName}; explicit-only -->`;
-  const boundary = `<!-- Invoke only as /opsx:${command}; do not infer from ordinary language. -->`;
+  const boundary = commandInvocationMarker(invocation);
   if (!content.includes(identity)) {
     content = `${content.trimEnd()}\n\n${identity}\n`;
   }
@@ -806,10 +815,44 @@ export function normalizeLifecycleOverlay(
     "\n",
   );
   if (lifecycle === "explore") {
-    normalized = normalized.replace(
-      /You MAY create OpenSpec artifacts[^\n]*(?:\n[^\n]*)?that's capturing thinking, not implementing\./g,
-      "OpenSpec artifacts require Plan authority; remain read-only in this adapter.",
-    );
+    normalized = normalized
+      .replace(
+        /You MAY create (?:or update )?OpenSpec (?:change )?artifacts[^\n]*?that's capturing thinking, not implementing\.(?: Answering design[^\n]*)?/g,
+        "OpenSpec artifacts require Plan authority; remain read-only in this adapter.",
+      )
+      .replace(
+        /^\*\*Store selection:\*\* .*$/m,
+        "**Store selection:** Use `openspec store list --json` to identify a named store and pass `--store <id>` on supported read-only commands.",
+      )
+      .replace(
+        /^\*\*Project check:\*\*[\s\S]*?(?=^\*\*Input\*\*|^---$|^## )/m,
+        "**Project check:** Use `openspec list --json` to locate the root. If the root is missing or the declared store cannot resolve, report the finding without initializing or writing anything.\n\n",
+      )
+      .replace(
+        / Keep file-write confirmation separate from discovery questions and follow the guardrails below\./g,
+        " Return any proposed writes to Plan.",
+      )
+      .replace(
+        /(### When no change exists\n)[\s\S]*?(?=^### When a change exists)/m,
+        "$1\nExplore in conversation. If the user wants to capture findings in a change, route that request to Plan through `/opsx-propose`.\n\n",
+      )
+      .replace(
+        /^3\. \*\*Offer to capture when decisions are made\*\*[\s\S]*?(?=^---$|^## )/m,
+        "3. **Return durable work to Plan** - Summarize findings in conversation and route any requested artifact updates to Plan.\n\n",
+      )
+      .replace(
+        /^- \*\*Result in artifact updates\*\*: .+$/gm,
+        "- **Return findings to Plan**: Summarize the decisions to capture in a separate Plan turn.",
+      )
+      .replace(
+        /Creating (?:or updating )?OpenSpec (?:change )?artifacts[^\n]*? is fine, writing anything else is not\./g,
+        "OpenSpec artifacts require Plan authority; remain read-only in this adapter.",
+      )
+      .replace(
+        /^- \*\*Don't auto-capture\*\* - .*$/gm,
+        "- **Don't auto-capture** - Keep findings in the conversation. Confirmation does not authorize writes from Explore.",
+      )
+      .replace(/^- \*\*Don't manually scaffold changes\*\* - .*\n/gm, "");
   }
   if (lifecycle === "archive") {
     normalized = applyArchiveTransforms(
@@ -817,6 +860,13 @@ export function normalizeLifecycleOverlay(
       assetName,
       !hasOwnedOverlay,
     );
+  }
+
+  if (lifecycle === "apply" || lifecycle === "archive") {
+    const { anchor, stop } = workspaceGuards[lifecycle];
+    if (!normalized.includes(`${stop}\n\n${anchor}`)) {
+      normalized = normalized.replace(anchor, `${stop}\n\n${anchor}`);
+    }
   }
 
   const mode = lifecycle === "propose" ? "Plan" : "Execute";
@@ -828,56 +878,92 @@ const archiveTransforms = [
   {
     name: "incomplete-work override",
     pattern:
-      /^.*(?:Proceed if user confirms|confirm user wants to proceed|confirmation to continue).*$/gim,
+      /^ {3}- (?:Ask the user to confirm they want to proceed|Prompt user for confirmation to continue)\n {3}- Proceed if user confirms$/gm,
     replacement: "   - STOP; incomplete work blocks archival",
-    requiredOnFreshUpstream: true,
+    freshCount: 2,
+  },
+  {
+    name: "sync-blocked choices",
+    pattern:
+      /If any capability is sync-blocked: explain why and offer only "Archive without syncing", "Cancel"/g,
+    replacement:
+      'If any capability is sync-blocked: explain why and offer only "Cancel". Do not archive unless required delta specs are synchronized.',
+    freshCount: 1,
+  },
+  {
+    name: "unsynced choices",
+    pattern:
+      /Otherwise, if changes needed: "Sync now \(recommended\)", "Archive without syncing"/g,
+    replacement:
+      'Otherwise, if changes needed: "Sync now (recommended)", "Cancel"',
+    freshCount: 1,
   },
   {
     name: "spec-sync bypass",
+    pattern: /"Archive without syncing" or "Archive now" — proceed to archive/g,
+    replacement:
+      '"Archive now" — proceed only if all delta specs are already synchronized',
+    freshCount: 1,
+  },
+  {
+    name: "archive-with-warnings example",
     pattern:
-      /"?Archive without syncing"?|Proceed to archive regardless of choice\.|Sync skipped/gi,
-    replacement: '"Cancel"',
-    requiredOnFreshUpstream: true,
+      /^\*\*Output On Success With Warnings\*\*\n\n```markdown\n[\s\S]*?^```\n\n/gm,
+    replacement: "",
   },
   {
     name: "warning-only completion",
-    pattern:
-      /^.*(?:Don't block archive on warnings|Output On Success With Warnings).*$/gim,
+    pattern: /^- Don't block archive on warnings - just inform and confirm$/gm,
     replacement: "- Incomplete artifacts or tasks block archival",
-    requiredOnFreshUpstream: true,
+    freshCount: 1,
+  },
+  {
+    name: "skipped-sync summary",
+    pattern:
+      /^ {3}- (?:Whether specs were synced \(if applicable\)|Spec sync status \(synced \/ sync skipped \/ no delta specs\))$/gm,
+    replacement:
+      "   - Spec sync status (verified synchronized or no delta specs)",
+    freshCount: 1,
+  },
+  {
+    name: "optional completion in the skill summary",
+    pattern:
+      /^\*\*Specs:\*\* <"✓ Synced to main specs" only if the step 4 verification passed; otherwise "No delta specs" or "Sync skipped">\n\n<"All artifacts complete\. All tasks complete\." — or, if archived with warnings, list them instead \(e\.g\. "Archived with 2 incomplete tasks"\)>$/gm,
+    replacement:
+      '**Specs:** <"✓ Synced to main specs" if verified, or "No delta specs" if none exist>\n\nAll artifacts complete. All tasks complete.',
   },
   {
     name: "stop indentation",
     pattern: /^- STOP; incomplete work blocks archival$/gim,
     replacement: "   - STOP; incomplete work blocks archival",
-    requiredOnFreshUpstream: false,
   },
   {
     name: "sync-stop wording",
     pattern: /- STOP unless required delta specs are synchronized\./gi,
     replacement: "Do not archive unless required delta specs are synchronized.",
-    requiredOnFreshUpstream: false,
   },
   {
     name: "no-delta formatting",
     pattern: / \(or "No delta specs" \)/g,
     replacement: ' or "No delta specs"',
-    requiredOnFreshUpstream: false,
   },
   {
     name: "warning summary",
     pattern: /- Note about any warnings \(incomplete artifacts\/tasks\)/gi,
     replacement: "- Confirmation that all artifacts and tasks are complete",
-    requiredOnFreshUpstream: false,
+    freshCount: 1,
   },
   {
     name: "incomplete-work override suffix",
     pattern:
       /^\s*-?\s*Incomplete artifacts or tasks block archival without an override\s*$/gim,
     replacement: "- Incomplete artifacts or tasks block archival",
-    requiredOnFreshUpstream: false,
   },
-] as const;
+];
+
+// Reject residual bypasses, including old wording and partial rewrites.
+const archiveBypass =
+  /Proceed if user confirms|confirm (?:user wants|they want) to proceed|confirmation to continue|Archive without syncing|Proceed to archive regardless of choice\.|"Cancel".*(?:proceed|"Cancel")|""Cancel""|Don't block archive on warnings|Output On Success With Warnings|Archive Complete \(with warnings\)|archived with (?:warnings|\d+ incomplete)|sync (?:was )?skipped|STOP; incomplete work blocks archival\n[ \t]*- STOP; incomplete work blocks archival/i;
 
 function applyArchiveTransforms(
   content: string,
@@ -889,11 +975,11 @@ function applyArchiveTransforms(
     const expectedCount = [...transformed.matchAll(transform.pattern)].length;
     if (
       requireFreshAnchors &&
-      transform.requiredOnFreshUpstream &&
-      expectedCount === 0
+      transform.freshCount !== undefined &&
+      expectedCount !== transform.freshCount
     ) {
       throw new Error(
-        `openspec_overlay_drift: ${assetName} required transform ${transform.name} applied 0 times`,
+        `openspec_overlay_drift: ${assetName} required transform ${transform.name} expected ${transform.freshCount} matches, found ${expectedCount}`,
       );
     }
     transformed = transformed.replace(transform.pattern, transform.replacement);
@@ -908,9 +994,11 @@ function applyArchiveTransforms(
 }
 
 export function archiveTransformViolations(content: string): string[] {
-  return archiveTransforms
+  const violations = archiveTransforms
     .filter(({ pattern }) => [...content.matchAll(pattern)].length > 0)
     .map(({ name }) => name);
+  if (archiveBypass.test(content)) violations.push("residual archive bypass");
+  return violations;
 }
 
 function lifecycleForAsset(
@@ -939,11 +1027,15 @@ export function lifecycleOverlayValid(
   }
   if (
     lifecycle === "explore" &&
-    /MAY create OpenSpec artifacts|capturing thinking, not implementing/i.test(
+    /MAY create(?: or update)? OpenSpec (?:change )?artifacts|capturing thinking, not implementing|within the confirmed scope is fine|before the first write-capable action|transition seamlessly into the requested capture|`new change`|`openspec (?:init|new change)\b|keep file-write confirmation separate|offer to capture when decisions are made|capture it in design\.md\?|result in artifact updates|don't manually scaffold changes/i.test(
       content,
     )
   ) {
     return false;
+  }
+  if (lifecycle === "apply" || lifecycle === "archive") {
+    const { anchor, stop } = workspaceGuards[lifecycle];
+    if (!content.includes(`${stop}\n\n${anchor}`)) return false;
   }
   return (
     lifecycle !== "archive" || archiveTransformViolations(content).length === 0
@@ -1045,7 +1137,7 @@ function validateResolvedConfig(
     }
   }
   for (const tool of config.tools) {
-    if (!/^[a-z0-9][a-z0-9-]*$/.test(tool) || !configuredTools.has(tool)) {
+    if (tool !== PI_TOOL) {
       findings.push(`openspec_config_unknown_tool: ${tool}`);
     }
   }
@@ -1056,7 +1148,7 @@ function validateResolvedConfig(
     findings.push(`openspec_config_duplicate_workflow: ${duplicate}`);
   }
   for (const workflow of config.workflows) {
-    if (!WORKFLOW_ASSETS[workflow]) {
+    if (!Object.hasOwn(WORKFLOW_ASSETS, workflow)) {
       findings.push(`openspec_config_unknown_workflow: ${workflow}`);
     }
   }
@@ -1078,6 +1170,14 @@ function validateResolvedConfig(
   ) {
     findings.push("openspec_config_command_targets_empty");
   }
+  if (
+    config.commandTargets[PI_TOOL] !== undefined &&
+    config.commandTargets[PI_TOOL] !== PI_PROMPTS
+  ) {
+    findings.push(
+      `openspec_path_invalid: commandTargets.pi must be ${PI_PROMPTS}, found ${config.commandTargets[PI_TOOL]}`,
+    );
+  }
   findings.push(...validateConfiguredPaths(root, config));
   findings.push(...validateConfiguredPathCollisions(root, config));
   return findings;
@@ -1088,29 +1188,68 @@ function validateConfiguredPathCollisions(
   config: ResolvedOpenSpecConfig,
 ): string[] {
   const findings: string[] = [];
-  const canonicalSkills = resolve(root, config.canonicalSkillsDir);
-  for (const [tool, target] of activeTargets(
-    config.skillTargets,
-    config.tools,
-  )) {
-    if (resolve(root, target) === canonicalSkills) {
-      findings.push(
-        `openspec_path_collision: skillTargets.${tool} equals canonicalSkillsDir`,
-      );
+  const canonicalOpsx = join(config.canonicalCommandsDir, "opsx");
+  const skillRoots = new Set([
+    PI_SKILLS,
+    ...activeTargets(config.skillTargets, config.tools).map(([, path]) => path),
+  ]);
+  const generatorPrompts = Object.values(WORKFLOW_ASSETS).map(
+    ({ promptName }) => join(PI_PROMPTS, promptName),
+  );
+  const pathIdentity = (path: string, leaf: boolean) => {
+    const absolute = resolve(root, path);
+    let parent = leaf ? dirname(absolute) : absolute;
+    while (!existsOrSymlink(parent) && parent !== dirname(parent))
+      parent = dirname(parent);
+    return join(realPathOrResolved(parent), relative(parent, absolute));
+  };
+  const compare = (
+    left: string,
+    leftLeaf: boolean,
+    right: string,
+    rightLeaf: boolean,
+  ) => {
+    const a = pathIdentity(left, leftLeaf);
+    const b = pathIdentity(right, rightLeaf);
+    if (
+      pathTouches(a, b) ||
+      pathTouches(resolve(root, left), resolve(root, right))
+    ) {
+      findings.push(`openspec_path_collision: ${left} overlaps ${right}`);
     }
+  };
+  for (const directory of skillRoots) {
+    if (resolve(root, directory) !== resolve(root, PI_SKILLS))
+      compare(directory, false, PI_SKILLS, false);
+    compare(directory, false, config.canonicalSkillsDir, false);
+    compare(directory, false, canonicalOpsx, true);
   }
-  const canonicalCommands = resolve(root, config.canonicalCommandsDir, "opsx");
-  for (const [tool, target] of activeTargets(
-    config.commandTargets,
-    config.tools,
-  )) {
-    if (resolve(root, target, "opsx") === canonicalCommands) {
-      findings.push(
-        `openspec_path_collision: commandTargets.${tool}/opsx equals canonical commands`,
-      );
-    }
+  compare(config.canonicalSkillsDir, false, canonicalOpsx, true);
+  for (const prompt of generatorPrompts) {
+    for (const directory of [...skillRoots, config.canonicalSkillsDir])
+      compare(directory, false, prompt, true);
+    compare(canonicalOpsx, true, prompt, true);
   }
-  return findings;
+  const protectedPaths = [
+    ...[...skillRoots, config.canonicalSkillsDir].map((path) => ({
+      path,
+      leaf: false,
+    })),
+    ...[canonicalOpsx, ...generatorPrompts].map((path) => ({
+      path,
+      leaf: true,
+    })),
+  ];
+  for (const retirement of [
+    ...Object.entries(config.skillTargets)
+      .filter(([tool]) => tool !== PI_TOOL)
+      .map(([, path]) => ({ path, leaf: false })),
+    ...legacyCommandTargets(config).map((path) => ({ path, leaf: true })),
+  ]) {
+    for (const { path, leaf } of protectedPaths)
+      compare(retirement.path, retirement.leaf, path, leaf);
+  }
+  return [...new Set(findings)];
 }
 
 function validateConfiguredPaths(
@@ -1157,16 +1296,34 @@ function validateConfiguredPaths(
       checkLeaf: false,
     });
   }
-  for (const [tool, target] of Object.entries(config.commandTargets)) {
+  for (const path of legacyCommandTargets(config)) {
     configuredPaths.push({
-      label: `command target ${tool}/opsx`,
-      path: join(target, "opsx"),
+      label: `legacy command target ${path}`,
+      path,
       checkLeaf: false,
     });
   }
-  const findings: string[] = [];
-  for (const configuredPath of configuredPaths) {
-    findings.push(...validateRepoContainedPath(root, configuredPath));
+  for (const { path } of promptTargets(config)) {
+    configuredPaths.push({
+      label: `Pi command target ${path}`,
+      path,
+      checkLeaf: false,
+    });
+  }
+  const findings = configuredPaths.flatMap((path) =>
+    validateRepoContainedPath(root, path),
+  );
+  for (const path of [".pi", PI_SKILLS, PI_PROMPTS]) {
+    findings.push(
+      ...validateRepoContainedPath(root, {
+        label: "Pi generator directory",
+        path,
+      }),
+    );
+    const directory = join(root, path);
+    if (existsOrSymlink(directory) && !isRealDirectory(directory)) {
+      findings.push(`openspec_path_generator_not_directory: ${directory}`);
+    }
   }
   return [...new Set(findings)];
 }
@@ -1331,9 +1488,8 @@ function validateGeneratedAssets(
       actualCommands,
       findings,
     );
-    for (const commandName of expected.commandNames) {
+    for (const { commandName, invocation } of expectedCommandAssets(config)) {
       const commandPath = join(canonicalCommands, commandName);
-      const command = commandName.replace(/\.md$/, "");
       if (!isRegularFile(commandPath)) {
         findings.push(`openspec_command_stale: ${commandPath}`);
         continue;
@@ -1343,9 +1499,7 @@ function validateGeneratedAssets(
         !content.includes(
           `<!-- ax-openspec-command: ${commandName}; explicit-only -->`,
         ) ||
-        !content.includes(
-          `<!-- Invoke only as /opsx:${command}; do not infer from ordinary language. -->`,
-        )
+        !content.includes(commandInvocationMarker(invocation))
       ) {
         findings.push(`openspec_command_stale: ${commandPath}`);
       }
@@ -1356,25 +1510,20 @@ function validateGeneratedAssets(
       }
       validateManagedContentHash(content, commandPath, findings);
     }
-    for (const [, target] of activeTargets(
-      config.commandTargets,
-      config.tools,
-    )) {
-      validateRelativeSymlink(
-        canonicalCommands,
-        join(root, target, "opsx"),
-        findings,
-      );
+  }
+  for (const { path, canonical, expected: active } of promptTargets(config)) {
+    const absolute = join(root, path);
+    const target = join(root, canonical);
+    if (active) {
+      validateRelativeSymlink(target, absolute, findings);
+    } else if (hasExactRelativeTarget(target, absolute)) {
+      findings.push(`openspec_command_target_unexpected: ${absolute}`);
     }
   }
-  for (const [tool, target] of Object.entries(config.commandTargets)) {
-    const targetPath = join(root, target, "opsx");
-    if (
-      existsOrSymlink(targetPath) &&
-      (expected.commandNames.length === 0 || !config.tools.includes(tool))
-    ) {
-      findings.push(`openspec_command_target_unexpected: ${targetPath}`);
-    }
+  for (const path of legacyCommandTargets(config)) {
+    const absolute = join(root, path);
+    if (existsOrSymlink(absolute))
+      findings.push(`openspec_command_target_unexpected: ${absolute}`);
   }
   return findings;
 }
@@ -1563,13 +1712,10 @@ function resolveConfig(config: OpenSpecConfig): ResolvedOpenSpecConfig {
     canonicalSkillsDir: config.canonicalSkillsDir ?? ".agents/skills",
     canonicalCommandsDir: config.canonicalCommandsDir ?? ".agents/commands",
     skillTargets: {
-      ...(config.skillTargets ?? {
-        codex: ".codex/skills",
-        claude: ".claude/skills",
-      }),
+      ...(config.skillTargets ?? { [PI_TOOL]: PI_SKILLS }),
     },
     commandTargets: {
-      ...(config.commandTargets ?? { claude: ".claude/commands" }),
+      ...(config.commandTargets ?? { [PI_TOOL]: PI_PROMPTS }),
     },
     contextWasConfigured: Object.hasOwn(raw, "context"),
     rulesWereConfigured: Object.hasOwn(raw, "rules"),
@@ -1637,16 +1783,14 @@ function managedOpenSpecPaths(
       paths.add(join(target, name));
     }
   }
-  const commandNames = openSpecCommandNames(root, config);
-  if (
-    expected.commandNames.length > 0 ||
-    commandNames.length > 0 ||
-    existsOrSymlink(join(root, config.canonicalCommandsDir, "opsx"))
-  ) {
-    paths.add(join(config.canonicalCommandsDir, "opsx"));
-    for (const target of Object.values(config.commandTargets)) {
-      paths.add(join(target, "opsx"));
-    }
+  paths.add(join(config.canonicalCommandsDir, "opsx"));
+  for (const target of legacyCommandTargets(config)) paths.add(target);
+  for (const { path, canonical, expected } of promptTargets(config)) {
+    if (
+      expected ||
+      hasExactRelativeTarget(join(root, canonical), join(root, path))
+    )
+      paths.add(path);
   }
   return [...paths].sort();
 }
@@ -1665,12 +1809,16 @@ function openSpecCommandNames(
   root: string,
   config: ResolvedOpenSpecConfig,
 ): string[] {
-  const names = new Set<string>();
+  const names = new Set(
+    promptTargets(config)
+      .filter(({ path, canonical }) =>
+        hasExactRelativeTarget(join(root, canonical), join(root, path)),
+      )
+      .map(({ commandName }) => commandName),
+  );
   const directories = [
     join(root, config.canonicalCommandsDir, "opsx"),
-    ...Object.values(config.commandTargets).map((target) =>
-      join(root, target, "opsx"),
-    ),
+    ...legacyCommandTargets(config).map((target) => join(root, target)),
   ];
   for (const directory of directories) {
     if (!existsOrSymlink(directory)) {
@@ -1711,12 +1859,7 @@ function openSpecNames(directories: string[]): string[] {
 function expectedOpenSpecInventory(
   config: ResolvedOpenSpecConfig,
 ): ExpectedOpenSpecInventory {
-  const assets = config.workflows
-    .map((workflow) => WORKFLOW_ASSETS[workflow])
-    .filter(
-      (asset): asset is { skillName: string; commandName: string } =>
-        asset !== undefined,
-    );
+  const assets = workflowAssets(config);
   return {
     skillNames:
       config.delivery === "commands"
@@ -1727,6 +1870,32 @@ function expectedOpenSpecInventory(
         ? []
         : [...new Set(assets.map((asset) => asset.commandName))].sort(),
   };
+}
+
+function workflowAssets(config: ResolvedOpenSpecConfig) {
+  return config.workflows
+    .filter((id) => Object.hasOwn(WORKFLOW_ASSETS, id))
+    .map((id) => WORKFLOW_ASSETS[id]);
+}
+
+function expectedCommandAssets(config: ResolvedOpenSpecConfig) {
+  return config.delivery === "skills" ? [] : workflowAssets(config);
+}
+
+function legacyCommandTargets(config: ResolvedOpenSpecConfig): string[] {
+  return Object.entries(config.commandTargets)
+    .filter(([tool]) => tool !== PI_TOOL)
+    .map(([, path]) => join(path, "opsx"));
+}
+
+function promptTargets(config: ResolvedOpenSpecConfig) {
+  const expected = new Set(expectedCommandAssets(config));
+  return Object.values(WORKFLOW_ASSETS).map((asset) => ({
+    ...asset,
+    canonical: join(config.canonicalCommandsDir, "opsx", asset.commandName),
+    path: join(PI_PROMPTS, asset.promptName),
+    expected: expected.has(asset),
+  }));
 }
 
 function activeTargets(
@@ -2160,21 +2329,6 @@ function isRealDirectory(path: string): boolean {
   );
 }
 
-function isContainedDirectory(root: string, path: string): boolean {
-  if (!existsOrSymlink(path)) {
-    return false;
-  }
-  try {
-    const resolvedPath = realpathSync(path);
-    return (
-      pathIsWithin(realPathOrResolved(root), resolvedPath) &&
-      lstatSync(resolvedPath).isDirectory()
-    );
-  } catch {
-    return false;
-  }
-}
-
 function pathIsWithin(root: string, candidate: string): boolean {
   const pathFromRoot = relative(resolve(root), resolve(candidate));
   return (
@@ -2204,7 +2358,19 @@ function replaceRelativeSymlink(
   }
   rmSync(linkPath, { force: true, recursive: true });
   mkdirSync(dirname(linkPath), { recursive: true });
-  symlinkSync(relative(dirname(linkPath), target), linkPath);
+  symlinkSync(relativeTarget(target, linkPath), linkPath);
+}
+
+function relativeTarget(target: string, linkPath: string): string {
+  return relative(dirname(linkPath), target);
+}
+
+function hasExactRelativeTarget(target: string, linkPath: string): boolean {
+  return (
+    existsOrSymlink(linkPath) &&
+    lstatSync(linkPath).isSymbolicLink() &&
+    readlinkSync(linkPath) === relativeTarget(target, linkPath)
+  );
 }
 
 function validateRelativeSymlink(
@@ -2221,8 +2387,7 @@ function validateRelativeSymlink(
     findings.push(`openspec_link_not_symlink: ${linkPath}`);
     return;
   }
-  const expected = relative(dirname(linkPath), target);
-  if (readlinkSync(linkPath) !== expected) {
+  if (!hasExactRelativeTarget(target, linkPath)) {
     findings.push(`openspec_link_misdirected: ${linkPath}`);
     return;
   }
@@ -2235,9 +2400,24 @@ function validateRelativeSymlink(
   }
 }
 
-function copyRepositoryCandidate(source: string, target: string): void {
+function copyRepositoryCandidate(
+  source: string,
+  target: string,
+  config: ResolvedOpenSpecConfig,
+): void {
   assertOpenSpecProjectPaths(source, "openspec_candidate_copy_source_unsafe");
   assertOpenSpecProjectPaths(target, "openspec_candidate_copy_target_unsafe");
+  // The generator can emit extra prompts. Keep it from encountering an
+  // unrelated leaf (including a symlink back out of the candidate).
+  const managedPrompts = new Set(
+    promptTargets(config)
+      .filter(
+        ({ expected, path, canonical }) =>
+          expected ||
+          hasExactRelativeTarget(join(source, canonical), join(source, path)),
+      )
+      .map(({ path }) => path),
+  );
   cpSync(source, target, {
     recursive: true,
     dereference: false,
@@ -2245,6 +2425,9 @@ function copyRepositoryCandidate(source: string, target: string): void {
     verbatimSymlinks: true,
     filter: (path) => {
       const relativePath = normalizeRelative(relative(source, path));
+      if (relativePath.startsWith(`${PI_PROMPTS}/`)) {
+        return managedPrompts.has(relativePath);
+      }
       return ![".git", "node_modules", ".ax"].some(
         (ignored) =>
           relativePath === ignored || relativePath.startsWith(`${ignored}/`),

@@ -592,10 +592,16 @@ Unsupported YAML constructs and malformed values produce validation findings;
 AX does not reinterpret them permissively.
 
 Sync resolves the configured `openspec` executable or falls back to `PATH`,
-probes and reports its version, generates into a candidate, normalizes
-explicit-only adapters and harness links, validates, then applies through a
-worktree-scoped recoverable transaction. Top-level runtime sync never changes
-repo-local OpenSpec state.
+probes and reports its version, and generates for Pi only. AX normalizes the
+candidate before applying validated changes through a recoverable transaction.
+The canonical skills live in `.agents/skills`, and the canonical commands live
+in `.agents/commands/opsx`. The default Pi entrypoints link to those files from
+`.pi/skills` and `.pi/prompts`, respectively.
+
+In Pi, explicitly run `/opsx-apply`, `/opsx-archive`, `/opsx-explore`, or
+`/opsx-propose`. Sync leaves unrelated prompts alone and refuses to replace a
+regular file or unrelated link at a reserved prompt path. Top-level runtime
+sync never changes repo-local OpenSpec state.
 
 Use offline inspection after synchronization:
 

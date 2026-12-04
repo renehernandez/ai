@@ -156,16 +156,11 @@
       }
     },
     "openspec": {
-      "tools": ["codex", "claude"],
+      "tools": ["pi"],
       "canonicalSkillsDir": ".agents/skills",
       "canonicalCommandsDir": ".agents/commands",
-      "skillTargets": {
-        "codex": ".codex/skills",
-        "claude": ".claude/skills"
-      },
-      "commandTargets": {
-        "claude": ".claude/commands"
-      }
+      "skillTargets": { "pi": ".pi/skills" },
+      "commandTargets": { "pi": ".pi/prompts" }
     }
   },
   "profiles": {

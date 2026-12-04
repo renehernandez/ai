@@ -116,13 +116,11 @@ function createRuntimeSource(root: string): {
             },
           },
           openspec: {
+            tools: ["pi"],
             canonicalSkillsDir: ".agents/skills",
             canonicalCommandsDir: ".agents/commands",
-            skillTargets: {
-              codex: ".codex/skills",
-              claude: ".claude/skills",
-            },
-            commandTargets: { claude: ".claude/commands" },
+            skillTargets: { pi: ".pi/skills" },
+            commandTargets: { pi: ".pi/prompts" },
           },
         },
         profiles: {
@@ -736,29 +734,28 @@ test("OpenSpec sync diagnoses PATH CLI and converges missing setup transactional
       `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "openspec-test 1.0"; exit 0; fi
 write_skill() {
-  mkdir -p ".codex/skills/$1"
-  cat > ".codex/skills/$1/SKILL.md" <<EOF
+  mkdir -p ".pi/skills/$1"
+  cat > ".pi/skills/$1/SKILL.md" <<EOF
 ---
 name: $1
 description: Use when implementing a change
 ---
 # $1
 EOF
-  if [ "$1" = "openspec-archive-change" ]; then
-    printf '%s\n' 'Proceed if user confirms' 'Archive without syncing' "Don't block archive on warnings" >> ".codex/skills/$1/SKILL.md"
-  fi
 }
 write_skill openspec-apply-change
-write_skill openspec-archive-change
 write_skill openspec-explore
 write_skill openspec-propose
-mkdir -p .claude/commands/opsx
-for command in apply archive explore propose; do
-  printf '# %s command\n' "$command" > ".claude/commands/opsx/$command.md"
-  if [ "$command" = "archive" ]; then
-    printf '%s\n' 'Proceed if user confirms' 'Archive without syncing' "Don't block archive on warnings" >> ".claude/commands/opsx/$command.md"
-  fi
+mkdir -p .pi/skills/openspec-archive-change .pi/prompts
+cat > .pi/skills/openspec-archive-change/SKILL.md <<'EOF'
+${readFileSync(new URL("../fixtures/openspec-1.15.0/archive-skill.txt", import.meta.url), "utf-8")}EOF
+cat > .pi/prompts/opsx-archive.md <<'EOF'
+${readFileSync(new URL("../fixtures/openspec-1.15.0/archive-prompt.txt", import.meta.url), "utf-8")}EOF
+for command in apply explore propose; do
+  printf '# %s command\n' "$command" > ".pi/prompts/opsx-$command.md"
 done
+printf '\\n   **Handle states:**\\n   - Otherwise: proceed to implementation\\n' >> .pi/skills/openspec-apply-change/SKILL.md
+printf '\\n   **Handle states:**\\n   - Otherwise: proceed to implementation\\n' >> .pi/prompts/opsx-apply.md
 exit 0
 `,
       "utf-8",
@@ -802,16 +799,41 @@ exit 0
       readFileSync(canonicalSkill, "utf-8"),
       /Explicit-only developer command/,
     );
-    const codexLink = join(target, ".codex", "skills", "openspec-apply-change");
-    assert.equal(lstatSync(codexLink).isSymbolicLink(), true);
+    const skillLink = join(target, ".pi/skills/openspec-apply-change");
+    assert.equal(lstatSync(skillLink).isSymbolicLink(), true);
     assert.equal(
-      readlinkSync(codexLink),
-      relative(dirname(codexLink), dirname(canonicalSkill)),
+      readlinkSync(skillLink),
+      relative(dirname(skillLink), dirname(canonicalSkill)),
     );
+    const promptLink = join(target, ".pi/prompts/opsx-apply.md");
+    assert.equal(lstatSync(promptLink).isSymbolicLink(), true);
     assert.equal(
-      lstatSync(join(target, ".claude", "commands", "opsx")).isSymbolicLink(),
-      true,
+      readlinkSync(promptLink),
+      "../../.agents/commands/opsx/apply.md",
     );
+    assert.match(
+      readFileSync(promptLink, "utf-8"),
+      /Invoke only as \/opsx-apply/,
+    );
+    for (const path of [
+      ".pi/skills/openspec-archive-change/SKILL.md",
+      ".pi/prompts/opsx-archive.md",
+    ]) {
+      const archive = readFileSync(join(target, path), "utf-8");
+      assert.doesNotMatch(
+        archive,
+        /confirm they want to proceed|confirmation to continue|Proceed if user confirms|Archive without syncing|"Cancel".*(?:proceed|"Cancel")|""Cancel""|with warnings|archived with \d+ incomplete|sync (?:was )?skipped/i,
+      );
+      assert.equal(
+        archive.match(/\n {3}- STOP; incomplete work blocks archival\n/g)
+          ?.length,
+        2,
+      );
+      assert.match(
+        archive,
+        /Do not archive unless required delta specs are synchronized\./,
+      );
+    }
 
     const validate = runAx(
       ["--config", fixture.configPath, "openspec", "validate", "--json"],

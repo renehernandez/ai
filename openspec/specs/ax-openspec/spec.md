@@ -201,9 +201,9 @@ The system SHALL expose `ax openspec sync` as the sole mutating OpenSpec command
 - **AND** configured review uses `--review-config` with `--accept-config-changes` only for authorized headless application
 
 #### Scenario: Canonical generated targets are resolved
-- **WHEN** sync generates repo-local skills and commands
+- **WHEN** sync generates repo-local skills and commands with `pi` as the sole active tool
 - **THEN** canonical skills resolve under `.agents/skills/openspec-*` and canonical commands under `.agents/commands/opsx`
-- **AND** configured Codex and Claude targets use normalized harness links
+- **AND** configured Pi skill targets link to the canonical skills and flat `.pi/prompts/opsx-<id>.md` prompts link to their canonical commands
 
 ### Requirement: Generated adapter lifecycle overlay
 AX OpenSpec synchronization SHALL apply and validate a compact repository lifecycle overlay to every generated explicit-only OpenSpec adapter before computing its managed content hash.
