@@ -538,7 +538,7 @@ test("GREEN skill-rule-evals: the side role is a person-started managed role out
   );
 });
 
-test("RED skill-rule-evals: consult planners take purpose names, so a model swap only edits routes, and model-name requests map through route labels", () => {
+test("RED skill-rule-evals: consult planners take purpose names, so a model swap only edits routes, model-name requests map through route labels, and docs name no routed model", () => {
   const contract = read("skills/herdr-orchestration/references/workflow.md");
   const skill = read("skills/herdr-orchestration/SKILL.md");
   const docs = read("docs/ax.md");
@@ -552,25 +552,13 @@ test("RED skill-rule-evals: consult planners take purpose names, so a model swap
     skill,
     /write a consult brief and run\s+`consult`\. Map a model name to the planner whose route label shows it\./,
   );
-  assert.match(
-    docs,
-    /`consult-primary`, shown as\s+\*\*Astra · Primary Consult\*\*[\s\S]*`consult-secondary`, shown as\s+\*\*Fable · Secondary Consult\*\*/,
-  );
+  assert.match(docs, /`consult-primary`[\s\S]*`consult-secondary`/);
   assert.match(docs, /hc run ax-consult-primary "question"/);
-  const routes = resolvePiRoutes("personal");
-  const [, major, minor] =
-    /^claude-bridge\/claude-fable-(\d+)-(\d+):/.exec(
-      routes["consult-secondary"].routes[0],
-    ) ?? [];
-  const fable = `Fable ${major}.${minor}`;
-  assert.ok(
-    contract.includes(`\`consult-secondary\` (${fable} through`),
-    "the workflow contract names the routed Fable version",
-  );
-  assert.ok(
-    docs.includes(`(${fable} through the Claude bridge)`),
-    "docs name the routed Fable version",
-  );
+  for (const text of [contract, skill, docs])
+    assert.doesNotMatch(
+      text,
+      /\b(?:Opus|Sonnet|Fable|Sol|Terra|Astra|GPT)[ -]\d|\*\*(?:Opus|Sonnet|Fable|Sol|Terra|Astra) · /,
+    );
 });
 
 test("RED skill-rule-evals: the orchestrator never writes the plan; a fresh default or deep author writes every plan and revision", () => {
@@ -598,10 +586,7 @@ test("RED skill-rule-evals: the orchestrator never writes the plan; a fresh defa
     /`handoff` refuses unless the clean planning round reviewed the latest authored plan and the file still matches its digest\./,
   );
   assert.match(contract, /\| `author` \| `briefPath`; optional `author`/);
-  assert.match(
-    docs,
-    /\*\*Opus · Default Author\*\*[\s\S]*\*\*Fable · Deep Author\*\*/,
-  );
+  assert.match(docs, /`author-default` by default, or\s+`author-deep`/);
 });
 
 function managedBridge() {

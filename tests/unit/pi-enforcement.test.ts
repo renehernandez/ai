@@ -34,6 +34,7 @@ import {
 import {
   launchEnvironment,
   parseRoute,
+  providerPackage,
 } from "../../hooks/pi/provider-route.ts";
 import { resolvePiRoutes } from "../../scripts/ax/pi-routes.ts";
 
@@ -43,12 +44,13 @@ const launch = (argv: string[], routes = table) =>
   launchArguments(argv, routes, false);
 const orchestratorRoles = ["orchestrator", "planner"];
 const writeRoles = [...orchestratorRoles, "implementer"];
-const baseArgs = [
-  "review-architecture",
-  "openai-codex",
-  "gpt-6.2-sol",
-  "medium",
-];
+const routeArgv = (role: string, routes = table) => {
+  const entry = role === "planner" ? routes.orchestrator : routes[role];
+  assert.ok(entry, role);
+  const { provider, model, thinking } = parseRoute(entry.routes[0]);
+  return [role, provider, model, thinking];
+};
+const baseArgs = routeArgv("review-architecture");
 const contract = parseContract({
   role: "review-astra",
   provider: "openai-codex",
@@ -61,9 +63,9 @@ test("managed arguments preserve caller extensions and enforce the fixed route",
   const result = launch([
     ...baseArgs,
     "--model",
-    "openai-codex/gpt-6.2-sol",
+    `${baseArgs[1]}/${baseArgs[2]}`,
     "--thinking",
-    "medium",
+    baseArgs[3],
     "-e",
     "/tmp/caller.ts",
     "--session",
@@ -75,12 +77,7 @@ test("managed arguments preserve caller extensions and enforce the fixed route",
   assert.ok(result.args.some((v) => v.endsWith("/pi/enforcement.ts")));
   assert.equal(result.args.at(-1), "read,grep,find,ls");
   assert.ok(!result.args.some((v) => v.includes("pi-mcp-adapter")));
-  const implementation = launch([
-    "implementer",
-    "claude-bridge",
-    "claude-opus-5-5",
-    "medium",
-  ]);
+  const implementation = launch(routeArgv("implementer"));
   assert.ok(implementation.args.includes("npm:pi-mcp-adapter@7.0.0"));
   for (const tail of [
     ["--model", "gpt-6-astra"],
@@ -104,7 +101,10 @@ test("managed arguments preserve caller extensions and enforce the fixed route",
   );
   assert.throws(
     () =>
-      launch(["review-architecture", "openai-codex", "gpt-6.2-sol", "high"]),
+      launch([
+        ...baseArgs.slice(0, 3),
+        baseArgs[3] === "high" ? "medium" : "high",
+      ]),
     /differ from routes.json/,
   );
   assert.throws(
@@ -132,10 +132,7 @@ test("only the orchestrator, its planner alias, and side load the pinned copy co
   const argvFor = (role: string) => {
     // A bare orchestrator uses its table route.
     if (role === "orchestrator") return [role];
-    const { provider, model, thinking } = parseRoute(
-      (routes[role] ?? routes.orchestrator).routes[0],
-    );
-    return [role, provider, model, thinking];
+    return routeArgv(role, routes);
   };
   const order = (args: string[]) => {
     const extensions = args.flatMap((arg, i) =>
@@ -305,14 +302,14 @@ test("the orchestrator launches on the listed route the caller selects, Opus by 
 
 test("implementer, reviewer, and planner alias routes stay single and fixed", () => {
   for (const fixed of [
-    ["implementer", "claude-bridge", "claude-opus-5-5", "medium"],
-    ["planner", "claude-bridge", "claude-sonnet-5-5", "medium"],
-    ["review-correctness", "claude-bridge", "claude-sonnet-5-5", "high"],
-    ["review-quality", "openai-codex", "gpt-6.1-terra", "high"],
-    ["review-architecture", "openai-codex", "gpt-6.2-sol", "medium"],
-    ["review-simplification", "openai-codex", "gpt-6.1-terra", "high"],
-    ["review-contract", "claude-bridge", "claude-sonnet-5-5", "high"],
-  ]) {
+    "implementer",
+    "planner",
+    "review-correctness",
+    "review-quality",
+    "review-architecture",
+    "review-simplification",
+    "review-contract",
+  ].map((role) => routeArgv(role))) {
     assert.deepEqual(route(launch([...fixed])), fixed);
     for (const tail of [
       ["--model", "openai-codex/gpt-6-astra"],
@@ -347,14 +344,14 @@ test("implementer, reviewer, and planner alias routes stay single and fixed", ()
   }
 });
 
-test("each focused reviewer is read-only without MCP and only Sonnet loads the Claude bridge", () => {
+test("each focused reviewer is read-only without MCP and only Claude reviewers load the Claude bridge", () => {
   for (const [role, provider, model, thinking] of [
-    ["review-correctness", "claude-bridge", "claude-sonnet-5-5", "high"],
-    ["review-quality", "openai-codex", "gpt-6.1-terra", "high"],
-    ["review-architecture", "openai-codex", "gpt-6.2-sol", "medium"],
-    ["review-simplification", "openai-codex", "gpt-6.1-terra", "high"],
-    ["review-contract", "claude-bridge", "claude-sonnet-5-5", "high"],
-  ]) {
+    "review-correctness",
+    "review-quality",
+    "review-architecture",
+    "review-simplification",
+    "review-contract",
+  ].map((name) => routeArgv(name))) {
     const { contract, args } = launch([role, provider, model, thinking]);
     assert.equal(contract.role, role);
     assert.equal(args.at(-1), "read,grep,find,ls", role);
@@ -398,15 +395,19 @@ test("each focused reviewer is read-only without MCP and only Sonnet loads the C
 
 test("RED charter-gate: plan authors read, use MCP, and write only inside .agents/plans, with no shell, fixed to one route", () => {
   const cwd = process.cwd();
-  for (const [role, model] of [
-    ["author-default", "claude-opus-5-5"],
-    ["author-deep", "claude-fable-5-2"],
-  ]) {
-    const fixed = [role, "claude-bridge", model, "medium"];
+  for (const fixed of ["author-default", "author-deep"].map((name) =>
+    routeArgv(name),
+  )) {
+    const role = fixed[0];
     const { contract, args } = launch([...fixed]);
     assert.deepEqual(route({ contract, args }), fixed);
     assert.equal(args.at(-1), "read,grep,find,ls,mcp,edit,write", role);
     assert.ok(args.includes("npm:pi-mcp-adapter@7.0.0"), role);
+    assert.equal(
+      args.includes("npm:pi-claude-bridge@0.13.0"),
+      fixed[1] === "claude-bridge",
+      role,
+    );
     assert.throws(
       () => launch([...fixed, "--thinking", "high"]),
       /override rejected/,
@@ -1194,11 +1195,9 @@ test("launch drops stale session variables and sets a fresh contract and workflo
 });
 
 test("MCP config reaches the pinned adapter only for nonreview roles", () => {
-  for (const fixed of [
-    ["planner", "claude-bridge", "claude-sonnet-5-5", "medium"],
-    ["implementer", "claude-bridge", "claude-opus-5-5", "medium"],
-    ["consult-primary", "openai-codex", "gpt-6.2-astra", "medium"],
-  ]) {
+  for (const fixed of ["planner", "implementer", "consult-primary"].map(
+    (role) => routeArgv(role),
+  )) {
     for (const tail of [
       ["--mcp-config", "/tmp/caller mcp.json"],
       ["--mcp-config=/tmp/caller mcp.json"],
@@ -1214,10 +1213,7 @@ test("MCP config reaches the pinned adapter only for nonreview roles", () => {
   assert.throws(
     () =>
       launch([
-        "review-correctness",
-        "claude-bridge",
-        "claude-sonnet-5-5",
-        "high",
+        ...routeArgv("review-correctness"),
         "--mcp-config",
         "/tmp/mcp.json",
       ]),
@@ -1249,11 +1245,7 @@ test("every managed role follows the closest saved Pi trust decision and never l
     assert.equal(projectTrusted(repo, join(root, "missing.json")), false);
     writeFileSync(file, "{not json");
     assert.equal(projectTrusted(repo, file), false);
-    for (const argv of [
-      ["orchestrator"],
-      ["implementer", "claude-bridge", "claude-opus-5-5", "medium"],
-      baseArgs,
-    ]) {
+    for (const argv of [["orchestrator"], routeArgv("implementer"), baseArgs]) {
       const approved = launchArguments(argv, table, true).args;
       assert.ok(approved.includes("--approve"));
       assert.ok(!approved.includes("--no-approve"));
@@ -1326,7 +1318,7 @@ test("adapter injects the canonical workflow section once and retains other prom
   }
 });
 
-const sideArgs = ["side", "claude-bridge", "claude-opus-5-5", "medium"];
+const sideArgs = routeArgv("side");
 
 test("RED charter-gate: a side session gets exactly read, grep, find, ls, and web_search, and every other tool is denied", () => {
   const cwd = process.cwd();
@@ -1560,7 +1552,7 @@ test("side read policy allows exactly the paths Pi's own resolver keeps inside t
   }
 });
 
-test("the side launch is disposable, loads the bridge and web search without MCP, and keeps its fixed route", () => {
+test("the side launch is disposable, loads web search without MCP, and keeps its fixed route", () => {
   const { contract, args, question } = launch([...sideArgs]);
   assert.deepEqual(route({ contract, args }), sideArgs);
   assert.equal(question, undefined);
@@ -1571,7 +1563,10 @@ test("the side launch is disposable, loads the bridge and web search without MCP
     "--no-prompt-templates",
   ])
     assert.equal(args.filter((arg) => arg === flag).length, 1, flag);
-  assert.ok(args.includes("npm:pi-claude-bridge@0.13.0"));
+  assert.equal(
+    args.includes("npm:pi-claude-bridge@0.13.0"),
+    providerPackage(sideArgs[1]) !== undefined,
+  );
   assert.ok(args.includes("npm:pi-web-search@1.7.0"));
   assert.ok(!args.some((arg) => arg.includes("pi-mcp-adapter")));
   assert.ok(!args.includes("--mcp-config"));
@@ -1586,11 +1581,15 @@ test("the side launch is disposable, loads the bridge and web search without MCP
   for (const tail of [
     ["--model", "claude-bridge/claude-fable-5-2"],
     ["--thinking", "high"],
-    ["--provider", "openai-codex"],
+    ["--provider", "anthropic"],
   ])
     assert.throws(() => launch([...sideArgs, ...tail]), /override rejected/);
   assert.throws(
-    () => launch(["side", "claude-bridge", "claude-opus-5-5", "high"]),
+    () =>
+      launch([
+        ...sideArgs.slice(0, 3),
+        sideArgs[3] === "high" ? "medium" : "high",
+      ]),
     /differ from routes.json/,
   );
   assert.throws(
@@ -1599,9 +1598,9 @@ test("the side launch is disposable, loads the bridge and web search without MCP
   );
   // Only web search's own role loads it; no other role takes a side question.
   for (const argv of [
-    ["implementer", "claude-bridge", "claude-opus-5-5", "medium"],
+    routeArgv("implementer"),
     baseArgs,
-    ["consult-primary", "openai-codex", "gpt-6.2-astra", "medium"],
+    routeArgv("consult-primary"),
   ]) {
     assert.ok(!launch(argv).args.some((arg) => arg.includes("pi-web-search")));
     assert.throws(

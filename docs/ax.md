@@ -366,8 +366,9 @@ Use `work` instead of `personal` for work instructions. Shared role assignments
 in [`hooks/pi/routes/roles.json`](../hooks/pi/routes/roles.json) reference model families. Each profile map
 at `hooks/pi/routes/<profile>.json` resolves families to exact provider and model
 IDs. Editing a family mapping upgrades every role that uses it in that profile.
-Both profiles default plan authorship and implementation to Opus 5.5. Five
-focused reviewer sessions use the models and effort set in that role table.
+That role table sets each role's model and effort: the orchestrator, both plan
+authors, the implementer, the five focused reviewers, both consult planners,
+and side.
 Personal uses the Claude subscription bridge. Work uses the `fs-gateway`
 Bedrock provider. Both use `openai-codex` for OpenAI models.
 Reviewers are read-only and receive no MCP. Route
@@ -377,11 +378,11 @@ If a saved workflow still points to a previous route, initialize a new workflow
 before launching more workers.
 
 A new Herdr space starts the orchestrator. From a terminal,
-`hc run ax-orchestrator "task"` does the same. Both open Sonnet 5.5 at medium
-thinking, the only orchestrator route. In the
+`hc run ax-orchestrator "task"` does the same. Both open the orchestrator on
+its single route. In the
 [Pi workflow](../skills/herdr-orchestration/references/workflow.md),
 the orchestrator you talk to runs the work: it hands the accepted brief to a
-fresh Opus implementer, runs the five reviews, publishes, and follows hosted
+fresh implementer, runs the five reviews, publishes, and follows hosted
 feedback. Workers are hidden sub-agents under the orchestrator's Herdr tab. To
 see one, use the `agents` mod, `terminal.peek`, or Cmd-click its address. To
 give it a pane, use `terminal.keep`. To hide a kept one, including workers
@@ -405,16 +406,14 @@ If a work-machine policy forbids Remote Login, desktop and orchestration still
 work; only mobile access is lost on that machine.
 
 Two deep consult planners, named by role so a model swap only edits the route
-table, give advice at medium thinking: `consult-primary`, shown as
-**Astra · Primary Consult** (GPT-6.2 Astra), and `consult-secondary`, shown as
-**Fable · Secondary Consult** (Fable 5.2 through the Claude bridge). Ask the
+table, give advice: `consult-primary` and `consult-secondary`. Ask the
 orchestrator to "ask the primary consult", "get both planners' take", or name a
 model such as "ask Fable"; it runs the runner's `consult` action and passes the
 advice to a plan author. Consults never block progress.
 
 The orchestrator never writes plans. A fresh plan author writes every plan and
-revision under `.agents/plans/`: **Opus · Default Author** by default, or
-**Fable · Deep Author** when you ask for the deep author or the work carries
+revision under `.agents/plans/`: `author-default` by default, or
+`author-deep` when you ask for the deep author or the work carries
 migration, cross-component contract, or rehearsal risk. Authors have no shell
 and write nowhere else; each authored plan gets its own five-reviewer round. You can also
 start either planner as a standalone consultant with
@@ -426,7 +425,7 @@ research-only use is an instruction, not an enforced read-only boundary.
 
 Managed launches require Node 26, Pi on PATH, and the synchronized mandatory
 adapter. Nonreview roles explicitly load the pinned MCP adapter, and Claude-model
-roles on personal (Opus, Sonnet, and Fable) also load the pinned bridge despite disabled extension discovery; a first launch can
+roles on personal also load the pinned bridge despite disabled extension discovery; a first launch can
 require package download. On the managed Max plan, every Claude bridge route
 uses its 1M context, included in the plan without Extra Usage. Bridge authentication remains in the operator's
 Claude profile. Bridge launches reject alternate billing environment settings.
@@ -502,8 +501,8 @@ From any Pi session in a Herdr desktop terminal, `/side <question>` opens a
 disposable, read-only Pi session in a new tab of the current space, named
 `side: <slug>` after the question's first words. `/side` alone opens an idle
 side session in a tab named `side`; repeated names get ` 2`, ` 3`. The side
-session runs **Opus · Side** (Opus 5.5 at medium thinking through the Claude
-bridge) in the same folder. It answers from the worktree and from web search,
+session runs the `side` route from the role table in the same folder. It
+answers from the worktree and from web search,
 and its answer stays in its tab. Close the tab when you are done; it saves no
 session and cannot be resumed.
 

@@ -9,8 +9,11 @@ import {
   launchArguments,
   readRoutes,
 } from "../../hooks/pi/launch.ts";
+import { parseRoute } from "../../hooks/pi/provider-route.ts";
 import { openSide, registerSide, sideSlug } from "../../hooks/pi/side.ts";
 import { resolvePiRoutes } from "../../scripts/ax/pi-routes.ts";
+
+const sideRoute = parseRoute(resolvePiRoutes("personal").side.routes[0]);
 
 type Call = { command: string; args: string[] };
 
@@ -95,9 +98,9 @@ test("/side opens a tab in the caller's space and folder running the fixed side 
       "node",
       join(hooks, "launch.ts"),
       "side",
-      "claude-bridge",
-      "claude-opus-5-5",
-      "medium",
+      sideRoute.provider,
+      sideRoute.model,
+      sideRoute.thinking,
     ]);
     assert.equal(tab.argv[6], "--side-question");
     assert.equal(
@@ -139,7 +142,7 @@ test("a question with shell metacharacters or non-Latin text never becomes typed
         false,
       );
       assert.equal(launched.question, question);
-      assert.equal(launched.contract.model, "claude-opus-5-5");
+      assert.equal(launched.contract.model, sideRoute.model);
     }
   } finally {
     rmSync(hooks, { recursive: true, force: true });

@@ -354,6 +354,30 @@ test("top-level sync applies the selected profile's configs and Pi route table",
         join(fixture.sourceRoot, "hooks/pi/routes", `${profile}.json`),
         table,
       );
+    const families: Record<string, Record<string, string>> = {
+      personal: JSON.parse(maps.personal),
+      work: JSON.parse(maps.work),
+    };
+    const roleTable: Record<string, { routes: string[] }> = JSON.parse(
+      readFileSync(
+        join(fixture.sourceRoot, "hooks/pi/routes/roles.json"),
+        "utf-8",
+      ),
+    );
+    // A role whose personal model uses the bridge resolves differently per profile.
+    const profileEntry = Object.entries(roleTable).find(([, entry]) =>
+      families.personal[entry.routes[0].split(":")[0]]?.startsWith(
+        "claude-bridge/",
+      ),
+    );
+    assert.ok(profileEntry, "a role routes through the bridge on personal");
+    const [profileRole, { routes: profileRoutes }] = profileEntry;
+    const [family, effort] = profileRoutes[0].split(":");
+    const expectedRoute = {
+      personal: `${families.personal[family]}:${effort}`,
+      work: `${families.work[family]}:${effort}`,
+    };
+    assert.notEqual(expectedRoute.personal, expectedRoute.work);
     tracked.runtime.configs = {
       herdrTemplates: { target: "~/.config/herdr-core/templates" },
       piModels: {
@@ -413,11 +437,10 @@ test("top-level sync applies the selected profile's configs and Pi route table",
         profile === "personal" ? "gpt-6.1-sol" : "workstation",
       );
       assert.equal(
-        JSON.parse(readFileSync(join(installedPi, "routes.json"), "utf-8"))
-          .implementer.routes[0],
-        profile === "personal"
-          ? "claude-bridge/claude-opus-5-5:medium"
-          : "work-gateway/claude-opus-5-5:medium",
+        JSON.parse(readFileSync(join(installedPi, "routes.json"), "utf-8"))[
+          profileRole
+        ].routes[0],
+        expectedRoute[profile],
       );
       assert.equal(existsSync(join(installedPi, "routes")), false);
       assert.deepEqual(readdirSync(templates).sort(), [

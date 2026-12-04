@@ -62,8 +62,8 @@ Use the orchestrator for brainstorming, research and the initial plan.
 Role model and effort come from the installed route table,
 `~/.agents/hooks/pi/routes.json`, which AX installs from the selected profile's
 `hooks/pi/routes/<profile>.json` and the launcher reads. Never ask the user to select a worker model, override
-it, or substitute another model. The Orchestrator runs on Sonnet 5.5 at medium
-thinking, started by a person from a new Herdr space, Herdr's Pi menu entry,
+it, or substitute another model. The orchestrator runs on its single route in
+that table, started by a person from a new Herdr space, Herdr's Pi menu entry,
 or the `ax-orchestrator` herdr-core template.
 The launcher refuses any other model or thinking, and the route stays fixed
 for the session. Templates exist for people only; the runner
@@ -90,7 +90,7 @@ round on an unchanged plan.
 The orchestrator never writes the plan. After `init`, the next step is
 `author`: the orchestrator writes an author brief with `worker-handoff` and the
 runner launches one fresh author session through the normal launch path.
-`author-default` (Opus 5.5) writes by default. `author-deep` (Fable 5.2) writes
+`author-default` writes by default. `author-deep` writes
 when the input names `author: "deep"`, or names no author and carries a
 nonempty `riskFlags` list drawn from `migration`, `cross-component-contract`,
 and `rehearsal`. A named author wins over risk flags. The state records the
@@ -130,10 +130,11 @@ another author or implementer is in flight, or before the current planning
 round is triaged. A state initialized before author routes existed refuses
 `author` and planning `review`, naming `init`.
 
-The Sonnet orchestrator and Opus implementer routes use exact model identity.
-Personal uses the pinned subscription bridge with alternate billing redirects, paid
-long-context fallback, and AskClaude delegation disabled. Work uses the
-Fullscript Bedrock gateway. Authentication and account billing controls remain
+Every managed route uses exact model identity. On personal, Claude routes use
+the pinned subscription bridge with alternate billing redirects, paid
+long-context fallback, and AskClaude delegation disabled. On work, Claude
+routes use the Fullscript Bedrock gateway. OpenAI routes use `openai-codex` in
+both profiles. Authentication and account billing controls remain
 operator-owned. Quota, authentication, and model-availability failures stop the
 workflow instead of changing provider or model.
 
@@ -144,7 +145,7 @@ from the reviewed plan; it is a worker assignment, not a session handoff. Keep
 the brief and workflow state task-local.
 
 When implementation is accepted, the orchestrator uses the runner to start a
-new Opus implementer session with that brief. The orchestrator runs in a
+new implementer session with that brief. The orchestrator runs in a
 herdr-core terminal, and its `HC_TERMINAL_ID` is its identity; the runner
 refuses a dispatching caller without it. Every worker starts with explicit argv,
 not a template, through `hc run --bg` in the canonical workflow cwd, as a child of
@@ -395,9 +396,8 @@ reviewed, degraded, waived, and repaired heads accurately.
 ## Consult planners
 
 Two deep planners give advice, named by their place in the workflow so a model
-swap only edits the route table: `consult-primary` (GPT-6.2 Astra) and
-`consult-secondary` (Fable 5.2 through the pinned Claude bridge). Both run at
-medium thinking. They read, search, and list files. They have no shell, no
+swap only edits the route table: `consult-primary` and `consult-secondary`.
+They read, search, and list files. They have no shell, no
 edits, and launch no workers; the generic agent-creation tool denial applies to
 them as to every managed role. MCP servers from the user's own MCP
 configuration stay available; research-only use is an instruction, not an
