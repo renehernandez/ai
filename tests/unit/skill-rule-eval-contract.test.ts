@@ -1164,7 +1164,6 @@ test("RED skill-rule-evals: shared workflow surfaces expose no agent force-push 
 });
 
 test("GREEN skill-rule-evals: shared workflow surfaces route additive publication", () => {
-  const config = read("ax.config.json");
   const git = read("rules/git-and-review.md");
   const implementation = read("rules/investigation-and-implementation.md");
   const stacked = read("skills/glab-stacked-diffs/SKILL.md");
@@ -1177,7 +1176,10 @@ test("GREEN skill-rule-evals: shared workflow surfaces route additive publicatio
   const workflows = read("skills/glab-stacked-diffs/references/workflows.md");
 
   assert.deepEqual(currentManagedSkillCoverageGaps(managedSkills), []);
-  assert.match(config, /block-agent-force-push/u);
+  assert.match(
+    read("hooks/README.md"),
+    /Pi enforces `block-agent-force-push` and\s+`block-delete-outside-cwd`\s+in-process/u,
+  );
   assert.match(git, /Never force-push from an agent workflow/i);
   assert.match(implementation, /Reconcile upstream movement additively/i);
   assert.match(stacked, /merge the updated\s+target into that child/i);
