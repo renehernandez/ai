@@ -22,8 +22,8 @@ const NITRO_STATUSES = [
 
 export const NITRO_POLL_INTERVAL_MINUTES = 5;
 
-export function printTemplate(): void {
-  console.log(`## Readable Summary
+export function printTemplate(): string {
+  return `## Readable Summary
 
 - Status: Nitro feedback gate evidence is ready to validate.
 - Request: latest-head Nitro review was requested after the last material push.
@@ -75,13 +75,14 @@ nitro_feedback_gate:
   stale_feedback_ignored: []
   gate_outcome: passed | blocked | pending
 \`\`\`
-`);
+
+`;
 }
 
 export function normalizeFeedback(
   input: string,
   validate: (normalized: string) => string[],
-): void {
+): string {
   const body = extractYaml(input);
   const status = scalar(body, "status");
   const artifactLifecycle = scalar(body, "artifact_lifecycle");
@@ -149,7 +150,7 @@ export function normalizeFeedback(
         .join("\n")}`,
     );
   }
-  console.log(normalized);
+  return `${normalized}\n`;
 }
 
 function normalizedGateForStatus(input: {

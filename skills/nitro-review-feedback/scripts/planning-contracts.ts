@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-export function readInput(args: string[]): string {
+export function readInput(args: string[], readStdin: () => string): string {
   const fileIndex = args.indexOf("--file");
   if (fileIndex !== -1) {
     const file = args[fileIndex + 1];
@@ -10,7 +10,7 @@ export function readInput(args: string[]): string {
     return readFileSync(file, "utf8");
   }
 
-  return readFileSync(0, "utf8");
+  return readStdin();
 }
 
 export function extractYaml(input: string): string {
@@ -100,9 +100,10 @@ export function includes<T extends readonly string[]>(
   return values.includes(value);
 }
 
+export class CommandFailure extends Error {}
+
 export function fail(message: string): never {
-  console.error(message);
-  process.exit(1);
+  throw new CommandFailure(message);
 }
 
 function cleanScalar(value: string): string {

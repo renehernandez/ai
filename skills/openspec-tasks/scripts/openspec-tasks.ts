@@ -116,29 +116,32 @@ export type OpenSpecDeliveryUnit = {
   work_items: OpenSpecWorkItem[];
 };
 
-function main(): void {
-  const [command, ...args] = process.argv.slice(2);
+type CommandIo = { out: (text: string) => void; err: (text: string) => void };
 
+export function main(
+  [command, path]: string[],
+  io: CommandIo = {
+    out: (text) => process.stdout.write(text),
+    err: (text) => process.stderr.write(text),
+  },
+): number {
   if (!isCommand(command)) {
-    fail("Usage: openspec-tasks.ts <parse|audit> <tasks.md>");
+    return fail(io, "Usage: openspec-tasks.ts <parse|audit> <tasks.md>");
   }
-
-  const path = args[0];
   if (!path) {
-    fail(`${command} requires tasks.md path`);
+    return fail(io, `${command} requires tasks.md path`);
   }
 
-  const markdown = readFileSync(path, "utf8");
-  const deliveryUnits = parseDeliveryUnits(markdown);
-  const tasks = flattenDeliveryUnits(deliveryUnits);
+  const deliveryUnits = parseDeliveryUnits(readFileSync(path, "utf8"));
   if (command === "parse") {
-    console.log(
-      JSON.stringify({ delivery_units: deliveryUnits, tasks }, null, 2),
-    );
-    return;
+    printJson(io, {
+      delivery_units: deliveryUnits,
+      tasks: flattenDeliveryUnits(deliveryUnits),
+    });
+    return 0;
   }
 
-  auditTasks(deliveryUnits);
+  return auditTasks(deliveryUnits, io);
 }
 
 export function parseTasks(markdown: string): OpenSpecTask[] {
@@ -363,7 +366,7 @@ export function firstUncheckedDeliveryUnit(
   );
 }
 
-function auditTasks(units: OpenSpecDeliveryUnit[]): void {
+function auditTasks(units: OpenSpecDeliveryUnit[], io: CommandIo): number {
   const tasks = flattenDeliveryUnits(units);
   const errors = validateDeliveryUnits(units, { requireObjectiveProof: true });
   const nextTask = firstUncheckedDeliverable(tasks);
@@ -386,41 +389,30 @@ function auditTasks(units: OpenSpecDeliveryUnit[]): void {
       invalidTasks.length > 0 || hasRedesignError
         ? "needs_spec_redesign"
         : "invalid";
-    console.log(
-      JSON.stringify(
-        {
-          status,
-          errors,
-          delivery_units: units,
-          invalid_tasks: invalidTasks,
-          next_action:
-            status === "needs_spec_redesign" ? "return_to_plan" : "fix_tasks",
-        },
-        null,
-        2,
-      ),
-    );
-    console.error(
+    printJson(io, {
+      status,
+      errors,
+      delivery_units: units,
+      invalid_tasks: invalidTasks,
+      next_action:
+        status === "needs_spec_redesign" ? "return_to_plan" : "fix_tasks",
+    });
+    return fail(
+      io,
       `Invalid openspec_tasks:\n${errors.map((error) => `- ${error}`).join("\n")}`,
     );
-    process.exit(1);
   }
 
-  console.log(
-    JSON.stringify(
-      {
-        status: "pass",
-        delivery_units: units,
-        next_delivery_unit: nextUnit ?? null,
-        next_deliverable: nextTask ?? null,
-        manual_pending: tasks.filter(
-          (task) => !task.checked && task.kind === "manual",
-        ),
-      },
-      null,
-      2,
+  printJson(io, {
+    status: "pass",
+    delivery_units: units,
+    next_delivery_unit: nextUnit ?? null,
+    next_deliverable: nextTask ?? null,
+    manual_pending: tasks.filter(
+      (task) => !task.checked && task.kind === "manual",
     ),
-  );
+  });
+  return 0;
 }
 
 function deliveryUnitFromHeading(
@@ -673,14 +665,18 @@ function isCommand(command: string | undefined): command is Command {
   return ["parse", "audit"].includes(command ?? "");
 }
 
-function fail(message: string): never {
-  console.error(message);
-  process.exit(1);
+function printJson(io: CommandIo, value: unknown): void {
+  io.out(`${JSON.stringify(value, null, 2)}\n`);
+}
+
+function fail(io: CommandIo, message: string): number {
+  io.err(`${message}\n`);
+  return 1;
 }
 
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  main();
+  process.exitCode = main(process.argv.slice(2));
 }

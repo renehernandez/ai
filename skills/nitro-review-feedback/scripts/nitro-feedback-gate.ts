@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { validateGitLabEvidence } from "./gitlab-evidence.ts";
 import {
@@ -12,6 +13,7 @@ import {
   nitroArtifactLifecycles,
 } from "./nitro-request-policy.ts";
 import {
+  CommandFailure,
   extractSection,
   extractYaml,
   fail,
@@ -39,42 +41,52 @@ type Command =
   | "validate-gitlab-evidence"
   | "validate-route";
 
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
-) {
-  main();
-}
+type CommandIo = {
+  out: (text: string) => void;
+  err: (text: string) => void;
+  readStdin: () => string;
+};
 
-function main(): void {
-  const [command, ...args] = process.argv.slice(2);
+const cliIo: CommandIo = {
+  out: (text) => process.stdout.write(text),
+  err: (text) => process.stderr.write(text),
+  readStdin: () => readFileSync(0, "utf8"),
+};
 
-  if (!isCommand(command)) {
-    fail(
-      "Usage: nitro-feedback-gate.ts <template|validate|normalize-feedback|validate-gitlab-evidence|validate-route> [--file path]",
-    );
-  }
+export function main([command, ...args]: string[], io = cliIo): number {
+  try {
+    if (!isCommand(command)) {
+      fail(
+        "Usage: nitro-feedback-gate.ts <template|validate|normalize-feedback|validate-gitlab-evidence|validate-route> [--file path]",
+      );
+    }
 
-  if (command === "template") {
-    printTemplate();
-    return;
-  }
+    if (command === "template") {
+      io.out(printTemplate());
+      return 0;
+    }
 
-  const input = readInput(args);
-  if (command === "validate") {
-    validateGate(input);
-    return;
+    const input = readInput(args, io.readStdin);
+    switch (command) {
+      case "validate":
+        io.out(validateGate(input));
+        break;
+      case "normalize-feedback":
+        io.out(normalizeFeedback(input, nitroFeedbackGateErrors));
+        break;
+      case "validate-gitlab-evidence":
+        io.out(validateGitLabEvidence(input));
+        break;
+      case "validate-route":
+        io.out(validateRoute(input));
+        break;
+    }
+    return 0;
+  } catch (error) {
+    if (!(error instanceof CommandFailure)) throw error;
+    io.err(`${error.message}\n`);
+    return 1;
   }
-  if (command === "normalize-feedback") {
-    normalizeFeedback(input, nitroFeedbackGateErrors);
-    return;
-  }
-  if (command === "validate-gitlab-evidence") {
-    validateGitLabEvidence(input);
-    return;
-  }
-
-  validateRoute(input);
 }
 
 export function nitroFeedbackGateErrors(input: string): string[] {
@@ -275,20 +287,19 @@ export function nitroFeedbackGateErrors(input: string): string[] {
   return errors;
 }
 
-function validateGate(input: string): void {
+function validateGate(input: string): string {
   const errors = nitroFeedbackGateErrors(input);
 
   if (errors.length > 0) {
-    console.error(
+    fail(
       `Invalid nitro_feedback_gate:\n${errors.map((error) => `- ${error}`).join("\n")}`,
     );
-    process.exit(1);
   }
 
-  console.log("nitro_feedback_gate valid");
+  return "nitro_feedback_gate valid\n";
 }
 
-function validateRoute(input: string): void {
+function validateRoute(input: string): string {
   const body = extractYaml(input);
   const section = extractSection(body, "nitro_route");
   const artifactHost = scalar(section, "artifact_host");
@@ -316,13 +327,12 @@ function validateRoute(input: string): void {
   }
 
   if (errors.length > 0) {
-    console.error(
+    fail(
       `Invalid nitro_route:\n${errors.map((error) => `- ${error}`).join("\n")}`,
     );
-    process.exit(1);
   }
 
-  console.log("nitro_route valid");
+  return "nitro_route valid\n";
 }
 
 function validateGateOutcome(
@@ -408,4 +418,11 @@ function isCommand(command: string | undefined): command is Command {
     "validate-gitlab-evidence",
     "validate-route",
   ].includes(command ?? "");
+}
+
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  process.exitCode = main(process.argv.slice(2));
 }

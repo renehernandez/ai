@@ -238,6 +238,31 @@ const fakeRouteTable = () =>
     ]),
   );
 
+test("additional review lenses do not leak between workflows", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "herdr-lens-isolation-"));
+  const routesPath = join(dir, "routes.json");
+  await writeFile(routesPath, JSON.stringify(fakeRouteTable()));
+  const first = join(dir, "first.json");
+  const second = join(dir, "second.json");
+  const extra = {
+    id: "fixture-lens",
+    objective: "Inspect only the first workflow.",
+  };
+  const input = { cwd: dir, routesPath };
+  await initialize(first, {
+    ...input,
+    additionalLenses: { planning: [extra] },
+  });
+  await initialize(second, input);
+  const firstLenses = (JSON.parse(await readFile(first, "utf8")) as Workflow)
+    .lenses;
+  const secondLenses = (JSON.parse(await readFile(second, "utf8")) as Workflow)
+    .lenses;
+  assert.deepEqual(firstLenses.planning, [...secondLenses.planning, extra]);
+  assert.ok(!secondLenses.planning.some(({ id }) => id === extra.id));
+  assert.deepEqual(firstLenses.implementation, secondLenses.implementation);
+});
+
 async function fixture(
   gates: {
     ci: "required" | "not-required" | "unknown";

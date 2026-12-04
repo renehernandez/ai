@@ -64,6 +64,10 @@ import {
   requireOrchestration,
   type Workflow,
 } from "../../skills/herdr-orchestration/scripts/workflow-state.ts";
+import {
+  runNitroGate,
+  runNitroGateCli,
+} from "../../skills/nitro-review-feedback/scripts/nitro-feedback-gate-runner.ts";
 import { routeWorkDisposition } from "../../skills/plan/scripts/plan-contract.ts";
 
 test("delivery resumes the actual Codex conversation ID", () => {
@@ -484,6 +488,38 @@ test("GREEN skill-rule-evals: Pi reuses the managed handoff and review skills", 
     read("skills/herdr-orchestration/references/workflow.md"),
     /stays in flight until the reviewer timeout, when\s+the delivery evaluator decides/,
   );
+});
+
+test("GREEN skill-rule-evals: the portable workflow loads canonical lenses through the Review CLI", () => {
+  const source = read("skills/herdr-orchestration/scripts/workflow-state.ts");
+  assert.match(
+    source,
+    /new URL\("\.\.\/\.\.\/review\/scripts\/review-catalog\.ts", import\.meta\.url\)/,
+  );
+  assert.doesNotMatch(source, /(?:from|import)\s+["'][^"']*\/review\//);
+});
+
+test("GREEN skill-rule-evals: OpenSpec task parsing and auditing keep their documented CLI entry", () => {
+  const skill = read("skills/openspec-tasks/SKILL.md");
+  assert.match(skill, /`scripts\/openspec-tasks\.ts parse <tasks\.md>`/);
+  assert.match(skill, /`scripts\/openspec-tasks\.ts audit <tasks\.md>`/);
+  assert.match(
+    read("skills/openspec-tasks/scripts/openspec-tasks.ts"),
+    /import\.meta\.url === pathToFileURL\(process\.argv\[1\]\)\.href\s*\)\s*\{\s*process\.exitCode = main\(process\.argv\.slice\(2\)\)/,
+  );
+});
+
+test("GREEN skill-rule-evals: the documented raw Nitro evidence command keeps its hosted-probe process entry", () => {
+  assert.match(
+    read("skills/nitro-review-feedback/SKILL.md"),
+    /`scripts\/nitro-feedback-gate\.ts validate-gitlab-evidence`/,
+  );
+  const command = "validate-gitlab-evidence";
+  const input = "{}";
+  const { status, stdout, stderr } = runNitroGateCli(command, input, "file");
+  assert.equal(status, 1);
+  assert.match(stderr, /^invalid raw GitLab Nitro evidence:/);
+  assert.deepEqual(runNitroGate(command, input), { status, stdout, stderr });
 });
 
 test("GREEN skill-rule-evals: the workflow contract and docs name only orchestrator templates AX generates", () => {

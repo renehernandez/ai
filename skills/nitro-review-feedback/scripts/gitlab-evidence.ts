@@ -52,7 +52,7 @@ type GitLabEvidence = {
   version_pages?: GitLabPage<GitLabVersion>[];
 };
 
-export function validateGitLabEvidence(input: string): void {
+export function validateGitLabEvidence(input: string): string {
   let payload: GitLabEvidence;
   try {
     payload = JSON.parse(input) as GitLabEvidence;
@@ -147,25 +147,23 @@ export function validateGitLabEvidence(input: string): void {
         .join("\n")}`,
     );
   }
-  process.stdout.write(
-    `${JSON.stringify(
-      {
-        artifact: payload.mr?.web_url,
-        head_sha: payload.mr?.sha,
-        effective_diff_files: fileCountCapped ? "1000+" : fileCount,
-        request_command: expectedRequest,
-        request_note_id: requestNote?.id,
-        completion_note_id: completion?.id,
-        completion_received: Boolean(completion),
-        unresolved_nitro_discussions: unresolvedNitroDiscussions.map(
-          (discussion) => discussion.id,
-        ),
-        gate_outcome: outcome,
-      },
-      null,
-      2,
-    )}\n`,
-  );
+  return `${JSON.stringify(
+    {
+      artifact: payload.mr?.web_url,
+      head_sha: payload.mr?.sha,
+      effective_diff_files: fileCountCapped ? "1000+" : fileCount,
+      request_command: expectedRequest,
+      request_note_id: requestNote?.id,
+      completion_note_id: completion?.id,
+      completion_received: Boolean(completion),
+      unresolved_nitro_discussions: unresolvedNitroDiscussions.map(
+        (discussion) => discussion.id,
+      ),
+      gate_outcome: outcome,
+    },
+    null,
+    2,
+  )}\n`;
 }
 
 function hasUnresolvedNitroFeedback(discussion: GitLabDiscussion): boolean {
