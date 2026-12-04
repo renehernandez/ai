@@ -4,13 +4,14 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { main } from "../../skills/openspec-tasks/scripts/openspec-tasks.ts";
 
-function withTasks(content: string, callback: (path: string) => void): void {
+function withTasks<T>(content: string, callback: (path: string) => T): T {
   const directory = mkdtempSync(join(tmpdir(), "openspec-tasks-script-"));
   const path = join(directory, "tasks.md");
   try {
     writeFileSync(path, content, "utf8");
-    callback(path);
+    return callback(path);
   } finally {
     rmSync(directory, { force: true, recursive: true });
   }
@@ -20,30 +21,19 @@ function runOpenSpecTasks(
   command: string,
   content: string,
 ): { status: number | null; stderr: string; stdout: string } {
-  let result: ReturnType<typeof spawnSync> | undefined;
-  withTasks(content, (path) => {
-    result = spawnSync(
-      "pnpm",
-      [
-        "exec",
-        "tsx",
-        "skills/openspec-tasks/scripts/openspec-tasks.ts",
-        command,
-        path,
-      ],
-      {
-        cwd: process.cwd(),
-        encoding: "utf8",
+  return withTasks(content, (path) => {
+    let stdout = "";
+    let stderr = "";
+    const status = main([command, path], {
+      out: (text) => {
+        stdout += text;
       },
-    );
+      err: (text) => {
+        stderr += text;
+      },
+    });
+    return { status, stderr, stdout };
   });
-
-  assert.ok(result);
-  return {
-    status: result.status,
-    stderr: result.stderr,
-    stdout: result.stdout,
-  };
 }
 
 const validTasks = `# Tasks
@@ -60,6 +50,33 @@ const validTasks = `# Tasks
 - [ ] 2.1 Update the adapter prompt
   - Justification: reviewability improves because the prompt update can be reviewed independently from the core delivery code.
 `;
+
+test("openspec-tasks CLI preserves parse and audit exit behavior", () => {
+  const cli = (command: string, content: string) =>
+    withTasks(content, (path) =>
+      spawnSync(
+        "pnpm",
+        [
+          "exec",
+          "tsx",
+          "skills/openspec-tasks/scripts/openspec-tasks.ts",
+          command,
+          path,
+        ],
+        { encoding: "utf8" },
+      ),
+    );
+  const parsed = cli("parse", validTasks);
+  assert.equal(parsed.status, 0, parsed.stderr);
+  assert.equal(parsed.stdout, runOpenSpecTasks("parse", validTasks).stdout);
+  assert.equal(parsed.stderr, "");
+  const invalid = cli("audit", "# Tasks\n");
+  assert.equal(invalid.status, 1, invalid.stderr);
+  assert.equal(
+    invalid.stderr,
+    "Invalid openspec_tasks:\n- tasks.md must include OpenSpec checkbox tasks\n",
+  );
+});
 
 test("parse extracts OpenSpec checkbox tasks in document order", () => {
   const result = runOpenSpecTasks("parse", validTasks);

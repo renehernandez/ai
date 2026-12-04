@@ -1177,7 +1177,17 @@ export function routesFromTable(table: RouteTable): Record<Role, Route> {
   ) as Record<Role, Route>;
 }
 
+let reviewCatalog: Promise<Record<Phase, Lens[]>> | undefined;
+
 export async function loadReviewCatalog() {
+  reviewCatalog ??= fetchReviewCatalog().catch((error: unknown) => {
+    reviewCatalog = undefined;
+    throw error;
+  });
+  return structuredClone(await reviewCatalog);
+}
+
+async function fetchReviewCatalog() {
   const catalogCli = fileURLToPath(
     new URL("../../review/scripts/review-catalog.ts", import.meta.url),
   );

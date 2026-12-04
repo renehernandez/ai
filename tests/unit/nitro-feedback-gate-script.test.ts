@@ -2,7 +2,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseIncludedJsonPage } from "../../skills/nitro-review-feedback/scripts/gitlab-evidence-collect.ts";
-import { runNitroGate } from "../../skills/nitro-review-feedback/scripts/nitro-feedback-gate-runner.ts";
+import {
+  runNitroGate,
+  runNitroGateCli,
+} from "../../skills/nitro-review-feedback/scripts/nitro-feedback-gate-runner.ts";
 
 test("GitLab evidence collection preserves terminal pagination headers", () => {
   assert.deepEqual(
@@ -314,11 +317,13 @@ test("validate accepts a clean latest-head gate", () => {
   assert.match(result.stdout, /nitro_feedback_gate valid/);
 });
 
+const invalid = cleanGate.replace(
+  "poll_interval_minutes: 5",
+  "poll_interval_minutes: 1",
+);
+
 test("validate rejects the legacy one-minute polling interval", () => {
-  const result = runNitroGate(
-    "validate",
-    cleanGate.replace("poll_interval_minutes: 5", "poll_interval_minutes: 1"),
-  );
+  const result = runNitroGate("validate", invalid);
 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /start\.poll_interval_minutes must be 5/);
@@ -583,6 +588,22 @@ test("GREEN nitro-raw-evidence: derives an exact-head completion receipt", () =>
   assert.match(result.stdout, /"completion_received": true/);
   assert.match(result.stdout, /"gate_outcome": "passed"/);
   assert.doesNotMatch(result.stdout, /hostedFeedbackSemanticReview/);
+});
+
+test("GREEN nitro-raw-evidence: validates in-process input without a usable temp directory", () => {
+  const original = process.env.TMPDIR;
+  process.env.TMPDIR = process.execPath;
+  try {
+    const result = runNitroGate(
+      "validate-gitlab-evidence",
+      rawGitLabEvidence(),
+    );
+    assert.equal(result.status, 0);
+    assert.match(result.stdout, /"gate_outcome": "passed"/);
+  } finally {
+    if (original === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = original;
+  }
 });
 
 test("validate-gitlab-evidence rejects a push after the latest request", () => {
@@ -1032,32 +1053,232 @@ test("validate rejects POC classification on a final implementation", () => {
   assert.match(result.stderr, /artifact_lifecycle_classification_mismatch/);
 });
 
-test("validate-route accepts Fullscript GitLab merge requests", () => {
-  const result = runNitroGate(
-    "validate-route",
-    `nitro_route:
+const fullscriptRoute = `nitro_route:
   artifact_host: gitlab
   artifact_kind: merge_request
   remote_host: git.fullscript.io
   required: true
-`,
-  );
+`;
+
+const githubRoute = `nitro_route:
+  artifact_host: github
+  artifact_kind: pull_request
+  remote_host: github.com
+  required: true
+`;
+
+test("validate-route accepts Fullscript GitLab merge requests", () => {
+  const result = runNitroGate("validate-route", fullscriptRoute);
 
   assert.equal(result.status, 0);
   assert.match(result.stdout, /nitro_route valid/);
 });
 
 test("validate-route rejects GitHub as Nitro unsupported", () => {
-  const result = runNitroGate(
-    "validate-route",
-    `nitro_route:
-  artifact_host: github
-  artifact_kind: pull_request
-  remote_host: github.com
-  required: true
-`,
-  );
+  const result = runNitroGate("validate-route", githubRoute);
 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /nitro_route_unsupported/);
+});
+
+test("Nitro gate in-process runner propagates unexpected exceptions", () => {
+  assert.throws(
+    () => runNitroGate("validate-gitlab-evidence", "null"),
+    TypeError,
+  );
+});
+
+function assertCli(
+  command: string,
+  content: string,
+  transport: "file" | "stdin",
+  expected: { status: number; stdout: string; stderr: string },
+) {
+  const { status, stdout, stderr } = runNitroGateCli(
+    command,
+    content,
+    transport,
+  );
+  assert.deepEqual({ status, stdout, stderr }, expected);
+}
+
+test("Nitro gate CLI preserves template and file validation", () => {
+  assertCli("template", "", "file", {
+    status: 0,
+    stdout: `## Readable Summary
+
+- Status: Nitro feedback gate evidence is ready to validate.
+- Request: latest-head Nitro review was requested after the last material push.
+- Start wait: 10 minutes, polled every 5 minutes.
+- Completion: latest-head Nitro review is clean, pending, or blocked with evidence.
+
+\`\`\`yaml
+nitro_feedback_gate:
+  artifact: <Fullscript GitLab MR URL>
+  head_sha: <latest MR head sha>
+  artifact_lifecycle: poc | final_implementation
+  artifact_classification: standard | poc | removal-only
+  classification_evidence:
+    - <OpenSpec POC or final delivery checkpoint>
+  head:
+    sha: <latest MR head sha>
+    evidence:
+      - <MR API readback URL or command evidence>
+  effective_diff:
+    head_sha: <same latest MR head sha>
+    files: <non-negative integer>
+    evidence:
+      - <provider diff-stat readback>
+  request:
+    required: true
+    note_id: <GitLab note id>
+    note_url: <GitLab note URL>
+    author: <requesting user>
+    body: <exact command-only note body>
+    observed_head_sha: <MR head observed immediately after the note>
+    evidence:
+      - <provider note and post-note MR-head readback>
+  start:
+    status: started | blocked | pending
+    timeout_minutes: 10
+    poll_interval_minutes: 5
+    evidence:
+      - <Nitro pending review, acknowledgement, or start evidence>
+  completion:
+    status: clean | findings | stale | unavailable | pending
+    head_sha: <reviewed MR head sha, when Nitro responded>
+    author: <Nitro provider identity, when Nitro responded>
+    note_id: <Nitro note or discussion id, when Nitro responded>
+    note_url: <Nitro note or discussion URL, when Nitro responded>
+    evidence:
+      - <Nitro latest-head completion evidence>
+  unresolved_actionable_feedback: []
+  non_actionable_feedback: []
+  stale_feedback_ignored: []
+  gate_outcome: passed | blocked | pending
+\`\`\`
+
+`,
+    stderr: "",
+  });
+  assertCli("validate", cleanGate, "file", {
+    status: 0,
+    stdout: "nitro_feedback_gate valid\n",
+    stderr: "",
+  });
+  assertCli("validate", invalid, "file", {
+    status: 1,
+    stdout: "",
+    stderr:
+      "Invalid nitro_feedback_gate:\n- start.poll_interval_minutes must be 5\n",
+  });
+});
+
+test("Nitro gate CLI preserves hosted-probe stdin and crash behavior", () => {
+  assertCli("unknown", "", "stdin", {
+    status: 1,
+    stdout: "",
+    stderr:
+      "Usage: nitro-feedback-gate.ts <template|validate|normalize-feedback|validate-gitlab-evidence|validate-route> [--file path]\n",
+  });
+  assertCli("validate-gitlab-evidence", rawGitLabEvidence(), "stdin", {
+    status: 0,
+    stdout: `{
+  "artifact": "https://git.fullscript.io/group/project/-/merge_requests/1",
+  "head_sha": "abc123",
+  "effective_diff_files": 12,
+  "request_command": "/request_review @nitro",
+  "request_note_id": 11,
+  "completion_note_id": 14,
+  "completion_received": true,
+  "unresolved_nitro_discussions": [],
+  "gate_outcome": "passed"
+}
+`,
+    stderr: "",
+  });
+  assertCli(
+    "validate-gitlab-evidence",
+    rawGitLabEvidence({ laterPush: true }),
+    "stdin",
+    {
+      status: 1,
+      stdout: "",
+      stderr:
+        "invalid raw GitLab Nitro evidence:\n- a source-head push occurred after the latest Nitro request; request again\n",
+    },
+  );
+  const crash = runNitroGateCli("validate-gitlab-evidence", "null", "stdin");
+  assert.ok(crash.status !== null && crash.status !== 0);
+  assert.equal(crash.stdout, "");
+  assert.match(crash.stderr, /TypeError: Cannot read properties of null/);
+  assertCli("normalize-feedback", providerObservation(), "stdin", {
+    status: 0,
+    stdout: `nitro_feedback_gate:
+  artifact: https://git.fullscript.io/group/project/-/merge_requests/1
+  artifact_lifecycle: final_implementation
+  artifact_classification: standard
+  classification_evidence:
+    - accepted final_implementation checkpoint
+  head:
+    sha: abc123
+    evidence:
+      - MR API readback abc123
+  effective_diff:
+    head_sha: abc123
+    files: 12
+    evidence:
+      - MR changes API reports 12 files at abc123
+  request:
+    required: true
+    note_id: 123
+    note_url: https://git.fullscript.io/group/project/-/merge_requests/1#note_123
+    author: reviewer
+    body: /request_review @nitro
+    observed_head_sha: abc123
+    evidence:
+      - provider note 123 and post-note MR head abc123
+  start:
+    status: started
+    timeout_minutes: 10
+    poll_interval_minutes: 5
+    evidence:
+      - Nitro acknowledgement note 124
+  completion:
+    status: clean
+    head_sha: abc123
+    author: nitro
+    note_id: 125
+    note_url: https://git.fullscript.io/group/project/-/merge_requests/1#note_125
+    evidence:
+      - Nitro provider response 125 for abc123
+  unresolved_actionable_feedback: []
+  non_actionable_feedback: []
+  stale_feedback_ignored: []
+  gate_outcome: passed
+`,
+    stderr: "",
+  });
+  assertCli(
+    "normalize-feedback",
+    providerObservation({ requestObservedHeadSha: "older123" }),
+    "stdin",
+    {
+      status: 1,
+      stdout: "",
+      stderr:
+        "provider evidence cannot produce a valid Nitro gate:\n- request.observed_head_sha must match head.sha; request Nitro again after the latest source-head push\n",
+    },
+  );
+  assertCli("validate-route", fullscriptRoute, "stdin", {
+    status: 0,
+    stdout: "nitro_route valid\n",
+    stderr: "",
+  });
+  assertCli("validate-route", githubRoute, "stdin", {
+    status: 1,
+    stdout: "",
+    stderr:
+      "Invalid nitro_route:\n- nitro_route_unsupported: Nitro requires a Fullscript GitLab merge request route\n",
+  });
 });
