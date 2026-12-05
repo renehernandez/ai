@@ -2182,6 +2182,10 @@ test("GREEN pi-workflow: every awaiting-user gate names the supported action tha
   // Phase questions, bounds, no-new-head repairs, acceptance, failed, ambiguous, spent, conflict, and hosted input.
   assert.ok(texts.length >= 9);
   for (const text of texts) assert.match(text, actions);
+  assert.match(
+    gates.hostedInput,
+    /Finish.*`waiver`.*`finish`.*`hosted:awaiting-user`/,
+  );
   assert.doesNotMatch(texts.join("\n"), /hand-edit|replace state/i);
 });
 
@@ -2778,10 +2782,344 @@ test("failed, awaiting-user, and waiting hosted evidence expose exact waivable g
     });
     const waived = await f.read();
     assert.equal(waived.hosted?.status, status);
+    if (status === "awaiting-user")
+      assert.equal(actionOf(nextStep(waived)), "finish");
     assert.doesNotThrow(() =>
       assertActionGateDisposition(waived, "hosted", "finish", heads.first),
     );
   }
+});
+
+async function hostedGateFixture(
+  status:
+    | "missing"
+    | "waiting"
+    | "timed-out"
+    | "failed"
+    | "awaiting-user"
+    | "completed",
+  findings: { id: string; evidence: string }[] = [],
+) {
+  const f = await fixture();
+  await f.review("planning");
+  await f.accept();
+  await f.review("implementation");
+  await transition(f.path, "publication", hostedReceipt);
+  if (status === "missing")
+    await locked(f.path, (state) => {
+      delete state.hosted;
+    });
+  else if (status === "timed-out")
+    await f.step(f.transport, undefined, () => Date.now() + 31 * 60_000);
+  else if (status !== "waiting")
+    await f.step(f.transport, probeReturning(status, findings));
+  return f;
+}
+
+async function lensGateFixture(
+  phase: "planning" | "implementation",
+  status: "blocked" | "finding" = "blocked",
+) {
+  const f = await fixture();
+  if (phase === "implementation") {
+    await f.review("planning");
+    await f.accept();
+  }
+  await dispatchFixtureReview(
+    f.path,
+    { phase, artifactPath: f.artifactPath },
+    f.transport,
+  );
+  const evidence = "Observed the exact fixture.";
+  await f.step(
+    withReviewOutcome(f.transport, "code-simplifier", {
+      status,
+      evidence,
+      findings: status === "finding" ? [{ id: "blocked", evidence }] : [],
+    }),
+  );
+  return f;
+}
+
+const blockedLens = "review-simplification:code-simplifier:blocked";
+const targetFor = (
+  state: Workflow,
+  phase: "planning" | "implementation" | "hosted",
+) => {
+  if (phase !== "planning") return heads.first;
+  assert.ok(state.rounds.planning);
+  return state.rounds.planning.fingerprint;
+};
+const finalAction = {
+  planning: "handoff",
+  implementation: "publication",
+  hosted: "finish",
+} as const;
+
+test("protected gates refuse dismiss even with a waiver but accept fix and question", async (t) => {
+  const cases = [
+    ...(
+      ["missing", "waiting", "timed-out", "failed", "awaiting-user"] as const
+    ).map((status) => ({
+      phase: "hosted" as const,
+      id: `hosted:${status}`,
+      create: () => hostedGateFixture(status),
+    })),
+    ...(["planning", "implementation"] as const).map((phase) => ({
+      phase,
+      id: blockedLens,
+      create: () => lensGateFixture(phase),
+    })),
+  ];
+  for (const { phase, id, create } of cases) {
+    const verify = async () => {
+      const f = await create();
+      const triage = (action: "dismiss" | "fix" | "question") =>
+        transition(f.path, "triage", {
+          phase,
+          decisions: [{ id, action, reason: "Recorded decision." }],
+        });
+      const refuseDismiss = () =>
+        assert.rejects(triage("dismiss"), (error: Error) => {
+          for (const token of [id, "`fix`", "`question`", "`waiver`"])
+            assert.ok(error.message.includes(token), error.message);
+          return true;
+        });
+      await refuseDismiss();
+      await triage("fix");
+      await triage("question");
+      await transition(f.path, "waiver", {
+        phase,
+        target: targetFor(await f.read(), phase),
+        requestedAction: finalAction[phase],
+        failedGates: [id],
+        reason: "Accepted this exact failure for the requested action.",
+      });
+      await refuseDismiss();
+      clean(await f.read(), phase, finalAction[phase]);
+    };
+    await t.test(`${phase}: ${id}`, verify);
+  }
+});
+
+test("ordinary findings that resemble protected gates remain dismissible", async () => {
+  for (const [phase, f, id] of [
+    ["planning", await lensGateFixture("planning", "finding"), blockedLens],
+    [
+      "hosted",
+      await hostedGateFixture("completed", [
+        { id: "hosted:note-12", evidence: "Ordinary note." },
+      ]),
+      "hosted:note-12",
+    ],
+  ] as const) {
+    if (phase === "hosted")
+      assert.deepEqual(
+        (await f.read()).hosted?.findings.map((item) => item.id),
+        [id],
+      );
+    await transition(f.path, "triage", {
+      phase,
+      decisions: [{ id, action: "dismiss", reason: "No defect." }],
+    });
+    clean(await f.read(), phase, finalAction[phase]);
+  }
+});
+
+test("reserved hosted finding IDs fail the probe without duplicating the failure gate", async (t) => {
+  for (const status of [
+    "missing",
+    "waiting",
+    "completed",
+    "awaiting-user",
+    "failed",
+    "timed-out",
+  ]) {
+    const verify = async () => {
+      const id = `hosted:${status}`;
+      const f = await hostedGateFixture(
+        status === "failed" ? "failed" : "completed",
+        [{ id, evidence: "Invalid reserved ID." }],
+      );
+      const invalid = (await f.read()).hosted;
+      assert.equal(invalid?.status, "failed");
+      assert.deepEqual(invalid?.findings, []);
+      assert.ok(invalid?.evidence.includes(`Reserved hosted gate id: ${id}`));
+      const decision = {
+        id: "hosted:failed",
+        reason: "Probe output was rejected.",
+      };
+      await assert.rejects(
+        transition(f.path, "triage", {
+          phase: "hosted",
+          decisions: [{ ...decision, action: "dismiss" }],
+        }),
+        /hosted:failed.*`waiver`/,
+      );
+      await transition(f.path, "triage", {
+        phase: "hosted",
+        decisions: [{ ...decision, action: "question" }],
+      });
+      await transition(f.path, "waiver", {
+        phase: "hosted",
+        target: heads.first,
+        requestedAction: "finish",
+        failedGates: [decision.id],
+        reason: "Accepted failed evidence at this head.",
+      });
+      assertActionGateDisposition(
+        await f.read(),
+        "hosted",
+        "finish",
+        heads.first,
+      );
+    };
+    await t.test(status, verify);
+  }
+});
+
+test("legacy protected dismissals block every final gate until an exact waiver", async (t) => {
+  for (const phase of ["planning", "implementation", "hosted"] as const) {
+    const verify = async () => {
+      const f =
+        phase === "hosted"
+          ? await hostedGateFixture("failed")
+          : await lensGateFixture(phase);
+      const id = phase === "hosted" ? "hosted:failed" : blockedLens;
+      const state = await f.read();
+      state.decisions[phase] = [
+        { id, action: "dismiss", reason: "Legacy decision." },
+      ];
+      await writeFile(f.path, JSON.stringify(state));
+      const target = targetFor(state, phase);
+      const action = finalAction[phase];
+      const readers = [
+        (current: Workflow) => settled(current, phase, action),
+        (current: Workflow) => clean(current, phase, action),
+        (current: Workflow) =>
+          assertActionGateDisposition(current, phase, action, target),
+      ];
+      const advance = () =>
+        phase === "planning"
+          ? f.accept()
+          : transition(f.path, action, hostedReceipt);
+      const repair = () =>
+        dispatchRepair(
+          f.path,
+          { phase: "hosted", briefPath: f.repairBrief, targetBase: hex(8) },
+          f.transport,
+        );
+      const blocked = /need user input or an exact scoped waiver/;
+      const legacy = await f.read();
+      assert.deepEqual(nextStep(legacy), {
+        result: "awaiting-user",
+        gate: gates.questions(phase),
+      });
+      for (const read of readers) assert.throws(() => read(legacy), blocked);
+      await assert.rejects(advance, blocked);
+      if (phase === "hosted") await assert.rejects(repair, blocked);
+
+      await transition(f.path, "waiver", {
+        phase,
+        target,
+        requestedAction: action,
+        failedGates: [id],
+        reason: "Accepted this gate for this action only.",
+      });
+      const waived = await f.read();
+      assert.throws(() => settled(waived, phase, "deploy"), blocked);
+      for (const read of readers) read(waived);
+      if (phase === "planning")
+        assert.deepEqual(nextStep(waived), {
+          result: "awaiting-user",
+          gate: gates.acceptance,
+        });
+      else assert.equal(actionOf(nextStep(waived)), action);
+      await advance();
+      if (phase === "hosted") {
+        // Exercise repair dispatch from the same waived state, before finish consumes it.
+        await writeFile(f.path, JSON.stringify(waived));
+        await repair();
+      }
+    };
+    await t.test(phase, verify);
+  }
+});
+
+test("hosted input clears only for a finish waiver of the exact gate and head", async () => {
+  const otherGate = "review-note";
+  const f = await hostedGateFixture("awaiting-user", [
+    { id: otherGate, evidence: "Unrelated note." },
+  ]);
+  const state = await f.read();
+  const waiver = {
+    phase: "hosted" as const,
+    target: heads.first,
+    requestedAction: "finish",
+    failedGates: ["hosted:awaiting-user"],
+    reason: "Accepted this input gate for finish only.",
+  };
+  const stop = { result: "awaiting-user", gate: gates.hostedInput };
+  assert.deepEqual(nextStep(state), stop);
+  for (const mismatch of [
+    { target: heads.other },
+    { failedGates: [otherGate] },
+    { requestedAction: "deploy" },
+  ])
+    assert.deepEqual(
+      nextStep({ ...state, waivers: [{ ...waiver, ...mismatch }] }),
+      stop,
+    );
+  await transition(f.path, "waiver", waiver);
+  assert.equal(actionOf(nextStep(await f.read())), "triage");
+  await transition(f.path, "triage", {
+    phase: "hosted",
+    decisions: [
+      {
+        id: "hosted:awaiting-user",
+        action: "question",
+        reason: "Retain failed evidence.",
+      },
+      { id: otherGate, action: "dismiss", reason: "No defect." },
+    ],
+  });
+  assert.equal(actionOf(nextStep(await f.read())), "finish");
+  await transition(f.path, "finish", hostedReceipt);
+});
+
+test("legacy collision between a hosted finding and status fails closed even with a waiver", async () => {
+  const f = await hostedGateFixture("failed");
+  const id = "hosted:failed";
+  const decisions = [
+    { id, action: "question" as const, reason: "Preserve failed evidence." },
+  ];
+  await transition(f.path, "triage", { phase: "hosted", decisions });
+  await transition(f.path, "waiver", {
+    phase: "hosted",
+    target: heads.first,
+    requestedAction: "finish",
+    failedGates: [id],
+    reason: "Accepted only the failed probe.",
+  });
+  const colliding = await f.read();
+  assert.ok(colliding.hosted);
+  colliding.hosted.findings.push({ id, evidence: "Legacy collision." });
+  await writeFile(f.path, JSON.stringify(colliding));
+  await assert.rejects(
+    transition(f.path, "triage", { phase: "hosted", decisions }),
+    /one explicit decision/,
+  );
+  assert.throws(
+    () =>
+      assertActionGateDisposition(colliding, "hosted", "finish", heads.first),
+    /need explicit triage/,
+  );
+  colliding.decisions.hosted = [...decisions, ...decisions];
+  assert.throws(
+    () =>
+      assertActionGateDisposition(colliding, "hosted", "finish", heads.first),
+    /need explicit triage/,
+  );
 });
 
 test("implementation questions block publication and applicable fixes need a repair and a fresh round on its head", async () => {

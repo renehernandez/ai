@@ -60,6 +60,7 @@ import {
   requireOrchestration,
   requireOutcome,
   requireThat,
+  reservedHostedGateIds,
   reviewRoles,
   riskFlags,
   roundCount,
@@ -1731,9 +1732,16 @@ function hostedOutput(
       Array.isArray(output.findings) &&
       output.findings.every(
         (finding) => nonempty(finding.id) && nonempty(finding.evidence),
-      ) &&
-      new Set(output.findings.map((finding) => finding.id)).size ===
-        output.findings.length,
+      ),
+    "Invalid hosted probe output",
+  );
+  const reserved = output.findings.find(({ id }) =>
+    reservedHostedGateIds.has(id),
+  );
+  if (reserved) throw new Error(`Reserved hosted gate id: ${reserved.id}`);
+  requireThat(
+    new Set(output.findings.map(({ id }) => id)).size ===
+      output.findings.length,
     "Invalid hosted probe output",
   );
   return output;

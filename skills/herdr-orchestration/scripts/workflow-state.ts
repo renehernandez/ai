@@ -187,9 +187,16 @@ export type Receipt = {
   ready: true;
   evidence: string;
 };
+const hostedStatuses = [
+  "waiting",
+  "completed",
+  "awaiting-user",
+  "failed",
+  "timed-out",
+] as const;
 export type Hosted = Omit<Receipt, "ready"> & {
   ready: boolean | null;
-  status: "waiting" | "completed" | "awaiting-user" | "failed" | "timed-out";
+  status: (typeof hostedStatuses)[number];
   findings: { id: string; evidence: string }[];
 };
 export type Input = Partial<Receipt> &
@@ -747,9 +754,16 @@ function openQuestions(
   phase: Phase | "hosted",
   requestedAction: string,
 ) {
-  return (state.decisions[phase] ?? []).filter(
+  const decisions = state.decisions[phase] ?? [];
+  const protectedIds = decisions.some(
+    (decision) => decision.action === "dismiss",
+  )
+    ? protectedGateIds(classifiedReviewGates(state, phase))
+    : undefined;
+  return decisions.filter(
     (decision) =>
-      decision.action === "question" &&
+      (decision.action === "question" ||
+        (decision.action === "dismiss" && protectedIds?.has(decision.id))) &&
       !waiverFor(state, phase, requestedAction, decision.id),
   );
 }
@@ -802,7 +816,8 @@ export const gates = {
       : reports.length
         ? `${name} delivery conflict: sessions ${reports.join(" and ")} both reported the worktree head; \`adopt\` the attempt the user names in an authorizationSource`
         : `${name} delivery conflict: no session reported the worktree head; \`retry-launch\` with an authorizationSource relaunches from the observed worktree`,
-  hostedInput: "The hosted gate requires user input; resolve it through Finish",
+  hostedInput:
+    "The hosted gate requires user input; resolve it through Finish or record an exact `waiver` for `finish` of `hosted:awaiting-user` on the current head",
 };
 // Ambiguous, undelivered, and conflicted workers name their recovery before any phase step.
 function deliveryStep(state: Workflow): Step | undefined {
@@ -981,7 +996,15 @@ function phaseStep(state: Workflow): Step {
       "publication",
       "Publish Ready through Finish and record the observed publication",
     );
-  if (state.hosted?.status === "awaiting-user")
+  if (
+    state.hosted?.status === "awaiting-user" &&
+    !waiverFor(
+      state,
+      "hosted",
+      "finish",
+      hostedStatusGateId(state.hosted.status),
+    )
+  )
     return awaiting(gates.hostedInput);
   if (!state.decisions.hosted && reviewGates(state, "hosted").length)
     return changed("triage", "Triage the hosted feedback batch");
@@ -1296,11 +1319,27 @@ function currentTarget(state: Workflow, phase: Phase | "hosted") {
   requireThat(round.head, "Implementation round has no head");
   return round.head;
 }
-function outcomeGates(role: string, outcomes: Record<string, Outcome>) {
+type ReviewGate = { id: string; protected: boolean };
+
+const hostedStatusGateId = (status: Hosted["status"] | "missing") =>
+  `hosted:${status}`;
+export const reservedHostedGateIds: ReadonlySet<string> = new Set([
+  hostedStatusGateId("missing"),
+  ...hostedStatuses.map(hostedStatusGateId),
+]);
+
+function outcomeGates(
+  role: string,
+  outcomes: Record<string, Outcome>,
+): ReviewGate[] {
   return Object.entries(outcomes).flatMap(([id, outcome]) => {
-    if (outcome.status === "blocked") return [`${role}:${id}:blocked`];
+    if (outcome.status === "blocked")
+      return [{ id: `${role}:${id}:blocked`, protected: true }];
     return outcome.status === "finding"
-      ? outcome.findings.map((finding) => `${role}:${id}:${finding.id}`)
+      ? outcome.findings.map((finding) => ({
+          id: `${role}:${id}:${finding.id}`,
+          protected: false,
+        }))
       : [];
   });
 }
@@ -1313,17 +1352,22 @@ function validOutcomes(
     (lens) => outcomeProblem(outcomes[lens.id]) === undefined,
   );
 }
-function reviewGates(
+function classifiedReviewGates(
   state: Workflow,
   phase: Phase | "hosted",
   candidateAssessments = state.assessments[phase as Phase] ?? [],
-) {
+): ReviewGate[] {
   if (phase === "hosted") {
     const hosted = state.hosted;
-    if (!hosted) return ["hosted:missing"];
+    const status = hosted ? hosted.status : "missing";
     const statusGate =
-      hosted.status === "completed" ? [] : [`hosted:${hosted.status}`];
-    return [...statusGate, ...hosted.findings.map((item) => item.id)];
+      status === "completed"
+        ? []
+        : [{ id: hostedStatusGateId(status), protected: true }];
+    const findings = hosted
+      ? hosted.findings.map(({ id }) => ({ id, protected: false }))
+      : [];
+    return [...statusGate, ...findings];
   }
   const round = state.rounds[phase];
   requireThat(round, "Review has not run");
@@ -1342,7 +1386,7 @@ function reviewGates(
         `${role} fallback assessment differs from its focused lens assignment`,
       );
       return [
-        `${role}:review-evidence`,
+        { id: `${role}:review-evidence`, protected: false },
         ...(assessment ? outcomeGates(role, assessment.outcomes) : []),
       ];
     }
@@ -1352,6 +1396,12 @@ function reviewGates(
     );
     return outcomeGates(role, review.outcomes);
   });
+}
+function reviewGates(state: Workflow, phase: Phase | "hosted") {
+  return classifiedReviewGates(state, phase).map(({ id }) => id);
+}
+function protectedGateIds(gates: ReviewGate[]) {
+  return new Set(gates.filter((gate) => gate.protected).map(({ id }) => id));
 }
 type WaiverMatch = {
   phase: Phase | "hosted";
@@ -1411,15 +1461,12 @@ export function settled(
   const actionable = gates.filter((gate) => !gate.endsWith(":review-evidence"));
   requireThat(
     decisions.length === actionable.length &&
+      new Set(actionable).size === actionable.length &&
       actionable.every((gate) => decisions.some((item) => item.id === gate)),
     `${phase} findings need explicit triage`,
   );
   requireThat(
-    !decisions.some(
-      (decision) =>
-        decision.action === "question" &&
-        !waiverFor(state, phase, requestedAction, decision.id),
-    ),
+    !openQuestions(state, phase, requestedAction).length,
     `${phase} findings need user input or an exact scoped waiver`,
   );
   return decisions;
@@ -1701,9 +1748,10 @@ export async function transition(path: string, action: string, input: Input) {
           `${missing.join(", ")} degraded; \`retry-launch\` it or record an exact \`waiver\` of its review-evidence gate before triage`,
         );
       }
-      const ids = reviewGates(state, phase, []).filter(
-        (id) => !id.endsWith(":review-evidence"),
-      );
+      const gates = classifiedReviewGates(state, phase, []);
+      const ids = gates
+        .map(({ id }) => id)
+        .filter((id) => !id.endsWith(":review-evidence"));
       requireThat(
         Array.isArray(input.decisions) &&
           input.decisions.length === ids.length &&
@@ -1717,6 +1765,12 @@ export async function transition(path: string, action: string, input: Input) {
           ),
         "Every finding needs one explicit decision and reason",
       );
+      const protectedIds = protectedGateIds(gates);
+      for (const decision of input.decisions)
+        requireThat(
+          decision.action !== "dismiss" || !protectedIds.has(decision.id),
+          `Cannot dismiss protected gate ${decision.id}; use \`fix\`, \`question\`, or an exact scoped \`waiver\``,
+        );
       state.decisions[phase] = input.decisions;
     } else if (action === "waiver") {
       const phase = input.phase === "hosted" ? "hosted" : phaseOf(input.phase);
