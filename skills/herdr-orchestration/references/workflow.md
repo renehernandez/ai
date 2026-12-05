@@ -153,12 +153,12 @@ the orchestrator's terminal. It carries the labels
 `ax.workflow=<id>` and `ax.role=<role>` and its own session file
 `<scratch>/sessions/<name>.jsonl`. A worker carries no `herdr.*` label, so it
 has no Herdr pane; the person can open it on demand. Workers launch with
-`--outlive-parent`, so a
-closed or crashed orchestrator does not kill them; a new orchestrator in the same
-cwd resumes with an ordinary tick. They also launch with `--no-notify`, so
-herdr-core types no blocked, error, or exit note into the orchestrator. The
-terminal's cwd is the binding; ambient caller state, project-name similarity,
-and repository containment are never routing evidence.
+`--outlive-parent`, so in-flight workers survive a closed or crashed
+orchestrator. A new orchestrator in the same cwd resumes with an ordinary tick.
+Workers also launch with `--no-notify`, so herdr-core types no blocked, error,
+or exit note into the orchestrator. The terminal's cwd is the binding; ambient
+caller state, project-name similarity, and repository containment are never
+routing evidence.
 
 A launch begins with an inert start. The runner records the returned terminal
 address, waits for the startup turn to become idle, then verifies with
@@ -263,16 +263,28 @@ head equal to the input and the worktree, and, for a repair, a head other than
 the reviewed head. A mismatch refuses with nothing recorded. On success the
 worker becomes `complete`, the prior attempt is archived in `Workflow.history`,
 the other conflicted attempt becomes superseded, and an identical repeat is a
-no-op. Outside the both-reports conflict, adoption needs no user authorization.
-It grants no review round, repair, or terminal authority.
+no-op. After saving an adoption, the runner makes one best-effort stop for the
+quiet, live adopted terminal. It also checks each newly superseded attempt and
+stops it only if its identity is verified, delivery is known, and it is still
+quiet and live. The runner never stops the caller or orchestrator. A failed
+stop does not change the recorded adoption, and the terminal row and session
+log are retained. Outside the both-reports conflict, adoption needs no user
+authorization. It grants no review round, repair, or terminal authority.
 
 ## Advance with ticks
 
 For orchestrated workflows, `tick` is the only way to record worker completions
 and advance. It inspects every in-flight worker and any pending hosted gate
-without blocking, records each completion once, and never dispatches. A
-reviewer still busy past the configured timeout is stopped and recorded as
-degraded evidence. The tick returns one compact result:
+without blocking, records each completion once, and never dispatches. After a
+worker outcome is saved, the winning recorder makes one best-effort `hc kill`
+for a verified terminal observed quiet or errored if the worker completed,
+a reviewer or consult planner degraded, or an author failed. A failed
+implementer is left alive so a person can request a corrected report and then
+use `adopt`. The terminal row and session JSONL are retained. A failed stop
+does not change the outcome or get retried by later ticks. The runner also
+records reviewer and consult degradation before attempting their existing
+timeout or inspection-failure stops. Delivery recovery and explicit cleanup
+are unchanged. The tick returns one compact result:
 
 - `unchanged`: work is still in flight and nothing needs you;
 - `changed`: nothing is in flight and the result names the next ready step;
