@@ -1003,14 +1003,52 @@ export async function parsePlan(
     openQuestions: report.openQuestions,
   };
 }
+function stoppable(
+  state: Workflow,
+  agentId: string | undefined,
+  callerId: string | undefined,
+): agentId is string {
+  return (
+    Boolean(agentId) &&
+    agentId !== state.orchestrator?.id &&
+    agentId !== callerId
+  );
+}
+
 async function stopQuietly(agentId: string | undefined, transport: Transport) {
   if (!agentId) return;
   try {
     await transport(["kill", "--json", agentId], 30_000);
   } catch {
-    /* The failed worker remains blocked even if stopping is unavailable. */
+    /* Stopping is best-effort and cannot change the worker's outcome. */
   }
 }
+
+type WorkerOutcome = Partial<Review> & {
+  status: "complete" | "failed" | "degraded";
+};
+
+// Only the recorder that saved this attempt's outcome may release its PTY.
+async function recordRunningOutcome(
+  path: string,
+  locate: (state: Workflow) => Review,
+  worker: Review,
+  result: WorkerOutcome,
+  stop: boolean,
+  callerId: string | undefined,
+  transport: Transport,
+) {
+  const agentId = worker.agentId;
+  const recorded = await locked(path, (current) => {
+    const target = locate(current);
+    if (target.status !== "running" || target.agentId !== agentId) return;
+    Object.assign(target, result);
+    return { stop: stop && stoppable(current, agentId, callerId) };
+  });
+  if (recorded?.stop) await stopQuietly(agentId, transport);
+  return recorded ? result : false;
+}
+
 // Records one finished worker exactly once; a concurrent recorder finds it no longer running.
 async function recordCompletion(
   path: string,
@@ -1019,20 +1057,24 @@ async function recordCompletion(
   kind: WorkerKind,
   locate: (state: Workflow) => Review,
   actual: Inspection,
+  callerId: string | undefined,
   transport: Transport,
-  interpret: (report: string) => Promise<Partial<Review>>,
+  interpret: (report: string) => Promise<Partial<Omit<Review, "status">>>,
 ) {
   const worker = locate(state);
-  let result: Partial<Review>;
+  const activity = lifecycle(actual);
+  let stop = false;
+  let result: WorkerOutcome;
   try {
     requireThat(worker.agentId, "Running worker has no terminal address");
     requireTerminal(state, role, worker, actual);
+    stop = activity === "quiet" || activity === "errored";
     const report = await lastReply(worker.session, transport);
     // Without a readable reply, a quiet worker still at its startup turn has not begun; a later turn has not yet answered.
     // An ended terminal never replies, so one that began or received its assignment is a terminal outcome; one without the digest stays undelivered.
     if (!report) {
       const begun = actual.turn > (worker.startupTurn ?? 0);
-      if (lifecycle(actual) === "ended") {
+      if (activity === "ended") {
         requireThat(
           !begun,
           `Terminal ${worker.agentId} ended without a readable reply`,
@@ -1052,18 +1094,20 @@ async function recordCompletion(
     result = { status: "complete", ...(await interpret(report)) };
   } catch (error) {
     const { degrades } = capabilities[kind];
-    if (degrades) await stopQuietly(worker.agentId, transport);
     result = {
       status: degrades ? "degraded" : "failed",
       error: String(error),
     };
   }
-  return locked(path, (current) => {
-    const target = locate(current);
-    if (target.status !== "running") return false;
-    Object.assign(target, result);
-    return true;
-  });
+  return recordRunningOutcome(
+    path,
+    locate,
+    worker,
+    result,
+    stop && !(result.status === "failed" && capabilities[kind].adoptable),
+    callerId,
+    transport,
+  );
 }
 function recordReview(
   path: string,
@@ -1071,6 +1115,7 @@ function recordReview(
   phase: Phase,
   role: Role,
   actual: Inspection,
+  callerId: string | undefined,
   transport: Transport,
 ) {
   const round = roundOf(state, phase);
@@ -1081,6 +1126,7 @@ function recordReview(
     "review",
     (current) => roundOf(current, phase).reviews[role],
     actual,
+    callerId,
     transport,
     async (response) => {
       const assignment = round.lensAssignments[role];
@@ -1349,6 +1395,7 @@ export async function adopt(
   },
   transport: Transport = herdr,
   worktree: WorktreeReader = readWorktree,
+  callerId = process.env.HC_TERMINAL_ID,
 ) {
   requireThat(
     nonempty(input.worker) &&
@@ -1418,7 +1465,7 @@ export async function adopt(
     report.head !== reviewed,
     "A repair report must name a head that differs from the reviewed head",
   );
-  return locked(path, (current) => {
+  const { adoptedState, superseded } = await locked(path, (current) => {
     const target = locate(current);
     requireThat(
       target.status === slot.status && target.agentId === slot.agentId,
@@ -1446,17 +1493,43 @@ export async function adopt(
       const adopted = target.attempts?.find(
         (item) => item.agentId === input.agentId,
       );
-      supersede(target, "superseded");
+      supersede(target, "conflict");
       target.attempts = target.attempts?.filter((item) => item !== adopted);
       Object.assign(target, adopted);
     }
-    for (const item of target.attempts ?? [])
-      if (item.status === "conflict") item.status = "superseded";
+    const superseded = (target.attempts ?? []).filter(
+      (item) => item.status === "conflict",
+    );
+    for (const item of superseded) item.status = "superseded";
     delete target.error;
     delete target.conflictReports;
     Object.assign(target, { status: "complete", report });
-    return current;
+    return { adoptedState: current, superseded };
   });
+  if (
+    lifecycle(actual) === "quiet" &&
+    stoppable(adoptedState, input.agentId, callerId)
+  )
+    await stopQuietly(input.agentId, transport);
+  for (const attempt of superseded) {
+    const { agentId } = attempt;
+    if (!stoppable(adoptedState, agentId, callerId)) continue;
+    try {
+      // The conflict gate's quiet observation may be stale by the time we save.
+      const { actual, verdict } = await evaluateDelivery(
+        adoptedState,
+        attempt,
+        transport,
+        Date.now(),
+      );
+      requireTerminal(adoptedState, "implementer", attempt, actual);
+      if (lifecycle(actual) === "quiet" && verdict === "delivered")
+        await stopQuietly(agentId, transport);
+    } catch {
+      /* Missing identity, lifecycle, or delivery evidence leaves the terminal alone. */
+    }
+  }
+  return adoptedState;
 }
 
 // Relaunches a worker whose assignment was established undelivered, or an unresolved conflict, in one fresh session.
@@ -1747,13 +1820,15 @@ export async function tick(
       }
       if (worker.status !== "running" || !worker.agentId) return;
       const degrade = async (error: string) => {
-        await stopQuietly(worker.agentId, transport);
-        const degraded = await locked(path, (current) => {
-          const target = locate(current);
-          if (target.status !== "running") return false;
-          Object.assign(target, { status: "degraded", error });
-          return true;
-        });
+        const degraded = await recordRunningOutcome(
+          path,
+          locate,
+          worker,
+          { status: "degraded", error },
+          true,
+          input.terminalId,
+          transport,
+        );
         if (degraded) recorded.push(`${name}: ${degradedLine(kind)}`);
       };
       let actual: Inspection;
@@ -1779,7 +1854,15 @@ export async function tick(
       if (activity === "unknown") return;
       const done =
         kind === "review" && phase
-          ? await recordReview(path, state, phase, role, actual, transport)
+          ? await recordReview(
+              path,
+              state,
+              phase,
+              role,
+              actual,
+              input.terminalId,
+              transport,
+            )
           : await recordCompletion(
               path,
               state,
@@ -1787,6 +1870,7 @@ export async function tick(
               kind,
               locate,
               actual,
+              input.terminalId,
               transport,
               kind === "consult"
                 ? async (text) => ({
@@ -1830,7 +1914,7 @@ export async function tick(
         return;
       }
       if (done) {
-        const { status, report } = locate(await readState(path));
+        const { status, report } = done;
         recorded.push(
           `${name}: ${status === "degraded" ? degradedLine(kind) : status}${report ? ` at ${report.head}` : ""}`,
         );
@@ -1855,7 +1939,6 @@ async function evaluateDelivery(
   now: number,
 ) {
   requireThat(worker.agentId, "Delivery evaluation needs a terminal address");
-  const actual = await inspectTerminal(worker.agentId, transport);
   const received =
     nonempty(worker.assignmentDigest) &&
     (await receivedAssignment(
@@ -1863,16 +1946,20 @@ async function evaluateDelivery(
       worker.assignmentDigest,
       transport,
     ));
-  return deliveryVerdict(
-    {
-      lifecycle: lifecycle(actual),
-      received,
-      turnAdvanced: actual.turn > (worker.startupTurn ?? actual.turn),
-    },
-    worker.sentAt ?? worker.releasedAt,
-    state.timeoutSeconds,
-    now,
-  );
+  const actual = await inspectTerminal(worker.agentId, transport);
+  return {
+    actual,
+    verdict: deliveryVerdict(
+      {
+        lifecycle: lifecycle(actual),
+        received,
+        turnAdvanced: actual.turn > (worker.startupTurn ?? actual.turn),
+      },
+      worker.sentAt ?? worker.releasedAt,
+      state.timeoutSeconds,
+      now,
+    ),
+  };
 }
 // Returns an ambiguous or never-begun worker to monitoring, or records it undelivered and stops its session.
 async function settleDelivery(
@@ -1890,7 +1977,7 @@ async function settleDelivery(
   let verdict: "delivered" | "undelivered" | undefined;
   let undecided: string | undefined;
   try {
-    verdict = await evaluateDelivery(state, worker, transport, now);
+    ({ verdict } = await evaluateDelivery(state, worker, transport, now));
   } catch (error) {
     undecided = `${name}: delivery undecided: ${String(error)}`;
   }
@@ -2162,7 +2249,8 @@ export async function main(
   else if (action === "handoff") await handoff(path, input, transport);
   else if (action === "retry-handoff")
     await retryMisroutedHandoff(path, input, transport);
-  else if (action === "adopt") await adopt(path, input, transport);
+  else if (action === "adopt")
+    await adopt(path, input, transport, readWorktree, caller.terminalId);
   else if (action === "retry-launch") await retryLaunch(path, input, transport);
   else if (action === "repair" && input.stage === "start")
     await dispatchRepair(path, input, transport);

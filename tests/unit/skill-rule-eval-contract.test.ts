@@ -300,6 +300,68 @@ test("GREEN skill-rule-evals: herdr-new-space lists projects and points at /new-
   assert.match(skill, /Never run the script with a project yourself\./);
 });
 
+function assertConflictAdoptionStopContract(workflow: string) {
+  const prose = workflow.replace(/\s+/g, " ");
+  assert.match(
+    prose,
+    /After saving an adoption,.*?checks each newly superseded attempt and stops it only if its identity is verified, delivery is known, and it is still quiet and live/,
+    "Conflict adoption must document post-save stops for verified, delivered, quiet live superseded terminals",
+  );
+  assert.match(
+    prose,
+    /- delivered: a user message in the session JSONL holds the assignment digest, the terminal is active, or its `turn` advanced past the startup turn\./,
+    "The delivery requirement must use observable evidence, not a zero send exit",
+  );
+}
+
+function assertFailedImplementerRecoveryContract(workflow: string) {
+  assert.match(
+    workflow.replace(/\s+/g, " "),
+    /A failed implementer is left alive so a person can request a corrected report and then use `adopt`/,
+    "Failed implementers must stay live for report correction and adoption",
+  );
+}
+
+test("RED skill-rule-evals: unconditional or adopted-only stops miss recovery requirements", () => {
+  assert.deepEqual(simulatedCoverageGap("adopted-only-terminal-stop"), [
+    "adopted-only-terminal-stop",
+  ]);
+  assert.throws(
+    () =>
+      assertConflictAdoptionStopContract(
+        "After saving an adoption, the runner stops only the adopted terminal if it is quiet and live.",
+      ),
+    { code: "ERR_ASSERTION" },
+  );
+  assert.throws(
+    () =>
+      assertConflictAdoptionStopContract(
+        read("skills/herdr-orchestration/references/workflow.md").replace(
+          "- delivered: a user message",
+          "- delivered: a zero send exit or a user message",
+        ),
+      ),
+    /not a zero send exit/,
+  );
+  assert.throws(
+    () =>
+      assertFailedImplementerRecoveryContract(
+        "After a worker outcome is saved, the winning recorder makes one best-effort stop for a verified terminal observed quiet or errored.",
+      ),
+    /must stay live for report correction and adoption/,
+  );
+});
+
+test("GREEN skill-rule-evals: Herdr documents failed implementer recovery and safe superseded-worker stops", () => {
+  assert.deepEqual(
+    currentManagedSkillCoverageGaps(["herdr-orchestration"]),
+    [],
+  );
+  const workflow = read("skills/herdr-orchestration/references/workflow.md");
+  assertConflictAdoptionStopContract(workflow);
+  assertFailedImplementerRecoveryContract(workflow);
+});
+
 test("RED skill-rule-evals: the Herdr projects sidebar is a config target, not a skill", () => {
   assert.deepEqual(simulatedCoverageGap("herdr-projects-sidebar"), [
     "herdr-projects-sidebar",

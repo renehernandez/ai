@@ -512,6 +512,10 @@ async function fixture(
     reportedHead = head;
     await dispatchRepair(path, { phase, briefPath: repairBrief }, transport);
     await step();
+    assertStoppedOnce(
+      { calls, sessions },
+      (await read()).repairs[phase]?.session?.agentId ?? "",
+    );
     await transition(path, "repair", {
       phase,
       stage: "complete",
@@ -1260,12 +1264,33 @@ test("RED pi-workflow: a degraded reviewer stops for the user instead of an inli
     g.transport,
   );
   // A finished turn without a readable reply waits; past the timeout the reviewer degrades.
-  const unreadable: Transport = async (args, timeout, env) =>
-    args[0] === sessionCommand ? "" : g.transport(args, timeout, env);
+  const atStop = new Map<string, string[]>();
+  const unreadable: Transport = async (args, timeout, env) => {
+    if (args[0] === sessionCommand) return "";
+    const id = args.at(-1) ?? "";
+    if (args[0] === "kill" && g.sessions.has(id)) {
+      const reviews = Object.values(
+        (await g.read()).rounds.planning?.reviews ?? {},
+      );
+      atStop.set(id, [
+        ...(atStop.get(id) ?? []),
+        reviews.find((review) => review.agentId === id)?.status ?? "missing",
+      ]);
+    }
+    return g.transport(args, timeout, env);
+  };
   await g.step(unreadable);
   assert.deepEqual(statuses(await g.read()), Array(5).fill("running"));
-  const timedOut = await g.step(unreadable, undefined, later(601_000));
+  assert.equal(atStop.size, 0);
+  const [timedOut] = await Promise.all([
+    g.step(unreadable, undefined, later(601_000)),
+    g.step(unreadable, undefined, later(601_000)),
+  ]);
   assert.deepEqual(statuses(await g.read()), Array(5).fill("degraded"));
+  assert.deepEqual(
+    [...atStop.values()],
+    Array.from({ length: 5 }, () => ["degraded"]),
+  );
   // A degraded reviewer with a known session is retried once without asking.
   assert.equal(actionOf(timedOut), "retry-launch");
   const roles = Object.keys((await g.read()).rounds.planning?.reviews ?? {});
@@ -1548,6 +1573,7 @@ test("RED pi-workflow: an ambiguous send is decided only by delivery evidence an
   const unknown = await g.step(g.transport, undefined, later(601_000));
   assert.equal((await g.read()).handoff?.status, "ambiguous");
   assert.match(gateOf(unknown), /`tick`.*`adopt`.*`retry-launch`/);
+  assert.equal(workerStops(g, lost), 0);
   // A closed session counts as quiet: past the window it is undelivered and stopped.
   session.status = "closed";
   const undelivered = await g.step(g.transport, undefined, later(61_000));
@@ -1879,15 +1905,85 @@ test("RED pi-workflow: a superseded attempt that receives its assignment conflic
 test("RED pi-workflow: conflict recovery records reports when the killed original has ended", async () => {
   const ended = await conflictFixture();
   // The undelivered original was killed before its replacement launched, so herdr-core reports it finished.
-  const session = ended.f.sessions.get(ended.old);
-  assert.ok(session);
-  session.status = "closed";
+  await ended.f.transport(["kill", "--json", ended.old], 1000);
+  // The replacement's completion stop did not release its PTY.
+  const replacement = ended.f.sessions.get(ended.replacement);
+  const digest = (await ended.f.read()).handoff?.assignmentDigest;
+  assert.ok(replacement && digest);
+  assert.ok(replacement.prompt.startsWith(`Assignment digest: ${digest}`));
+  replacement.status = "idle";
   const gate = gateOf(await ended.f.step());
   assert.match(gate, /`adopt`.*authorizationSource/);
   assert.deepEqual(
     [...((await ended.f.read()).handoff?.conflictReports ?? [])].sort(),
     [ended.old, ended.replacement].sort(),
   );
+  const ids = [ended.old, ended.replacement];
+  const before = ended.f.calls.length;
+  const atStop: Workflow["handoff"][] = [];
+  const transport: Transport = async (args, timeout, env) => {
+    if (args[0] === "kill" && args.at(-1) === ended.replacement)
+      atStop.push((await ended.f.read()).handoff);
+    return ended.f.transport(args, timeout, env);
+  };
+  const input = {
+    worker: "handoff",
+    agentId: ended.old,
+    branch: "feature",
+    head: heads.first,
+    authorizationSource: "User: adopt the ended original.",
+  };
+  const worktree = worktrees.get(ended.f.path);
+  const adopted = await adopt(ended.f.path, input, transport, worktree);
+  assert.equal(adopted.handoff?.report?.head, heads.first);
+  assert.equal(adopted.handoff?.attempts?.[0]?.status, "superseded");
+  assert.deepEqual(
+    await adopt(ended.f.path, input, transport, worktree),
+    adopted,
+  );
+  assert.equal(atStop.length, 1);
+  assert.deepEqual(atStop[0], adopted.handoff);
+  assert.deepEqual(
+    ended.f.calls
+      .slice(before)
+      .filter(
+        ([verb, , id]) =>
+          (verb === "kill" || verb === "rm") && ids.includes(id),
+      ),
+    [["kill", "--json", ended.replacement]],
+  );
+});
+
+test("pi-workflow: conflict adoption leaves active and delivery-ambiguous superseded terminals alone", async () => {
+  for (const status of ["active", "delivery-ambiguous"] as const) {
+    const { f, old, replacement } = await conflictFixture();
+    const terminal = f.sessions.get(replacement);
+    assert.ok(terminal);
+    terminal.status = "idle";
+    if (status === "delivery-ambiguous") {
+      // A zero send exit marked this attempt released, but it stayed on its startup turn without a receipt.
+      assert.equal((await f.read()).handoff?.launchStatus, "released");
+      terminal.prompt = inertPrompt;
+    }
+    assert.match(gateOf(await f.step()), /`adopt`/);
+    if (status === "active") terminal.status = "running";
+    const before = workerStops(f, replacement);
+    const adopted = await adopt(
+      f.path,
+      {
+        worker: "handoff",
+        agentId: old,
+        branch: "feature",
+        head: heads.first,
+        authorizationSource: "User: adopt the original.",
+      },
+      f.transport,
+      worktrees.get(f.path),
+    );
+    assert.equal(adopted.handoff?.report?.head, heads.first);
+    assert.equal(adopted.handoff?.attempts?.[0]?.status, "superseded");
+    assert.equal(workerStops(f, replacement), before, status);
+  }
 });
 
 test("GREEN pi-workflow: adopt records a falsely failed handoff once and refuses mismatched evidence", async () => {
@@ -1944,18 +2040,17 @@ test("GREEN pi-workflow: adopt records a falsely failed handoff once and refuses
       adopt(f.path, input, f.transport, worktrees.get(f.path)),
     );
   }
-  // Every refusal records nothing.
+  // Every refusal records nothing and does not stop the worker.
   assert.deepEqual(await f.read(), before);
+  assert.equal(workerStops(f, agentId), 0);
   f.replyWith(`Done.\n${envelope}`);
-  const session = f.sessions.get(agentId);
-  assert.ok(session);
-  session.status = "closed";
-  const adopted = await adopt(
-    f.path,
-    input,
-    f.transport,
-    worktrees.get(f.path),
-  );
+  const atStop: Workflow["handoff"][] = [];
+  const transport: Transport = async (args, timeout, env) => {
+    if (args[0] === "kill" && args.at(-1) === agentId)
+      atStop.push((await f.read()).handoff);
+    return f.transport(args, timeout, env);
+  };
+  const adopted = await adopt(f.path, input, transport, worktrees.get(f.path));
   assert.equal(adopted.handoff?.status, "complete");
   assert.equal(adopted.handoff?.report?.head, heads.first);
   assert.equal(adopted.history?.at(-1)?.adoption?.prior.status, "failed");
@@ -1966,8 +2061,10 @@ test("GREEN pi-workflow: adopt records a falsely failed handoff once and refuses
       detail: "Dispatch the implementation review round on the worktree head",
     },
   });
-  await adopt(f.path, input, f.transport, worktrees.get(f.path));
+  await adopt(f.path, input, transport, worktrees.get(f.path));
   assert.deepEqual(await f.read(), adopted);
+  assert.deepEqual(atStop, [adopted.handoff]);
+  assertStoppedOnce(f, agentId);
 });
 
 test("RED pi-workflow: a missing inspect field stops the launch before any send, naming the field and version", async () => {
@@ -2229,6 +2326,7 @@ test("actual session model mismatch records degraded evidence", async () => {
       (review) => review.status === "degraded",
     ),
   );
+  for (const id of f.sessions.keys()) assert.equal(workerStops(f, id), 0);
 });
 
 test("review envelope accepts harmless surrounding prose", () => {
@@ -2936,6 +3034,148 @@ test("large plan, implementation and handoff use private snapshots with bounded 
 const runs = (f: { calls: string[][] }) =>
   f.calls.filter((args) => args[0] === "run").length;
 
+const workerStops = (f: { calls: string[][] }, id: string) =>
+  f.calls.filter((args) => args[0] === "kill" && args.at(-1) === id).length;
+
+function assertStoppedOnce(
+  f: { calls: string[][]; sessions: Map<string, FakeTerminal> },
+  id: string,
+) {
+  assert.equal(workerStops(f, id), 1, id);
+  assert.equal(f.sessions.get(id)?.status, "closed", id);
+}
+
+test("pi-workflow: concurrent ticks save the verified report before stopping its terminal once", async () => {
+  const f = await fixture();
+  await f.review("planning");
+  await handoff(
+    f.path,
+    { briefPath: f.artifactPath, planResolution: "Settled." },
+    f.transport,
+  );
+  const worker = (await f.read()).handoff;
+  assert.ok(worker?.agentId);
+  const replyBefore = await f.transport([sessionCommand, worker.session], 1000);
+  const atStop: Workflow["handoff"][] = [];
+  const bothReading = Promise.withResolvers<undefined>();
+  let readers = 0;
+  const transport: Transport = async (args, timeout, env) => {
+    if (args[0] === sessionCommand && args[1] === worker.session) {
+      if (++readers === 2) bothReading.resolve(undefined);
+      await bothReading.promise;
+    }
+    if (args[0] === "kill" && args.at(-1) === worker.agentId)
+      atStop.push((await f.read()).handoff);
+    return f.transport(args, timeout, env);
+  };
+  const ticks = await Promise.all([f.step(transport), f.step(transport)]);
+  assert.deepEqual(
+    ticks.flatMap((tick) => tick.recorded),
+    [`handoff: complete at ${heads.first}`],
+  );
+  assert.equal(atStop.length, 1);
+  assert.equal(atStop[0]?.status, "complete");
+  assert.equal(atStop[0]?.report?.head, heads.first);
+  const ended = JSON.parse(
+    await f.transport(["get", "--json", worker.agentId], 1000),
+  );
+  assert.equal(ended.state, "exited");
+  assert.equal(
+    await f.transport([sessionCommand, worker.session], 1000),
+    replyBefore,
+  );
+  const again = await f.step(transport);
+  assert.deepEqual(again.recorded, []);
+  assert.equal(again.result === "changed" && again.next.action, "review");
+  assert.equal(atStop.length, 1);
+  assert.ok(
+    !f.calls.some((args) => args[0] === "rm" && args.at(-1) === worker.agentId),
+  );
+});
+
+test("pi-workflow: a handoff that fails in tick stays live for a corrected report and adoption", async () => {
+  const f = await fixture();
+  await f.review("planning");
+  await handoff(
+    f.path,
+    { briefPath: f.artifactPath, planResolution: "Settled." },
+    f.transport,
+  );
+  const agentId = (await f.read()).handoff?.agentId;
+  assert.ok(agentId);
+  f.replies.set(agentId, "AX_REPORT_BEGIN{}AX_REPORT_END");
+
+  assert.match(gateOf(await f.step()), /handoff failed; `adopt`/);
+  assert.equal((await f.read()).handoff?.status, "failed");
+  assert.equal(workerStops(f, agentId), 0);
+  assert.equal(f.sessions.get(agentId)?.status, "idle");
+
+  f.replies.set(agentId, reportEnvelope(implementerReport(heads.first)));
+  const adopted = await adopt(
+    f.path,
+    { worker: "handoff", agentId, branch: "feature", head: heads.first },
+    f.transport,
+    worktrees.get(f.path),
+  );
+  assert.equal(adopted.handoff?.status, "complete");
+  assert.equal(adopted.handoff?.report?.head, heads.first);
+  assertStoppedOnce(f, agentId);
+});
+
+test("pi-workflow: a degraded report remains recorded when stopping its terminal fails", async () => {
+  const f = await fixture();
+  await dispatchFixtureReview(
+    f.path,
+    { phase: "planning", artifactPath: f.artifactPath },
+    f.transport,
+  );
+  const id = (await f.read()).rounds.planning?.reviews["review-correctness"]
+    .agentId;
+  assert.ok(id);
+  const terminal = f.sessions.get(id);
+  assert.ok(terminal);
+  f.replies.set(id, "Malformed report");
+  terminal.status = "error";
+  const atStop: (string | undefined)[] = [];
+  const transport: Transport = async (args, timeout, env) => {
+    if (args[0] === "kill" && args.at(-1) === id) {
+      atStop.push(
+        (await f.read()).rounds.planning?.reviews["review-correctness"].status,
+      );
+      throw notFound(id);
+    }
+    return f.transport(args, timeout, env);
+  };
+  assert.equal(actionOf(await f.step(transport)), "retry-launch");
+  const report = (await f.read()).rounds.planning?.reviews[
+    "review-correctness"
+  ];
+  assert.equal(report?.status, "degraded");
+  assert.match(report?.error ?? "", /Malformed|report|envelope/i);
+  assert.equal(actionOf(await f.step(transport)), "retry-launch");
+  assert.deepEqual(
+    (await f.read()).rounds.planning?.reviews["review-correctness"],
+    report,
+  );
+  assert.deepEqual(atStop, ["degraded"]);
+});
+
+test("pi-workflow contract retains worker evidence after post-record stops", () => {
+  const contract = read(
+    "skills/herdr-orchestration/references/workflow.md",
+  ).replace(/\s+/g, " ");
+  assert.match(contract, /`--outlive-parent`, so in-flight workers survive/);
+  assert.match(
+    contract,
+    /After a worker outcome is saved, the winning recorder makes one best-effort `hc kill`/,
+  );
+  assert.match(contract, /The terminal row and session JSONL are retained/);
+  assert.match(
+    contract,
+    /After saving an adoption, the runner makes one best-effort stop for the quiet, live adopted terminal/,
+  );
+});
+
 test("GREEN pi-workflow: ticks carry an unattended run from implementation report to triage", async () => {
   const f = await fixture();
   await f.review("planning");
@@ -2965,6 +3205,8 @@ test("GREEN pi-workflow: ticks carry an unattended run from implementation repor
   assert.equal(reviewed.result === "changed" && reviewed.next.action, "triage");
   assert.equal(runs(f), launches);
   assert.equal(f.watchers().length, 0);
+  for (const id of f.sessions.keys()) assertStoppedOnce(f, id);
+  assert.equal(workerStops(f, orchestrator.terminalId), 0);
 });
 
 test("GREEN pi-workflow: a tick with busy workers is quiet and never dispatches", async () => {
@@ -2990,6 +3232,7 @@ test("GREEN pi-workflow: a tick with busy workers is quiet and never dispatches"
     watcher: { status: "started", generation: 1 },
   });
   assert.equal(runs(f), launches);
+  for (const id of f.sessions.keys()) assert.equal(workerStops(f, id), 0);
   assert.match(
     tickPrompt(f.path, await f.read()),
     /When the result is `unchanged`, end the turn with no user-visible message/,
@@ -3291,6 +3534,35 @@ test("RED pi-workflow: worker changes and an interval during one long orchestrat
   await w.event(w.worker, "status", "error");
   await w.advance(6000);
   assert.equal(w.sends.length, 3);
+});
+
+test("pi-workflow: a stopped worker's finish event does not wake the watcher or retry the worker", async () => {
+  const w = await watcherRun();
+  await dispatchConsult(
+    w.f.path,
+    { briefPath: w.f.artifactPath, planners: ["consult-primary"] },
+    w.f.transport,
+  );
+  const consult = plannerAgent(await w.f.read(), "consult-primary");
+  const consultTerminal = w.f.sessions.get(consult);
+  const handoffTerminal = w.f.sessions.get(w.worker);
+  assert.ok(consultTerminal && handoffTerminal);
+  consultTerminal.status = "running";
+  handoffTerminal.status = "idle";
+  const completion = await w.f.step();
+  assert.deepEqual(completion.recorded, [
+    `handoff: complete at ${heads.first}`,
+  ]);
+  assertStoppedOnce(w.f, w.worker);
+  Object.assign(w.state, await w.f.read());
+  assert.deepEqual([...watchedAddresses(w.state)], [consult]);
+  const launches = runs(w.f);
+  await w.event(w.worker, "finished");
+  await w.advance(6000);
+  assert.deepEqual(w.sends, []);
+  assert.equal(actionOf(await w.f.step()), "review");
+  assert.equal(runs(w.f), launches);
+  assertStoppedOnce(w.f, w.worker);
 });
 
 test("GREEN pi-workflow: a person who restarts Pi in the orchestrator terminal keeps automatic ticks bound to the new session nonce", async () => {
@@ -5379,8 +5651,10 @@ test("GREEN pi-workflow: consult launches both planners concurrently on a sorted
     "consult:consult-secondary: complete",
   ]);
   const recorded = await f.read();
-  for (const role of ["consult-primary", "consult-secondary"] as const)
+  for (const role of ["consult-primary", "consult-secondary"] as const) {
     assert.deepEqual(recorded.consult?.sessions[role]?.advice, consultAdvice);
+    assertStoppedOnce(f, plannerAgent(recorded, role));
+  }
   // Complete advice never yields triage or a user gate.
   assert.equal(actionOf(ticked), "author");
   assert.equal("consulting" in ticked, false);
@@ -6095,6 +6369,7 @@ test("GREEN pi-workflow: author selects deep on request or risk flags, records w
   assert.match(assignment, /AX_PLAN_BEGIN/);
   assert.match(assignment, /only Markdown plan files inside \.agents\/plans\//);
   assert.deepEqual(ticked.recorded, ["author: complete"]);
+  assertStoppedOnce(f, authorAgent(state));
   assert.deepEqual(state.author?.session.plan, {
     path: ".agents/plans/authored.md",
     sha256: sha256(await readFile(planPath(f), "utf8")),
@@ -6206,6 +6481,7 @@ test("RED pi-workflow: a plan report outside .agents/plans, for another brief, o
     const ticked = await authorPlan(f, {}, undefined, report);
     const state = await f.read();
     assert.equal(state.author?.session.status, "failed", message.source);
+    assertStoppedOnce(f, authorAgent(state));
     assert.match(state.author?.session.error ?? "", message);
     assert.equal(gateOf(ticked), gates.authorFailed);
   }
