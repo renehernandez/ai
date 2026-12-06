@@ -299,8 +299,12 @@ or repair completion needs no `status` read.
 
 Take the named step in the same turn; a dispatch needs a brief or artifact that
 only the orchestrator writes. When the result is `unchanged`, end the turn with
-no user-visible message. Report to the user only on a completed phase, a new
-blocker, an open gate, or finish.
+no user-visible message except to report the first hosted probe error and
+again only if its text changes. Otherwise report only a completed phase, a new
+blocker, an open gate, or finish. Only one tick probes at a time. If a tick
+fails because a 429 could not be recorded, tell the user in the same turn.
+The orchestrator makes no call on the named host and runs no `tick` before
+the named resume time.
 
 While any worker, consult planner, ambiguous delivery, or hosted gate is in
 flight, the runner keeps exactly one workflow watcher: a `--rm --no-notify`
@@ -485,11 +489,23 @@ This managed Pi/herdr-core Ready-publication contract takes precedence over gene
 Standard draft publication rules. Respect the provider-specific review request
 mechanism. Publication never authorizes merge, deployment or cleanup.
 
-Publication records the Finish probe and a deadline, 30 minutes by default. Each
-tick then probes once until completion, failure, required user input or the
-deadline. Report missing reviewer evidence explicitly. A completed review is
-evidence to triage, not an automatic assertion that all findings are valid or
-resolved.
+Publication records the Finish probe and a deadline, 30 minutes by default.
+A transient read failure keeps the gate `waiting` and surfaces the error in
+subsequent ticks. At the deadline the gate times out with the last error, if
+any; a late result cannot complete the gate. Report missing reviewer evidence
+explicitly. A completed review is evidence to triage, not a verdict.
+
+An HTTP 429 sets a host cooldown that outlives the deadline, continuation, and
+republication. A live probe claim survives timeout, and a known surviving
+probe group holds the claim past `expires`. While a result line
+carries `providerCooldown` or `providerProbe`, the orchestrator makes no read
+or write on that host. Wait until the later of `until` and `expires`, then take
+a fresh result line with `tick`, even if the watcher stopped. Only when that
+line carries neither field and no hosted gate is waiting, make one lightweight
+MR read as the first call on that host. The runner does not block shell calls
+or record a 429 on the orchestrator's own command; stop provider calls and tell
+the user if that occurs. A GitHub rate limit reported as HTTP 403 stops at
+`awaiting-user`.
 
 The orchestrator triages each hosted findings batch. Applicable fixes go to one
 fresh implementer repair session. A moved target base is reconciled the same
@@ -637,7 +653,7 @@ is the only full-state read.
 | `review` | `phase` and `artifactPath`; optional implementation `head`, which must equal the worktree head the runner reads. The artifact includes the exact diff/base or complete plan and original evidence references. Dispatches one round and returns; a later round needs a revised plan or a repaired head. |
 | `author` | `briefPath`; optional `author` (`default` or `deep`) and `riskFlags` (distinct values from `migration`, `cross-component-contract`, `rehearsal`). Launches one fresh plan author and returns; `tick` records its plan report. Refuses on a finished workflow, a state without author routes, after handoff, while an author or implementer is in flight, or before the current planning round is triaged. |
 | `consult` | `briefPath` and optional `planners` (`consult-primary`, `consult-secondary`; default both, distinct, nonempty). Launches one fresh planner per name and returns; advice is recorded by `tick` and never gates. Refuses on a finished workflow, a state without planner routes, or a current consult with a planner not yet `complete` or `degraded`. |
-| `tick` | No input. Records completions and one hosted probe, starts, keeps, or stops the watcher, and returns the compact result. |
+| `tick` | No input. Records completions and at most one hosted probe, manages the watcher, and returns the compact result with hosted probe errors and any active cooldown or live claim. |
 | `triage` | `phase`, `decisions` containing each finding's `id`, `action` (fix/dismiss/question) and `reason`. Refuses `dismiss` for hosted status and blocked-lens gates. Refuses `assessments`, and refuses while a degraded or failed reviewer has no waiver of its `<role>:review-evidence` gate. |
 | `waiver` | `phase`, exact current `target`, exact `requestedAction`, nonempty `failedGates`, and `reason`. Records failed evidence without granting the action itself. |
 | `handoff` | `briefPath`, `planResolution`; launches the fresh implementer and returns. |
@@ -649,7 +665,7 @@ is the only full-state read.
 | `finish` | Current observed publication fields and final evidence; does not merge. |
 | `continuation` | Explicit `batchId`, authorization source, purpose, `allowedPhases` (reset scope), `expectedHead`, and `artifactUrl` if published. Archives prior evidence and opens one bounded batch after the recovery checks below. |
 | `cleanup` | `authorizationSource` (the user's cleanup statement, or the ID of the active standing order that carries it), the expected worktree `head`, and a `reason` when the workflow is not finished. Removes only this workflow's labelled terminals, wake request, linked worktree when safe, and scratch folder. |
-| `status` | No input required; any role may read it. Prints the full state, the only full-state read. Inspect persisted phase, reports, unresolved gaps, and a missing watcher. |
+| `status` | No input required; any role may read it. Prints the full state: phase, reports, unresolved gaps, watcher state, and stored cooldown and probe claim even if expired. |
 
 For hosted probes, use the installed Finish probe with the resolved `--ci-policy`,
 `--reviewer` (`none`, `genie`, or `nitro`), and `--policy-evidence`; include
@@ -670,6 +686,7 @@ snapshot, or reserved replacement stops recovery; do not hand-edit state, kill
 the old terminal, or create another attempt.
 
 After the user authorizes cleanup, use `cleanup` instead of shell deletion.
+Cleanup refuses while a probe claim is live, even after hosted timeout.
 Before removing anything, the runner requires that nothing is in flight,
 validates the scratch folder, and saves the cleanup reservation in state. It
 then stops the watcher, deletes this

@@ -64,6 +64,19 @@ test("GREEN authority: managed Pi workflow keeps Ready publication separate from
   );
 });
 
+test("RED authority: hosted deadline and rate limits never grant a passing verdict", () => {
+  assert.match(
+    read("rules/git-and-review.md"),
+    /Never fan out recovery probes or treat a 429 as clean,\s+failed, or terminal feedback/,
+  );
+  const workflow = read("skills/herdr-orchestration/references/workflow.md");
+  assert.match(workflow, /a late result cannot complete the gate/);
+  assert.match(
+    workflow,
+    /GitHub rate limit reported as HTTP 403 stops at\s+`awaiting-user`/,
+  );
+});
+
 test("RED authority: the general size rule does not adopt this repository's limits", () => {
   const policy = read("rules/git-and-review.md");
   assert.doesNotMatch(policy, /3,000 changed lines/);

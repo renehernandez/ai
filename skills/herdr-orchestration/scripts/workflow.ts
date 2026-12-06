@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +19,7 @@ import {
   receivedAssignment,
   retryObservation,
   terminalNotFound,
+  UnsettledProbeError,
   type WorktreeReader,
 } from "./workflow-io.ts";
 import {
@@ -29,7 +31,6 @@ import {
   capabilities,
   clean,
   createSnapshots,
-  type DeliveryPolicy,
   degradedLine,
   deliveryVerdict,
   gates,
@@ -40,6 +41,7 @@ import {
   initialize,
   isRecord,
   type Lens,
+  liveProviderProbe,
   locked,
   maxReviewRounds,
   nextStep,
@@ -53,12 +55,13 @@ import {
   pendingFixes,
   phaseOf,
   plannerRoles,
+  probeStatuses,
+  receipt,
   type Receipt,
   type Review,
   type RiskFlag,
   type Role,
   type SlotVerification,
-  receipt,
   requireHerdrTransport,
   requireNoConflict,
   requireOrchestration,
@@ -1824,83 +1827,292 @@ export async function dispatchRepair(
   );
 }
 
-function hostedOutput(
-  output: Hosted,
-  publication: Receipt,
-  policy: DeliveryPolicy | undefined,
-) {
-  receipt({ ...output, ready: true }, policy);
+type HostedMonitor = NonNullable<Workflow["hostedMonitor"]>;
+type Cooldown = NonNullable<Workflow["providerCooldown"]>;
+type HostedObservation = {
+  hosted: Hosted;
+  artifactRead: boolean;
+  transient?: { kind: string; retryAt?: string };
+};
+class ProbeIdentityError extends Error {}
+class UnrecordedCooldownError extends Error {}
+
+// Match the probe's Date bound so the 60-second safety buffer fits.
+const maxRetryAtMs = 8.64e15 - 60_000;
+
+function hostedOutput(input: unknown, publication: Receipt): HostedObservation {
+  requireThat(isRecord(input), "Invalid hosted probe output");
+  const {
+    artifactUrl,
+    head,
+    reviewer,
+    ready,
+    status,
+    evidence,
+    findings,
+    artifactRead,
+    transient,
+  } = input;
   requireThat(
-    output.artifactUrl === publication.artifactUrl &&
-      output.head === publication.head &&
-      output.reviewer === publication.reviewer,
-    "Hosted evidence does not match published head",
+    nonempty(artifactUrl) &&
+      /^https:\/\//.test(artifactUrl) &&
+      nonempty(head) &&
+      nonempty(evidence) &&
+      (reviewer === undefined ||
+        reviewer === "genie" ||
+        reviewer === "nitro") &&
+      probeStatuses.some((value) => value === status) &&
+      Array.isArray(findings) &&
+      findings.every(
+        (finding) =>
+          isRecord(finding) &&
+          nonempty(finding.id) &&
+          nonempty(finding.evidence),
+      ) &&
+      (artifactRead === undefined || typeof artifactRead === "boolean"),
+    "Invalid hosted probe output",
   );
+  if (transient !== undefined) {
+    requireThat(
+      isRecord(transient) &&
+        status === "waiting" &&
+        findings.length === 0 &&
+        [
+          "read-failed",
+          "rate-limited",
+          "pipeline-missing",
+          "pipeline-changed",
+        ].includes(transient.kind) &&
+        (transient.retryAt === undefined ||
+          (transient.kind === "rate-limited" &&
+            typeof transient.retryAt === "string" &&
+            Number.isFinite(Date.parse(transient.retryAt)) &&
+            Date.parse(transient.retryAt) <= maxRetryAtMs)),
+      "Invalid transient hosted probe output",
+    );
+  }
   requireThat(
-    typeof output.ready === "boolean" &&
-      (output.ready || ["awaiting-user", "failed"].includes(output.status)),
+    (ready === null || typeof ready === "boolean") &&
+      (ready || transient || status === "awaiting-user" || status === "failed"),
     "Hosted completion requires observed Ready state",
   );
+  const reserved = findings.find(({ id }) => reservedHostedGateIds.has(id));
+  requireThat(!reserved, `Reserved hosted gate id: ${reserved?.id}`);
   requireThat(
-    ["waiting", "completed", "awaiting-user", "failed"].includes(
-      output.status,
-    ) &&
-      Array.isArray(output.findings) &&
-      output.findings.every(
-        (finding) => nonempty(finding.id) && nonempty(finding.evidence),
-      ),
+    new Set(findings.map(({ id }) => id)).size === findings.length,
     "Invalid hosted probe output",
   );
-  const reserved = output.findings.find(({ id }) =>
-    reservedHostedGateIds.has(id),
-  );
-  if (reserved) throw new Error(`Reserved hosted gate id: ${reserved.id}`);
-  requireThat(
-    new Set(output.findings.map(({ id }) => id)).size ===
-      output.findings.length,
-    "Invalid hosted probe output",
-  );
-  return output;
+  // Parse the URL before treating a mismatch as evidence about another publication.
+  new URL(artifactUrl);
+  if (
+    artifactUrl !== publication.artifactUrl ||
+    head !== publication.head ||
+    reviewer !== publication.reviewer
+  )
+    throw new ProbeIdentityError(
+      "Hosted evidence does not match published head, artifact, or reviewer",
+    );
+  return {
+    hosted: { artifactUrl, head, reviewer, ready, status, evidence, findings },
+    artifactRead: artifactRead === true,
+    transient,
+  };
 }
 
-async function probeHosted(path: string, probe: Transport, now: () => number) {
-  const state = JSON.parse(await readFile(path, "utf8")) as Workflow;
-  const { hostedMonitor, publication } = state;
-  if (!hostedMonitor || !publication || state.hosted?.status !== "waiting")
-    return false;
-  const remaining = Date.parse(hostedMonitor.deadline) - now();
-  let hosted: Hosted;
-  if (remaining <= 0)
-    hosted = {
-      ...publication,
-      status: "timed-out",
-      findings: [],
-      evidence: "Hosted monitor deadline elapsed; no pass inferred",
-    };
-  else {
-    try {
-      hosted = hostedOutput(
-        JSON.parse(
-          await probe(hostedMonitor.probeCommand, Math.min(30_000, remaining)),
-        ),
+export const probeCapMs = 30_000;
+export const probeClaimMs = probeCapMs + 30_000;
+const timestamp = (ms: number) => new Date(ms).toISOString();
+
+function rateLimit(
+  prior: Cooldown | undefined,
+  host: string,
+  started: number,
+  now: number,
+  artifactRead: boolean,
+  retryAt: string | undefined,
+): Cooldown {
+  const stale = prior !== undefined && started < Date.parse(prior.recordedAt);
+  const consecutive = stale
+    ? prior.consecutive
+    : artifactRead
+      ? 1
+      : (prior?.consecutive ?? 0) + 1;
+  const ownUntil =
+    retryAt === undefined
+      ? now + Math.min(60, 15 * 2 ** (consecutive - 1)) * 60_000
+      : Math.max(Date.parse(retryAt) + 60_000, now + 5 * 60_000);
+  const until = timestamp(
+    Math.max(ownUntil, prior ? Date.parse(prior.until) : 0),
+  );
+  return stale
+    ? { ...prior, until }
+    : { host, until, consecutive, recordedAt: timestamp(now) };
+}
+
+function timeOutHosted(
+  state: Workflow,
+  publication: Receipt,
+  monitor: HostedMonitor,
+) {
+  const last = monitor.errorCount
+    ? `; last probe error (${monitor.errorCount}): ${monitor.lastError}`
+    : "";
+  state.hosted = {
+    ...publication,
+    status: "timed-out",
+    findings: [],
+    evidence: `Hosted monitor deadline elapsed; no pass inferred${last}`,
+  };
+  return "hosted: timed-out";
+}
+
+function claimHosted(state: Workflow, started: number) {
+  const { hostedMonitor: monitor, publication } = state;
+  if (!monitor || !publication || state.hosted?.status !== "waiting") return;
+  if (Date.parse(monitor.deadline) <= started)
+    return timeOutHosted(state, publication, monitor);
+  if (liveProviderProbe(state, started)) return;
+  const host = new URL(publication.artifactUrl).hostname;
+  const cooldown =
+    state.providerCooldown?.host === host ? state.providerCooldown : undefined;
+  if (cooldown && Date.parse(cooldown.until) > started) return;
+  const token = randomBytes(8).toString("hex");
+  state.providerProbe = {
+    host,
+    token,
+    expires: timestamp(started + probeClaimMs),
+  };
+  return { monitor, publication, host, token, started, cooldown };
+}
+
+async function probeHosted(
+  path: string,
+  reservation: ReturnType<typeof claimHosted>,
+  probe: Transport,
+  now: () => number,
+) {
+  if (typeof reservation === "string") return [reservation];
+  if (!reservation) return [];
+
+  const { monitor, publication, host, token, started, cooldown } = reservation;
+  let observation: HostedObservation | undefined;
+  let diagnostic: string | undefined;
+  let unsettledGroupId: number | undefined;
+  const atStart = now();
+  const remaining = Math.min(
+    Date.parse(monitor.deadline) - atStart,
+    started + probeCapMs - atStart,
+  );
+  try {
+    if (remaining > 0)
+      observation = hostedOutput(
+        JSON.parse(await probe(monitor.probeCommand, remaining)),
         publication,
-        state.deliveryPolicy,
       );
-    } catch (error) {
-      hosted = {
-        ...publication,
-        ready: null,
-        status: "failed",
-        findings: [],
-        evidence: String(error),
+    if (observation?.transient) diagnostic = observation.hosted.evidence;
+  } catch (error) {
+    if (error instanceof UnsettledProbeError) unsettledGroupId = error.groupId;
+    if (error instanceof ProbeIdentityError) {
+      observation = {
+        hosted: {
+          ...publication,
+          ready: null,
+          status: "failed",
+          findings: [],
+          evidence: error.message,
+        },
+        artifactRead: false,
       };
+    } else diagnostic = String(error);
+  }
+  const limited =
+    observation?.transient?.kind === "rate-limited"
+      ? observation.transient
+      : undefined;
+  const artifactRead = observation?.artifactRead === true;
+  const commit = () =>
+    locked(path, (state) => {
+      const at = now();
+      // Rate limits describe the host, even when the publication no longer accepts observations.
+      const prior =
+        state.providerCooldown?.host === host
+          ? state.providerCooldown
+          : undefined;
+      if (limited)
+        state.providerCooldown = rateLimit(
+          prior,
+          host,
+          started,
+          at,
+          artifactRead,
+          limited.retryAt,
+        );
+      else if (artifactRead && prior && started >= Date.parse(prior.recordedAt))
+        delete state.providerCooldown;
+
+      const lines: string[] = [];
+      const claim = state.providerProbe;
+      const sameClaim = claim?.token === token;
+      const current = state.hostedMonitor;
+      if (
+        sameClaim &&
+        current?.deadline === monitor.deadline &&
+        state.hosted?.status === "waiting" &&
+        state.publication?.artifactUrl === publication.artifactUrl &&
+        state.publication.head === publication.head
+      ) {
+        if (diagnostic !== undefined) {
+          current.lastError = diagnostic.slice(0, 2_000);
+          current.errorCount = (current.errorCount ?? 0) + 1;
+          lines.push(
+            `hosted: probe error ${current.errorCount}: ${current.lastError}`,
+          );
+        }
+        if (at >= Date.parse(current.deadline))
+          lines.push(timeOutHosted(state, publication, current));
+        else if (diagnostic !== undefined) {
+          state.hosted = {
+            ...publication,
+            ready: observation?.hosted.ready ?? null,
+            status: "waiting",
+            findings: [],
+            evidence: current.lastError ?? diagnostic,
+          };
+        } else if (observation) {
+          delete current.lastError;
+          current.errorCount = 0;
+          state.hosted = observation.hosted;
+          if (state.hosted.status !== "waiting")
+            lines.push(`hosted: ${state.hosted.status}`);
+        }
+      }
+      if (sameClaim) {
+        if (unsettledGroupId === undefined) delete state.providerProbe;
+        else claim.groupId = unsettledGroupId;
+      }
+      return lines;
+    });
+  try {
+    return await commit();
+  } catch {
+    try {
+      return await commit();
+    } catch (error) {
+      if (!limited) throw error;
+      const resume = rateLimit(
+        cooldown,
+        host,
+        started,
+        now(),
+        artifactRead,
+        limited.retryAt,
+      ).until;
+      throw new UnrecordedCooldownError(
+        `${host}: HTTP 429 cooldown could not be recorded (${limited.retryAt ?? "no reset header"}); resume at ${resume}; ${error}`,
+        { cause: error },
+      );
     }
   }
-  return locked(path, (current) => {
-    if (current.hosted?.status !== "waiting") return false;
-    current.hosted = hosted;
-    return hosted.status !== "waiting";
-  });
 }
 
 // Records finished workers and one hosted probe without blocking or dispatching, then names the next step.
@@ -1912,14 +2124,19 @@ export async function tick(
   now = Date.now,
   worktree: WorktreeReader = readWorktree,
 ) {
-  const state = await locked(path, (current) => {
+  const { state, reservation } = await locked(path, (current) => {
     requireOrchestration(current);
-    current.lastTickAt = new Date(now()).toISOString();
-    return structuredClone(current);
+    const started = now();
+    current.lastTickAt = timestamp(started);
+    return {
+      reservation: claimHosted(current, started),
+      state: structuredClone(current),
+    };
   });
   const recorded: string[] = [];
-  await Promise.all(
-    workers(state).map(async ({ name, role, kind, phase, worker }) => {
+  const pending = [
+    probeHosted(path, reservation, probe, now),
+    ...workers(state).map(async ({ name, role, kind, phase, worker }) => {
       const locate = locator(name);
       const can = capabilities[kind];
       if (can.conflictWatch && !state.finished) {
@@ -2044,9 +2261,20 @@ export async function tick(
         );
       }
     }),
+  ] as const;
+  const [hostedLines] = await Promise.all(pending).catch(
+    async (error: unknown) => {
+      // The caller needs the resume time when the host cooldown could not be saved.
+      const [hosted] = await Promise.allSettled(pending);
+      if (
+        hosted.status === "rejected" &&
+        hosted.reason instanceof UnrecordedCooldownError
+      )
+        throw hosted.reason;
+      throw error;
+    },
   );
-  if (await probeHosted(path, probe, now))
-    recorded.push(`hosted: ${(await readState(path)).hosted?.status}`);
+  recorded.push(...hostedLines);
   const watcher = await syncWatcher(path, input.terminalId, transport, now);
   return { ...nextStep(await readState(path), now()), recorded, watcher };
 }

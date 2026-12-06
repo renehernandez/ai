@@ -1,12 +1,35 @@
 // charter-contracts: pi-hosted
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
+  classifyRead,
   type Command,
   type ProbeOptions,
   probeHosted,
+  ReadFailure,
+  snapshotCommand,
 } from "../../skills/finish/scripts/hosted-probe.ts";
+
+test("native Node workflow CLI prints usage without a TypeScript loader", () => {
+  const script = fileURLToPath(
+    new URL(
+      "../../skills/herdr-orchestration/scripts/workflow.ts",
+      import.meta.url,
+    ),
+  );
+  const { error, status, stderr } = spawnSync(process.execPath, [script], {
+    encoding: "utf8",
+    env: { ...process.env, NODE_OPTIONS: "" },
+  });
+  assert.ifError(error);
+  assert.equal(status, 1, stderr);
+  assert.equal(stderr, "Usage: workflow.ts STATE ACTION [INPUT.json]\n");
+});
 
 const head = "a".repeat(40);
 const options: ProbeOptions = {
@@ -111,6 +134,7 @@ test("GREEN pi-hosted: collects complete exact-head feedback for semantic triage
   const result = probeHosted(options, github());
   assert.equal(result.status, "completed");
   assert.equal(result.ready, true);
+  assert.equal(result.artifactRead, true);
   assert.match(result.evidence, /c2/);
   assert.equal(result.findings.length, 2);
   assert.ok(result.findings.every((finding) => finding.id && finding.evidence));
@@ -177,6 +201,7 @@ test("requires explicit reviewer bot identity and restricts Nitro policy host", 
 
 test("Nitro delegates chronology to canonical evidence validator and retrieves all CI graph pages", () => {
   const calls: string[] = [];
+  let race: "missing" | "changed" | "helper" | undefined;
   const nitro: ProbeOptions = {
     artifactUrl: "https://git.fullscript.io/team/repo/-/merge_requests/1",
     head,
@@ -188,6 +213,10 @@ test("Nitro delegates chronology to canonical evidence validator and retrieves a
   const run: Command = (program, args, input) => {
     if (program !== "glab") {
       if (args.includes("--parse-page")) {
+        if (race === "helper")
+          return classifyOutput(program, args, {
+            stderr: "Broken page parser",
+          });
         assert.ok(
           args.some((arg) => arg.endsWith("gitlab-evidence-collect.ts")),
         );
@@ -211,7 +240,17 @@ test("Nitro delegates chronology to canonical evidence validator and retrieves a
         sha: head,
         draft: false,
         state: "opened",
-        head_pipeline: { id: 2, sha: head },
+        head_pipeline:
+          race === "missing"
+            ? null
+            : {
+                id:
+                  race === "changed" &&
+                  calls.includes("projects/team%2Frepo/pipelines/2")
+                    ? 3
+                    : 2,
+                sha: head,
+              },
       });
     if (path.endsWith("pipelines/2"))
       return JSON.stringify({ id: 2, status: "success" });
@@ -232,6 +271,22 @@ test("Nitro delegates chronology to canonical evidence validator and retrieves a
   assert.equal(result.status, "completed");
   assert.equal(result.findings.length, 2);
   assert.ok(calls.some((call) => call.includes("/bridges?")));
+  for (const kind of ["missing", "changed", "helper"] as const) {
+    calls.length = 0;
+    race = kind;
+    const observation = probeHosted(nitro, run);
+    assert.equal(observation.artifactRead, true);
+    assert.equal(observation.ready, true);
+    assert.equal(
+      observation.status,
+      kind === "helper" ? "awaiting-user" : "waiting",
+    );
+    assert.equal(
+      observation.transient?.kind,
+      kind === "helper" ? undefined : `pipeline-${kind}`,
+    );
+    assert.deepEqual(observation.findings, []);
+  }
 });
 
 test("rejects truncated GitLab pagination", () => {
@@ -252,8 +307,297 @@ test("rejects truncated GitLab pagination", () => {
         })
       : args.includes("--include")
         ? "HTTP/2 200\n\n[]"
-        : JSON.stringify({ sha: head, draft: false, state: "opened" }),
+        : JSON.stringify({
+            sha: head,
+            draft: false,
+            state: "opened",
+            head_pipeline: { id: 2, sha: head },
+          }),
   );
   assert.equal(result.status, "awaiting-user");
   assert.match(result.evidence, /pagination/);
+});
+
+test("native Node probe CLI emits structured evidence without a TypeScript loader", () => {
+  const script = fileURLToPath(
+    new URL("../../skills/finish/scripts/hosted-probe.ts", import.meta.url),
+  );
+  const output = execFileSync(
+    process.execPath,
+    [
+      script,
+      "--artifact-url",
+      options.artifactUrl,
+      "--head",
+      "invalid",
+      "--ci-policy",
+      "required",
+      "--reviewer",
+      "none",
+      "--policy-evidence",
+      "fixture",
+    ],
+    { encoding: "utf8", env: { ...process.env, NODE_OPTIONS: "" } },
+  );
+  const result = JSON.parse(output);
+  assert.equal(result.status, "awaiting-user");
+  assert.equal(result.artifactRead, false);
+  assert.equal(result.ready, null);
+});
+
+const clock = Date.parse("2026-09-14T12:00:00Z");
+const spawnResult = { status: 1, signal: null, stderr: "", stdout: "" };
+type SpawnOverride = Partial<Parameters<typeof classifyRead>[2]>;
+function classifyOutput(
+  program: string,
+  args: string[],
+  override: SpawnOverride,
+) {
+  const value = classifyRead(
+    program,
+    args,
+    { ...spawnResult, ...override },
+    clock,
+  );
+  if (value instanceof ReadFailure) throw value;
+  return value;
+}
+
+// Captured separately on stderr from the installed CLIs; none returned headers.
+const ghNotFound = "gh: Not Found (HTTP 404)\n";
+const glabNotFound = "glab: HTTP 404\n";
+const ghChecksNotFound =
+  "GraphQL: Could not resolve to a Repository with the name 'renehernandez/ax-a1b-nonexistent-repo'. (repository)\n";
+const rateLimit403 = "gh: API rate limit exceeded (HTTP 403)\n";
+
+test("provider failures use spawn, HTTP and exit signals in order", () => {
+  for (const [program, notFound] of [
+    ["gh", ghNotFound],
+    ["glab", glabNotFound],
+  ]) {
+    for (const [override, kind, http] of [
+      [{ stderr: notFound }, undefined, 404],
+      [{ stderr: rateLimit403 }, undefined, 403],
+      [{ stderr: "Unauthorized (HTTP 401)" }, undefined, 401],
+      [{ stderr: "Timed out (HTTP 408)" }, "read-failed", 408],
+      [{ stderr: "Unavailable (HTTP 503)" }, "read-failed", 503],
+      [{ stderr: "Too Many Requests (HTTP 429)" }, "rate-limited", 429],
+      [{ stderr: "connection reset" }, "read-failed", undefined],
+      [{ signal: "SIGKILL", status: null }, "read-failed", undefined],
+      [
+        {
+          error: Object.assign(new Error("timeout"), { code: "ETIMEDOUT" }),
+          stderr: notFound,
+        },
+        "read-failed",
+        undefined,
+      ],
+      ...["ENOENT", "EACCES", "ENOEXEC"].map(
+        (code) =>
+          [
+            { error: Object.assign(new Error(code), { code }) },
+            undefined,
+            undefined,
+          ] as const,
+      ),
+    ] as const) {
+      const result = classifyRead(
+        program,
+        ["api"],
+        { ...spawnResult, ...override },
+        clock,
+      );
+      assert.ok(result instanceof ReadFailure);
+      assert.equal(result.transient?.kind, kind);
+      assert.equal(result.httpStatus, http);
+      assert.equal(
+        result.exitStatus,
+        "status" in override ? override.status : 1,
+      );
+      assert.equal(
+        result.code,
+        "error" in override ? override.error.code : undefined,
+      );
+    }
+  }
+});
+
+test("gh pr checks honors HTTP failures ahead of its ordinary check statuses", () => {
+  const checks = ["pr", "checks"];
+  for (const status of [1, 8]) {
+    for (const stdout of ["", "[]"]) {
+      for (const [stderr, kind] of [
+        ["Too Many Requests (HTTP 429)", "rate-limited"],
+        ["Unavailable (HTTP 503)", "read-failed"],
+        ["Unauthorized (HTTP 401)", undefined],
+        [rateLimit403, undefined],
+      ] as const) {
+        const result = classifyRead(
+          "gh",
+          checks,
+          { ...spawnResult, status, stdout, stderr },
+          clock,
+        );
+        assert.ok(result instanceof ReadFailure);
+        assert.equal(result.transient?.kind, kind);
+      }
+      assert.equal(classifyOutput("gh", checks, { status, stdout }), stdout);
+    }
+  }
+  assert.equal(
+    classifyOutput("gh", checks, {
+      stdout: "(HTTP 429)",
+      stderr: "Unrecognized (HTTP 422)",
+    }),
+    "(HTTP 429)",
+  );
+  assert.equal(classifyOutput("gh", checks, { stderr: ghChecksNotFound }), "");
+  const unknown = classifyRead(
+    "gh",
+    checks,
+    { ...spawnResult, status: 2 },
+    clock,
+  );
+  assert.ok(unknown instanceof ReadFailure);
+  assert.equal(unknown.transient?.kind, "read-failed");
+  const auth = classifyRead("gh", checks, { ...spawnResult, status: 4 }, clock);
+  assert.ok(auth instanceof ReadFailure);
+  assert.equal(auth.transient, undefined);
+});
+
+const nitroOptions: ProbeOptions = {
+  ...options,
+  artifactUrl: "https://git.fullscript.io/team/repo/-/merge_requests/1",
+  reviewer: "nitro",
+  botLogin: "nitro",
+};
+
+test("a 429 on the first MR read stops the snapshot without a reset time", () => {
+  const reads: string[][] = [];
+  const result = probeHosted(nitroOptions, (program, args) => {
+    reads.push(args);
+    return classifyOutput(program, args, { stderr: "glab: HTTP 429" });
+  });
+  assert.equal(reads.length, 1);
+  assert.ok(!reads[0].includes("--include"));
+  assert.equal(result.artifactRead, false);
+  assert.equal(result.ready, null);
+  assert.equal(result.status, "waiting");
+  assert.deepEqual(result.transient, { kind: "rate-limited" });
+  assert.deepEqual(result.findings, []);
+});
+
+test("a 429 on a paged GitLab read selects the latest valid reset header", () => {
+  for (const [headers, retryAt] of [
+    [
+      "RateLimit-ResetTime: invalid\nRateLimit-Reset: 1789389000\nRetry-After: 4000",
+      new Date(clock + 4_000_000).toISOString(),
+    ],
+    [
+      "RateLimit-ResetTime: 2026-09-14T14:00:00Z\nRetry-After: 1",
+      "2026-09-14T14:00:00.000Z",
+    ],
+    ["Retry-After: Mon, 14 Sep 2026 12:08:00 GMT", "2026-09-14T12:08:00.000Z"],
+    ["RateLimit-Reset: invalid\nRetry-After: 0.1", undefined],
+  ] as const) {
+    const reads: string[][] = [];
+    const result = probeHosted(nitroOptions, (program, args) => {
+      reads.push(args);
+      if (reads.length === 1)
+        return JSON.stringify({
+          sha: head,
+          draft: false,
+          state: "opened",
+          head_pipeline: { id: 2, sha: head },
+        });
+      return classifyOutput(program, args, {
+        stderr: "glab: HTTP 429",
+        stdout: headers,
+      });
+    });
+    assert.equal(reads.length, 2);
+    assert.ok(reads[1].includes("--include"));
+    assert.match(reads[1].at(-1) ?? "", /\/notes\?.*page=1$/);
+    assert.equal(result.artifactRead, true);
+    assert.equal(result.ready, true);
+    assert.equal(result.status, "waiting");
+    assert.deepEqual(result.transient, {
+      kind: "rate-limited",
+      ...(retryAt && { retryAt }),
+    });
+    assert.deepEqual(result.findings, []);
+  }
+});
+
+test("GitHub later read failures keep first-read evidence, aborting before final PR read", () => {
+  for (const [stderr, expected, kind] of [
+    ["gh: Too Many Requests (HTTP 429)", "waiting", "rate-limited"],
+    ["gh: Unavailable (HTTP 503)", "waiting", "read-failed"],
+    [rateLimit403, "awaiting-user", undefined],
+    [ghChecksNotFound, "awaiting-user", undefined],
+  ] as const) {
+    let prReads = 0;
+    let checks = 0;
+    const run = github();
+    const result = probeHosted(options, (program, args) => {
+      if (args.at(-1)?.endsWith("pulls/1")) prReads++;
+      if (args[0] === "pr") {
+        checks++;
+        return classifyOutput(program, args, { stderr });
+      }
+      return run(program, args);
+    });
+    assert.equal(result.status, expected);
+    assert.equal(result.transient?.kind, kind);
+    assert.equal(result.artifactRead, true);
+    assert.equal(result.ready, true);
+    assert.equal(prReads, 1);
+    assert.equal(checks, 1);
+    if (kind) assert.doesNotMatch(result.evidence, /Empty required CI|JSON/);
+  }
+  const first = probeHosted(options, (program, args) =>
+    classifyOutput(program, args, { stderr: rateLimit403 }),
+  );
+  assert.equal(first.status, "awaiting-user");
+  assert.equal(first.transient, undefined);
+  assert.equal(first.artifactRead, false);
+  const draft = probeHosted(options, () =>
+    JSON.stringify({ head: { sha: head }, draft: true, state: "open" }),
+  );
+  assert.equal(draft.status, "awaiting-user");
+  assert.equal(draft.artifactRead, true);
+  assert.equal(draft.ready, false);
+  assert.equal(
+    probeHosted({ ...options, botLogin: "" }, github()).artifactRead,
+    false,
+  );
+});
+
+test("snapshot budget kills the provider command and makes no second read", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hosted-probe-budget-"));
+  const pids = join(dir, "pids");
+  const prior = process.env.PATH;
+  try {
+    writeFileSync(
+      join(dir, "glab"),
+      `#!/bin/sh\necho $$ >> '${pids}'\nexec /bin/sleep 600\n`,
+      { mode: 0o700 },
+    );
+    process.env.PATH = `${dir}:${prior}`;
+    const start = performance.now();
+    const result = probeHosted(nitroOptions, snapshotCommand(800));
+    assert.ok(performance.now() - start < 3_000);
+    assert.equal(result.status, "waiting");
+    assert.equal(result.transient?.kind, "read-failed");
+    assert.equal(result.artifactRead, false);
+    const processes = readFileSync(pids, "utf8").trim().split("\n");
+    assert.equal(processes.length, 1);
+    assert.throws(() => process.kill(Number(processes[0]), 0), {
+      code: "ESRCH",
+    });
+  } finally {
+    if (prior === undefined) delete process.env.PATH;
+    else process.env.PATH = prior;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

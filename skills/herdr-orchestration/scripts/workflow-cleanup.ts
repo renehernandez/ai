@@ -22,6 +22,7 @@ import {
   type CleanupReceipt,
   type CleanupTarget,
   inFlight,
+  liveProviderProbe,
   locked,
   nonempty,
   recordCleanupReceipt,
@@ -268,6 +269,10 @@ export async function cleanup(
     !pending.length,
     `Cleanup refuses while work is in flight: ${pending.join(", ")}`,
   );
+  requireThat(
+    !liveProviderProbe(saved, Date.now()),
+    "Cleanup waits for the live provider probe to settle",
+  );
   const unsettled = unsettledConsult(saved);
   requireThat(
     !unsettled.length,
@@ -279,6 +284,10 @@ export async function cleanup(
     requireThat(
       !inFlight(state).length && !unsettledConsult(state).length,
       "Work started before cleanup",
+    );
+    requireThat(
+      !liveProviderProbe(state, Date.now()),
+      "Cleanup waits for the live provider probe to settle",
     );
     requireThat(
       state.finished || nonempty(input.reason),
