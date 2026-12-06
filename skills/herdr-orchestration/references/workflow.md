@@ -386,8 +386,8 @@ carries an undeclared key, and a `blocked` outcome still keeps its unresolved
 gate. An outcome that omits `findings` while the review root carries any key
 other than `fingerprint` and `outcomes` is malformed, and the error names the
 lens. A valid `blocked` outcome remains unresolved until repaired, answered,
-or covered by an exact scoped user waiver. Never treat an exit code alone as
-review evidence.
+or covered by an exact scoped user waiver; `triage` refuses `dismiss` for its
+blocked-lens gate. Never treat an exit code alone as review evidence.
 
 The orchestrator evaluates the combined findings and records rejected findings
 with reasons. Applicable fixes go to one fresh implementer session with a repair
@@ -634,7 +634,7 @@ is the only full-state read.
 | `author` | `briefPath`; optional `author` (`default` or `deep`) and `riskFlags` (distinct values from `migration`, `cross-component-contract`, `rehearsal`). Launches one fresh plan author and returns; `tick` records its plan report. Refuses on a finished workflow, a state without author routes, after handoff, while an author or implementer is in flight, or before the current planning round is triaged. |
 | `consult` | `briefPath` and optional `planners` (`consult-primary`, `consult-secondary`; default both, distinct, nonempty). Launches one fresh planner per name and returns; advice is recorded by `tick` and never gates. Refuses on a finished workflow, a state without planner routes, or a current consult with a planner not yet `complete` or `degraded`. |
 | `tick` | No input. Records completions and one hosted probe, starts, keeps, or stops the watcher, and returns the compact result. |
-| `triage` | `phase`, `decisions` containing each finding's `id`, `action` (fix/dismiss/question) and `reason`. Refuses `assessments`, and refuses while a degraded or failed reviewer has no waiver of its `<role>:review-evidence` gate. |
+| `triage` | `phase`, `decisions` containing each finding's `id`, `action` (fix/dismiss/question) and `reason`. Refuses `dismiss` for hosted status and blocked-lens gates. Refuses `assessments`, and refuses while a degraded or failed reviewer has no waiver of its `<role>:review-evidence` gate. |
 | `waiver` | `phase`, exact current `target`, exact `requestedAction`, nonempty `failedGates`, and `reason`. Records failed evidence without granting the action itself. |
 | `handoff` | `briefPath`, `planResolution`; launches the fresh implementer and returns. |
 | `adopt` | `worker` (`handoff`, `implementation-repair`, or `hosted-repair`), its recorded `agentId` (the terminal address), expected `branch` and full `head`, and an `authorizationSource` when both conflicted sessions reported the head. Records a verified report from a failed, ambiguous, undelivered, or conflicted attempt. |
@@ -732,7 +732,10 @@ completes the reviewer or an exact scoped waiver covers its review-evidence
 gate; an assessment recorded by an earlier runner still counts. Failed, timed-out,
 awaiting-user, waiting, and missing hosted gates remain explicit failed evidence
 that can receive an exact-action waiver; no waiver changes their recorded status
-to passed. Terminal owners consume the gate disposition against the current
+to passed. `triage` refuses `dismiss` for those gates. An exact `finish` waiver
+for `hosted:awaiting-user` clears the hosted input gate. A probe finding may not
+use a hosted status gate id.
+Terminal owners consume the gate disposition against the current
 exact target immediately before an already-authorized action such as deployment;
 the consumer supplies no terminal authority. Stop on any hard-failed orchestration phase
 and report the saved error. A reserved launch with no returned identity needs

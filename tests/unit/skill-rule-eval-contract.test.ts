@@ -1125,6 +1125,18 @@ test("GREEN skill-rule-evals: managed review fallback and waivers remain exact a
   assert.match(workflow, /degraded evidence, never passing reviews/i);
   assert.match(workflow, /current\s+exact target/i);
   assert.match(
+    workflow,
+    /Refuses `dismiss` for hosted status and blocked-lens gates/,
+  );
+  assert.match(
+    workflow,
+    /An exact `finish` waiver\s+for `hosted:awaiting-user` clears the hosted input gate/,
+  );
+  assert.match(
+    workflow,
+    /A probe finding may not\s+use a hosted status gate id/,
+  );
+  assert.match(
     implementation,
     /one exact action and current artifact or head/i,
   );
