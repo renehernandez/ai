@@ -243,7 +243,9 @@ The replacement alone owns the worktree; every earlier attempt stays in the
 worker's attempt history. Until the workflow finishes, each tick checks
 superseded implementer sessions' timelines. If one received its assignment,
 both attempts become `conflict` and new dispatch stops. They stay in flight
-until both terminals are quiet or ended. The gate then depends on which sessions
+until each terminal is quiet, ended, or confirmed absent by `hc get` returning
+structured `not_found`. Absent terminals do not count toward adoption, even
+if their session logs remain. The gate then depends on which eligible sessions
 reported the worktree head: one names `adopt` of that attempt; both name
 `adopt` of the attempt the user chooses, with an `authorizationSource`;
 neither names `retry-launch` with an `authorizationSource`. That relaunch
@@ -402,8 +404,10 @@ Planning and implementation each allow three rounds before publication. When
 the third round still keeps a `fix` or an open question, the runner stops at
 `awaiting-user` with the open findings, reviewed heads, and repairs. It never
 repairs past the bound, starts a fourth round, or downgrades findings to pass.
-Only a user-authorized `continuation` opens another bounded batch. Identify the
-reviewed, degraded, waived, and repaired heads accurately.
+Only a user-authorized `continuation` opens another bounded batch. Its
+scope selects what is reset, not which phase may run next. Recorded workflow
+state determines phase order. Identify the reviewed, degraded, waived, and
+repaired heads accurately.
 
 ## Consult planners
 
@@ -643,7 +647,7 @@ is the only full-state read.
 | `repair` | `phase` (implementation/hosted) and `stage`. `start` needs `briefPath` and launches one fresh implementer for the current round or hosted batch; a hosted `start` with a new `targetBase` reconciles a moved base. `complete` needs the exact verified `head` from the tick-recorded repair report and named `verification`. |
 | `publication` | Observed `artifactUrl`, `head`, exact `targetBase` SHA, optional policy-required `reviewer`, `ready: true`, `evidence`, and the unchanged policy-source fingerprint. When a hosted gate is required, also the Finish `probeCommand` argv and optional `deadlineMs`. After a hosted repair's clean local round, the same action records the republication of that head. |
 | `finish` | Current observed publication fields and final evidence; does not merge. |
-| `continuation` | Explicit `batchId`, authorization source, purpose, allowed phases, and expected current head; before any implementation head, the expected head is the current planning round fingerprint. Archives prior evidence and opens one bounded batch. |
+| `continuation` | Explicit `batchId`, authorization source, purpose, `allowedPhases` (reset scope), `expectedHead`, and `artifactUrl` if published. Archives prior evidence and opens one bounded batch after the recovery checks below. |
 | `cleanup` | `authorizationSource` (the user's cleanup statement, or the ID of the active standing order that carries it), the expected worktree `head`, and a `reason` when the workflow is not finished. Removes only this workflow's labelled terminals, wake request, linked worktree when safe, and scratch folder. |
 | `status` | No input required; any role may read it. Prints the full state, the only full-state read. Inspect persisted phase, reports, unresolved gaps, and a missing watcher. |
 
@@ -700,6 +704,48 @@ runner lock only when identities still match. Never hand-edit or replace state.
 A moved head, mismatched artifact, unsupported format, or uncertain ownership
 stops recovery; bookkeeping reconciliation neither launches reviewers nor
 grants terminal authority.
+
+An exact repeat of an applied `continuation` is a no-op. Otherwise the first
+applicable refusal wins, before the input and head checks:
+
+1. **Blocking work:** run `tick` for the named workers or pending hosted
+   probe. A consult alone does not block.
+2. **Implementer delivery:** follow the recorded delivery gate: `tick` for
+   ambiguity, `adopt` for the verified conflict report, or `retry-launch`
+   after non-delivery is established. Supply user authorization when required.
+3. **Unconsumed work:** first record a completed worker's repair report via
+   `repair` with stage `complete`. For a failed slot the reset would remove,
+   run `adopt` for the named verified attempt, or `tick` for unresolved
+   evidence. If a hosted repair head is not republished, take the next
+   named step (review, triage, repair, or republication). If that loop stops
+   at a user gate, only a scope including `implementation` can reset it.
+4. **Completed handoff:** continue without `planning`. Replanning needs a
+   new accepted plan in a new workflow.
+
+Under the state lock, the runner checks earlier attempts before recommending
+`adopt` and reads receipt after observing terminal end or absence. Late receipt
+by an undelivered attempt needs `tick` even without a report. An ended,
+adjudicated report does not block. `adoptable` preserves a verified report.
+`unobservable` preserves the slot if evidence is unreadable or a live terminal
+prevents reset. `none` permits reset only when no attempt still needs recovery.
+The verifier neither writes evidence nor stops terminals.
+
+Before discarding a repair slot, the runner checks unresolved earlier attempts
+even after the replacement report is consumed. It also checks that adjudicated
+attempts have ended or are confirmed absent; a quiet live attempt blocks reset.
+A mismatched terminal address is not evidence that the recorded attempt ended.
+
+A scope without `planning` keeps the planning review and handoff.
+An `implementation` reset archives publication so the worktree head gets
+another review. Republication must use the same Ready artifact and the
+reconciled target-base SHA, if one was recorded. Supply the same `artifactUrl`
+on further resets before republication. A hosted-only reset keeps the
+implementation review, triage, waivers, repair, and publication, and restarts
+hosted batch numbering. Use the
+latest implementation head first, then the carried head from the previous
+non-planning reset if it archived a completed handoff, then the handoff report
+head. Use the planning fingerprint only if no handoff has completed; a carried
+head equal to that fingerprint does not override the handoff report.
 
 States written by the earlier Paseo runner carry no herdr-core transport
 marker. They stay readable through `status`, and every other action, including

@@ -36,6 +36,7 @@ import {
   assertActionGateDisposition,
   bindOrchestrator,
   cleanup,
+  continuation,
   createWatcher,
   dispatchAuthor,
   dispatchConsult,
@@ -72,10 +73,13 @@ import {
   assignReviewLenses,
   clean,
   gates,
+  hostedBatch,
+  latestHead,
   locked,
   nextStep,
   outcomeContract,
   outcomeProblem,
+  roundCount,
   settled,
 } from "../../skills/herdr-orchestration/scripts/workflow-state.ts";
 
@@ -1867,7 +1871,8 @@ test("RED pi-workflow: a superseded attempt that receives its assignment conflic
   assert.equal(actionOf(await one.f.step()), "review");
 
   const none = await conflictFixture();
-  withoutReport(none.f, [none.old, none.replacement]);
+  withoutReport(none.f, [none.replacement]);
+  none.f.replies.set(none.old, reportEnvelope(implementerReport(heads.second)));
   assert.match(gateOf(await none.f.step()), /`retry-launch`/);
   const restart = {
     worker: "handoff",
@@ -1900,6 +1905,34 @@ test("RED pi-workflow: a superseded attempt that receives its assignment conflic
   );
   assert.match(prompt, /Implementation brief snapshot/);
   assert.match(prompt, /partial\.ts/);
+
+  // An adjudicated report is not a new conflict when a failed replacement leaves its head.
+  const failed = restarted.handoff?.agentId ?? "";
+  withoutReport(none.f, [failed]);
+  none.f.tree.head = heads.second;
+  await none.f.step();
+  assert.equal((await none.f.read()).handoff?.status, "failed");
+  for (const id of [failed, none.old, none.replacement])
+    await none.f.transport(["kill", "--json", id], 1000);
+  const input = await continuationInput(none.f, "planning");
+  await refuseContinuation(
+    none.f,
+    input,
+    /`tick`.*terminal address/i,
+    async (args, timeout, env) => {
+      const text = await none.f.transport(args, timeout, env);
+      return args[0] === "get" && args.at(-1) === none.old
+        ? JSON.stringify({ ...JSON.parse(text), address: none.replacement })
+        : text;
+    },
+  );
+  await continuation(
+    none.f.path,
+    input,
+    none.f.transport,
+    worktrees.get(none.f.path),
+  );
+  assert.equal((await none.f.read()).handoff, undefined);
 });
 
 test("RED pi-workflow: conflict recovery records reports when the killed original has ended", async () => {
@@ -2112,6 +2145,38 @@ test("GREEN pi-workflow: a planning-bound continuation binds the planning finger
   });
   assert.equal((await f.read()).batchId, "planning-2");
   assert.equal(actionOf(await f.step()), "review");
+});
+
+test("RED pi-workflow: implementation review follows a planning-only continuation", async () => {
+  const f = await fixture();
+  await f.review("planning");
+  await transition(f.path, "continuation", {
+    batchId: "planning-2",
+    authorizationSource: "User: reopen planning.",
+    purpose: "Revisit the plan",
+    allowedPhases: ["planning"],
+    expectedHead: (await f.read()).rounds.planning?.fingerprint,
+  });
+  await f.review("planning");
+  await startFixtureHandoff(f);
+  await assert.rejects(
+    dispatchReview(
+      f.path,
+      { phase: "implementation", artifactPath: f.artifactPath },
+      f.transport,
+      worktrees.get(f.path),
+    ),
+    /while an implementer or repair is in flight/,
+  );
+  await f.step();
+  await refuseContinuation(
+    f,
+    await continuationInput(f, "planning"),
+    /completed handoff.*`continuation` without planning/,
+  );
+  await findingRound(f);
+  assert.equal((await f.read()).rounds.implementation?.head, heads.first);
+  await f.repair("implementation", heads.second);
 });
 
 test("GREEN pi-workflow: a transient wait error during inert startup still releases the round", async () => {
@@ -4279,6 +4344,802 @@ const hostedProbe =
   (head: string, findings: { id: string; evidence: string }[] = []) =>
   async () =>
     JSON.stringify({ ...hostedReceipt, head, status: "completed", findings });
+
+async function continuationInput(
+  f: Flow,
+  phase: "planning" | "implementation" | "hosted",
+  expectedHead?: string,
+) {
+  const state = await f.read();
+  return {
+    batchId: `${state.batchId}-next`,
+    authorizationSource: "User: open another bounded batch.",
+    purpose: "Continue work at the recorded head.",
+    allowedPhases: [phase],
+    expectedHead:
+      expectedHead ??
+      latestHead(state) ??
+      state.handoff?.report?.head ??
+      state.rounds.planning?.fingerprint,
+    artifactUrl: state.publication?.artifactUrl,
+  };
+}
+async function refuseContinuation(
+  f: Flow,
+  input: Awaited<ReturnType<typeof continuationInput>>,
+  reason: RegExp,
+  via = f.transport,
+  worktree = worktrees.get(f.path),
+) {
+  const before = await readFile(f.path, "utf8");
+  await assert.rejects(continuation(f.path, input, via, worktree), reason);
+  assert.equal(await readFile(f.path, "utf8"), before);
+}
+const repairInput = (f: Flow, phase: "implementation" | "hosted") => ({
+  phase,
+  briefPath: f.repairBrief,
+});
+const finishRepair = (
+  f: Flow,
+  phase: "implementation" | "hosted",
+  head: string,
+) =>
+  transition(f.path, "repair", {
+    phase,
+    stage: "complete",
+    head,
+    verification: "Focused regression passes.",
+  });
+async function queueHostedFix(f: Flow, head: string) {
+  await f.step(
+    f.transport,
+    hostedProbe(head, [{ id: "hosted-defect", evidence: "Reproduced." }]),
+  );
+  await transition(f.path, "triage", {
+    phase: "hosted",
+    decisions: [{ id: "hosted-defect", action: "fix", reason: "Reproduced." }],
+  });
+}
+const startFixtureHandoff = (f: Flow, transport = f.transport) =>
+  handoff(
+    f.path,
+    { briefPath: f.artifactPath, planResolution: "Settled." },
+    transport,
+  );
+
+async function proveFailedSlotReset(
+  phase: "planning" | "implementation" | "hosted",
+) {
+  const f = await fixture();
+  await f.review("planning");
+  const worker = phase === "planning" ? "handoff" : `${phase}-repair`;
+  if (phase === "planning") await startFixtureHandoff(f);
+  else {
+    await f.accept();
+    if (phase === "implementation") await findingRound(f);
+    else {
+      await f.review("implementation");
+      await transition(f.path, "publication", hostedReceipt);
+      await queueHostedFix(f, heads.first);
+    }
+    await dispatchRepair(f.path, repairInput(f, phase), f.transport);
+  }
+  const state = await f.read();
+  const agentId =
+    (phase === "planning" ? state.handoff : state.repairs[phase]?.session)
+      ?.agentId ?? "";
+  const terminal = f.sessions.get(agentId);
+  assert.ok(terminal);
+  const input = await continuationInput(f, phase);
+  // Running work wins even over invalid caller input.
+  await refuseContinuation(
+    f,
+    { ...input, expectedHead: undefined },
+    new RegExp(`${worker}.*in flight.*tick`),
+  );
+  withoutReport(f, [agentId]);
+  await f.step();
+  const failed = await f.read();
+  assert.equal(
+    (phase === "planning" ? failed.handoff : failed.repairs[phase]?.session)
+      ?.status,
+    "failed",
+  );
+  const fromSession =
+    (read: () => string | Promise<string>): Transport =>
+    (args, timeout, env) =>
+      args[0] === sessionCommand && args[1] === terminal.session
+        ? Promise.resolve(read())
+        : f.transport(args, timeout, env);
+  const malformed = sessionLine("assistant", "AX_REPORT_BEGIN{}AX_REPORT_END");
+  const reportHead = phase === "planning" ? heads.first : heads.second;
+  f.tree.head = reportHead;
+  const valid = sessionLine(
+    "assistant",
+    reportEnvelope(implementerReport(reportHead)),
+  );
+  const variants = [
+    malformed,
+    sessionLine("assistant", reportEnvelope(implementerReport(heads.other))),
+    JSON.stringify({
+      type: "message",
+      message: {
+        role: "assistant",
+        stopReason: "error",
+        errorMessage: "engine unavailable",
+      },
+    }),
+  ];
+  const settledVariants =
+    phase === "planning"
+      ? [
+          ...variants,
+          "",
+          '{"partial',
+          sessionLine("assistant", "AX_REPORT_BEGIN{"),
+        ]
+      : variants;
+  const liveError = /`tick`.*terminal must end/;
+  const unknown: Transport = async (args, timeout, env) => {
+    const text = await f.transport(args, timeout, env);
+    return args[0] === "get" && args.at(-1) === agentId
+      ? JSON.stringify({ ...JSON.parse(text), status: null })
+      : text;
+  };
+  await refuseContinuation(f, input, /`tick`.*not quiet/, unknown);
+  const transient: Transport = (args, timeout, env) => {
+    if (args[0] === "get" && args.at(-1) === agentId)
+      throw new Error("ECONNRESET from not_found.proxy");
+    return f.transport(args, timeout, env);
+  };
+  await refuseContinuation(f, input, /`tick`.*ECONNRESET/, transient);
+  for (const text of settledVariants)
+    await refuseContinuation(
+      f,
+      input,
+      liveError,
+      fromSession(() => text),
+    );
+  if (phase === "planning") {
+    await refuseContinuation(
+      f,
+      input,
+      /`tick`.*incomplete or pending/,
+      fromSession(
+        () => `${malformed}\n${sessionLine("user", "Still waiting")}`,
+      ),
+    );
+    await refuseContinuation(
+      f,
+      input,
+      /`tick`.*EACCES/,
+      fromSession(() => {
+        throw new Error("EACCES reading session");
+      }),
+    );
+    terminal.cwd = `${f.dir}/wrong`;
+    await refuseContinuation(
+      f,
+      input,
+      /`tick`.*differs from its verified launch/,
+    );
+    terminal.cwd = f.dir;
+    await continuation(
+      f.path,
+      await continuationInput(f, "implementation"),
+      transient,
+    );
+    assert.deepEqual((await f.read()).handoff, failed.handoff);
+    await writeFile(f.path, JSON.stringify(failed));
+    const before = await readFile(f.path, "utf8");
+    await assert.rejects(
+      transition(f.path, "continuation", input),
+      /`tick`.*continuation entrypoint/,
+    );
+    assert.equal(await readFile(f.path, "utf8"), before);
+  } else if (phase === "implementation") {
+    await continuation(f.path, await continuationInput(f, "hosted"), transient);
+    assert.deepEqual(
+      (await f.read()).repairs.implementation,
+      failed.repairs.implementation,
+    );
+    await writeFile(f.path, JSON.stringify(failed));
+  }
+  terminal.status = "closed";
+  const wrongAddress: Transport = async (args, timeout, env) => {
+    const text = await f.transport(args, timeout, env);
+    return args[0] === "get" && args.at(-1) === agentId
+      ? JSON.stringify({ ...JSON.parse(text), address: "different-terminal" })
+      : text;
+  };
+  await refuseContinuation(f, input, /`tick`.*terminal address/i, wrongAddress);
+  let treeReads = 0;
+  await refuseContinuation(
+    f,
+    input,
+    /`tick`.*Git unavailable/,
+    fromSession(() => malformed),
+    async () => {
+      treeReads++;
+      throw new Error("Git unavailable");
+    },
+  );
+  assert.equal(treeReads, 3);
+  const assertReset = async (via: Transport) => {
+    const before = await f.read();
+    await continuation(f.path, input, via, worktrees.get(f.path));
+    const after = await f.read();
+    assert.equal(
+      phase === "planning" ? after.handoff : after.repairs[phase],
+      undefined,
+    );
+    assert.deepEqual(after.history?.at(-1)?.handoff, before.handoff);
+    assert.deepEqual(after.history?.at(-1)?.repairs, before.repairs);
+    await writeFile(f.path, JSON.stringify(before));
+  };
+  for (const text of settledVariants)
+    await assertReset(fromSession(() => text));
+  terminal.removed = true;
+  await assertReset(f.transport);
+  terminal.removed = false;
+  if (phase === "planning") {
+    await locked(f.path, (current) => {
+      delete current.handoff?.agentId;
+    });
+    await assertReset(transient);
+    await writeFile(f.path, JSON.stringify(failed));
+  }
+  terminal.status = "idle";
+  const fresh =
+    phase === "planning"
+      ? fromSession(async () => {
+          const locked = await stat(`${f.path}.lock`).then(
+            () => true,
+            () => false,
+          );
+          return locked ? valid : malformed;
+        })
+      : fromSession(() => valid);
+  await refuseContinuation(
+    f,
+    input,
+    new RegExp(`adopt.*${worker}.*${agentId}.*feature@${reportHead}`),
+    fresh,
+  );
+  f.replies.set(agentId, reportEnvelope(implementerReport(reportHead)));
+  if (phase === "planning") await refuseContinuation(f, input, /`adopt`/);
+  await adopt(
+    f.path,
+    { worker, agentId, branch: "feature", head: reportHead },
+    f.transport,
+    worktrees.get(f.path),
+  );
+  const adopted = await f.read();
+  if (phase === "planning")
+    assert.equal(adopted.handoff?.report?.head, reportHead);
+  else {
+    await refuseContinuation(f, input, /`repair` with stage `complete`/);
+    await finishRepair(f, phase, reportHead);
+    if (phase === "implementation") {
+      await continuation(f.path, await continuationInput(f, phase));
+      await f.review("implementation");
+      assert.equal((await f.read()).rounds.implementation?.head, reportHead);
+    }
+  }
+}
+for (const phase of ["planning", "implementation", "hosted"] as const)
+  test(`pi-workflow: continuation preserves failed ${phase} attempts until verified safe`, () =>
+    proveFailedSlotReset(phase));
+
+async function proveDelayedDelivery(
+  timing: "before-get" | "during-get" | "both-reported" | "removed-row",
+) {
+  const f = await fixture();
+  await f.review("planning");
+  await startFixtureHandoff(f, failingSend(f, false));
+  const old = (await f.read()).handoff?.agentId ?? "";
+  await f.step(f.transport, undefined, later(61_000));
+  await retryLaunch(
+    f.path,
+    { worker: "handoff", agentId: old },
+    f.transport,
+    worktrees.get(f.path),
+    later(61_000),
+  );
+  const replacement = (await f.read()).handoff?.agentId ?? "";
+  withoutReport(f, [replacement]);
+  await f.step();
+  const failed = await f.read();
+  assert.equal(failed.handoff?.status, "failed");
+  const previous = f.sessions.get(old);
+  const current = f.sessions.get(replacement);
+  const assignment = failed.handoff.attempts?.[0].assignment?.path;
+  if (!previous || !current || !assignment)
+    throw new Error("Missing attempt fixture");
+  current.status = "closed";
+  previous.status = "idle";
+  const input = await continuationInput(f, "planning");
+  await refuseContinuation(
+    f,
+    input,
+    new RegExp(`tick.*Superseded session ${old}.*terminal must end`),
+  );
+  const digestLine = await readFile(assignment, "utf8");
+  withoutReport(f, [old]);
+  if (timing === "both-reported") {
+    f.tree.head = heads.first;
+    for (const id of [old, replacement])
+      f.replies.set(id, reportEnvelope(implementerReport(heads.first)));
+  }
+  const deliverAndEnd = () => {
+    previous.prompt = digestLine;
+    previous.status = "closed";
+  };
+  if (timing !== "during-get") deliverAndEnd();
+  if (timing === "removed-row") {
+    previous.removed = true;
+    // A retained report cannot be adopted without its terminal row.
+    f.replies.set(
+      old,
+      reportEnvelope(implementerReport(f.tree.head ?? heads.first)),
+    );
+  }
+  const via: Transport = (args, timeout, env) => {
+    if (timing === "during-get" && args[0] === "get" && args.at(-1) === old)
+      deliverAndEnd();
+    return f.transport(args, timeout, env);
+  };
+  await refuseContinuation(f, input, /tick.*received its assignment/, via);
+  assert.match(
+    (await f.step()).recorded.join("\n"),
+    /conflict: superseded session .* received its assignment/,
+  );
+  const observed = await f.step();
+  assert.match(
+    gateOf(observed),
+    timing === "both-reported"
+      ? /`adopt`.*authorizationSource/
+      : /`retry-launch`/,
+  );
+  if (timing === "removed-row") {
+    assert.match(observed.recorded.join("\n"), /conflict quiet with 0 report/);
+    await retryLaunch(
+      f.path,
+      {
+        worker: "handoff",
+        agentId: replacement,
+        authorizationSource: "User: retry the delivery conflict.",
+      },
+      f.transport,
+      worktrees.get(f.path),
+    );
+    assert.equal((await f.read()).handoff?.status, "running");
+  }
+}
+for (const timing of [
+  "before-get",
+  "during-get",
+  "both-reported",
+  "removed-row",
+] as const)
+  test(`pi-workflow: failed replacement preserves late delivery (${timing})`, () =>
+    proveDelayedDelivery(timing));
+
+async function proveConsumedRepairPreservesAttempt(adjudicated: boolean) {
+  const f = await fixture();
+  await f.review("planning");
+  await f.accept();
+  await findingRound(f);
+  await dispatchRepair(
+    f.path,
+    repairInput(f, "implementation"),
+    failingSend(f, false),
+  );
+  const original = (await f.read()).repairs.implementation?.session;
+  assert.ok(original?.agentId && original.assignment);
+  const { agentId, assignment } = original;
+  await f.step(f.transport, undefined, later(61_000));
+  await retryLaunch(
+    f.path,
+    { worker: "implementation-repair", agentId },
+    f.transport,
+    worktrees.get(f.path),
+    later(61_000),
+  );
+  f.reportHead(heads.second);
+  await f.step();
+  const terminal = f.sessions.get(agentId);
+  assert.ok(terminal);
+  assert.equal(terminal.status, "closed");
+  if (adjudicated) terminal.status = "idle"; // Model a kill that did not release the PTY.
+  terminal.prompt = await readFile(assignment.path, "utf8");
+  withoutReport(f, [agentId]);
+  if (!adjudicated) {
+    await finishRepair(f, "implementation", heads.second);
+    await refuseContinuation(
+      f,
+      await continuationInput(f, "implementation"),
+      /tick.*received its assignment/,
+    );
+  }
+  assert.match(
+    (await f.step()).recorded.join("\n"),
+    /implementation-repair: conflict: superseded session/,
+  );
+  if (!adjudicated) return;
+
+  const prior = (await f.read()).repairs.implementation?.session?.agentId;
+  assert.ok(prior);
+  withoutReport(f, [prior]);
+  assert.match(gateOf(await f.step()), /`retry-launch`/);
+  await retryLaunch(
+    f.path,
+    {
+      worker: "implementation-repair",
+      agentId: prior,
+      authorizationSource: "User: retry the delivery conflict.",
+    },
+    f.transport,
+    worktrees.get(f.path),
+  );
+  await f.step();
+  await finishRepair(f, "implementation", heads.second);
+  const slot = (await f.read()).repairs.implementation?.session;
+  assert.equal(
+    slot?.attempts?.find((attempt) => attempt.agentId === agentId)?.status,
+    "superseded",
+  );
+  const input = await continuationInput(f, "implementation");
+  await refuseContinuation(
+    f,
+    input,
+    new RegExp(`tick.*${agentId}.*terminal must end`),
+  );
+  terminal.status = "closed";
+  await continuation(f.path, input, f.transport, worktrees.get(f.path));
+  assert.equal((await f.read()).repairs.implementation, undefined);
+}
+
+test("pi-workflow: continuation cannot discard late delivery after consuming a replacement repair report", () =>
+  proveConsumedRepairPreservesAttempt(false));
+
+test("pi-workflow: continuation keeps a consumed repair while an adjudicated attempt is live", () =>
+  proveConsumedRepairPreservesAttempt(true));
+
+test("pi-workflow: continuation blocks active review and delivery gates, but not a consult", async () => {
+  const f = await fixture();
+  const planningInput = {
+    ...(await continuationInput(f, "planning")),
+    expectedHead: undefined,
+  };
+  await dispatchFixtureReview(
+    f.path,
+    { phase: "planning", artifactPath: f.artifactPath },
+    f.transport,
+  );
+  await refuseContinuation(
+    f,
+    planningInput,
+    /planning:review-.*in flight.*tick/,
+  );
+  await f.step();
+  await transition(f.path, "triage", { phase: "planning", decisions: [] });
+  await dispatchConsult(
+    f.path,
+    { briefPath: await consultBrief(f) },
+    f.transport,
+  );
+  const input = await continuationInput(f, "planning");
+  await continuation(f.path, input);
+  assert.equal(
+    (await f.read()).consult?.sessions["consult-primary"]?.status,
+    "running",
+  );
+  await f.step();
+  await f.review("planning");
+  await startFixtureHandoff(f, failingSend(f, false));
+  const pending = await continuationInput(f, "planning");
+  await refuseContinuation(f, pending, /handoff.*in flight.*tick/);
+  // Exact repeat short-circuits even while another worker is in flight.
+  const inFlight = await f.read();
+  await continuation(f.path, input);
+  assert.deepEqual(await f.read(), inFlight);
+  await locked(f.path, (state) => {
+    if (!state.handoff) throw new Error("Missing handoff fixture");
+    state.handoff.sentAt = new Date(0).toISOString();
+  });
+  await refuseContinuation(
+    f,
+    pending,
+    /ambiguous past the reviewer timeout.*`tick`.*`adopt`.*`retry-launch`/,
+  );
+  const cases = [[], ["one"], ["one", "two"]];
+  for (const conflictReports of cases) {
+    await locked(f.path, (state) => {
+      if (!state.handoff) throw new Error("Missing handoff fixture");
+      Object.assign(state.handoff, { status: "conflict", conflictReports });
+    });
+    const reason = gates.conflict("handoff", conflictReports);
+    await refuseContinuation(f, pending, new RegExp(RegExp.escape(reason)));
+  }
+  await locked(f.path, (state) => {
+    delete state.handoff;
+    state.repairs.implementation = {
+      status: "started",
+      session: { status: "undelivered" },
+    };
+  });
+  await refuseContinuation(f, pending, /`retry-launch`.*implementation-repair/);
+  await locked(f.path, (state) => {
+    const session = state.repairs.implementation?.session;
+    if (!session) throw new Error("Missing repair fixture");
+    session.attempts = [{ status: "undelivered" }];
+  });
+  await refuseContinuation(
+    f,
+    pending,
+    /implementation-repair.*`retry-launch` needs an authorizationSource/,
+  );
+});
+
+test("pi-workflow: continuation binds to the handoff, carried head, and latest review in order", async () => {
+  const f = await fixture();
+  await f.review("planning");
+  await f.accept();
+  const fingerprint = (await f.read()).rounds.planning?.fingerprint;
+  const input = await continuationInput(f, "implementation");
+  await refuseContinuation(
+    f,
+    { ...input, expectedHead: fingerprint },
+    /head or artifact identity/,
+  );
+  await continuation(f.path, input);
+  await locked(f.path, (state) => {
+    if (!state.currentAuthorization || !fingerprint)
+      throw new Error("Missing planning authorization fixture");
+    state.currentAuthorization.expectedHead = fingerprint;
+  });
+  await continuation(
+    f.path,
+    await continuationInput(f, "implementation", heads.first),
+  );
+  await continuation(
+    f.path,
+    await continuationInput(f, "implementation", heads.first),
+  );
+  await findingRound(f);
+  await f.repair("implementation", heads.second);
+  await f.review("implementation");
+  const newer = await continuationInput(f, "implementation");
+  await refuseContinuation(
+    f,
+    { ...newer, expectedHead: heads.first },
+    /head or artifact identity/,
+  );
+  await continuation(f.path, newer);
+  await continuation(
+    f.path,
+    await continuationInput(f, "implementation", heads.second),
+  );
+  assert.equal(actionOf(nextStep(await f.read())), "review");
+  await findingRound(f);
+  await f.repair("implementation", heads.second);
+  assert.match(gateOf(await f.step()), /reported no new head/);
+  await continuation(f.path, await continuationInput(f, "implementation"));
+  await f.review("implementation");
+  assert.equal((await f.read()).rounds.implementation?.head, heads.second);
+});
+
+test("GREEN pi-workflow: hosted-only continuation preserves an unreviewed local repair", async () => {
+  const f = await fixture();
+  await f.review("planning");
+  await f.accept();
+  await findingRound(f);
+  await f.repair("implementation", heads.second);
+  const before = await f.read();
+  await transition(
+    f.path,
+    "continuation",
+    await continuationInput(f, "hosted"),
+  );
+  const after = await f.read();
+  assert.equal(
+    after.rounds.implementation?.fingerprint,
+    before.rounds.implementation?.fingerprint,
+  );
+  assert.deepEqual(after.repairs.implementation, before.repairs.implementation);
+  assert.deepEqual(
+    after.decisions.implementation,
+    before.decisions.implementation,
+  );
+  assert.equal(latestHead(after), heads.second);
+  assert.equal(actionOf(nextStep(after)), "review");
+  await f.review("implementation");
+  assert.equal((await f.read()).rounds.implementation?.head, heads.second);
+});
+
+async function hostedContinuationFixture(movedBase?: string) {
+  const f = await fixture();
+  await f.review("planning");
+  await f.accept();
+  await continuation(f.path, await continuationInput(f, "implementation"));
+  await f.review("implementation");
+  await transition(f.path, "publication", hostedReceipt);
+  await refuseContinuation(
+    f,
+    await continuationInput(f, "hosted"),
+    /hosted.*in flight.*tick/,
+  );
+  if (movedBase) {
+    await f.step(f.transport, hostedProbe(heads.first));
+    f.reportHead(heads.second);
+    await dispatchRepair(
+      f.path,
+      { ...repairInput(f, "hosted"), targetBase: movedBase },
+      f.transport,
+    );
+    await f.step();
+    await finishRepair(f, "hosted", heads.second);
+  } else {
+    await queueHostedFix(f, heads.first);
+    await f.repair("hosted", heads.second);
+  }
+  return f;
+}
+
+test("pi-workflow: an unrepublished hosted repair follows review, triage, repair, then publication", async () => {
+  const f = await hostedContinuationFixture();
+  for (const phase of ["planning", "implementation", "hosted"] as const)
+    await refuseContinuation(
+      f,
+      await continuationInput(f, phase),
+      /not republished; run `review`/,
+    );
+  await dispatchFixtureReview(
+    f.path,
+    { phase: "implementation", artifactPath: f.artifactPath },
+    f.transport,
+  );
+  await f.step(withReviewOutcome(f.transport, "diff-review", regression));
+  await refuseContinuation(
+    f,
+    await continuationInput(f, "hosted"),
+    /not republished; run `triage`/,
+  );
+  await transition(f.path, "triage", fixRegression);
+  await refuseContinuation(
+    f,
+    await continuationInput(f, "hosted"),
+    /not republished; run `repair`/,
+  );
+  await f.repair("implementation", heads.repaired);
+  await f.review("implementation");
+  await refuseContinuation(
+    f,
+    await continuationInput(f, "hosted"),
+    /not republished; run `publication`/,
+  );
+  await transition(f.path, "publication", {
+    ...hostedReceipt,
+    head: heads.repaired,
+  });
+  await f.step(f.transport, hostedProbe(heads.repaired));
+  await continuation(f.path, await continuationInput(f, "hosted"));
+  assert.equal((await f.read()).publication?.head, heads.repaired);
+});
+
+test("pi-workflow: a bounded hosted repair keeps its head, artifact and reconciled base across implementation resets", async () => {
+  const movedBase = "c".repeat(40);
+  const f = await hostedContinuationFixture(movedBase);
+  await findingRound(f);
+  await f.repair("implementation", heads.repaired);
+  await findingRound(f);
+  await f.repair("implementation", heads.other);
+  await findingRound(f);
+  assert.match(gateOf(await f.step()), /implementation review bound/);
+  await refuseContinuation(
+    f,
+    await continuationInput(f, "hosted"),
+    /implementation-scoped `continuation`/,
+  );
+  await continuation(f.path, await continuationInput(f, "implementation"));
+  const carried = {
+    ...(await continuationInput(f, "implementation", heads.other)),
+    artifactUrl: hostedReceipt.artifactUrl,
+  };
+  await refuseContinuation(
+    f,
+    { ...carried, expectedHead: heads.first },
+    /head or artifact identity/,
+  );
+  await continuation(f.path, carried);
+  const receipt = {
+    ...hostedReceipt,
+    head: heads.other,
+    targetBase: movedBase,
+  };
+  await assert.rejects(transition(f.path, "publication", receipt));
+  await f.review("implementation");
+  assert.equal((await f.read()).rounds.implementation?.head, heads.other);
+  const before = await readFile(f.path, "utf8");
+  await assert.rejects(
+    transition(f.path, "publication", {
+      ...receipt,
+      artifactUrl: "https://github.com/owner/repo/pull/2",
+    }),
+    /artifact differs/,
+  );
+  await assert.rejects(
+    transition(f.path, "publication", { ...receipt, targetBase }),
+    /reconciled base/,
+  );
+  assert.equal(await readFile(f.path, "utf8"), before);
+  await transition(f.path, "publication", receipt);
+  assert.equal((await f.read()).publication?.targetBase, movedBase);
+});
+
+async function proveHostedBatchRestart(exhausted: boolean) {
+  const f = await hostedContinuationFixture();
+  await f.review("implementation");
+  await transition(f.path, "publication", {
+    ...hostedReceipt,
+    head: heads.second,
+  });
+  let published = heads.second;
+  if (exhausted) {
+    for (const head of [heads.repaired, heads.other]) {
+      await queueHostedFix(f, published);
+      await f.repair("hosted", head);
+      await f.review("implementation");
+      await transition(f.path, "publication", { ...hostedReceipt, head });
+      published = head;
+    }
+  }
+  await queueHostedFix(f, published);
+  if (exhausted) assert.match(gateOf(await f.step()), /hosted review bound/);
+  else {
+    await f.repair("hosted", published);
+    assert.match(gateOf(await f.step()), /reported no new head/);
+  }
+  const before = await f.read();
+  assert.ok(before.rounds.implementation?.cycle);
+  await continuation(f.path, await continuationInput(f, "hosted"));
+  const reset = await f.read();
+  assert.equal(hostedBatch(reset), 1);
+  assert.equal(reset.rounds.implementation?.cycle, 0);
+  assert.deepEqual(
+    reset.decisions.implementation,
+    before.decisions.implementation,
+  );
+  assert.deepEqual(reset.history?.at(-1)?.priorRounds, before.priorRounds);
+  assert.equal(actionOf(nextStep(reset)), "triage");
+  const again = await continuationInput(f, "hosted", published);
+  await refuseContinuation(
+    f,
+    { ...again, expectedHead: heads.first },
+    /head or artifact identity/,
+  );
+  await continuation(f.path, again);
+  await transition(f.path, "triage", {
+    phase: "hosted",
+    decisions: [
+      {
+        id: "hosted:missing",
+        action: "fix",
+        reason: "Recover missing hosted evidence on the repaired head.",
+      },
+    ],
+  });
+  const repaired = heads.first;
+  await f.repair("hosted", repaired);
+  assert.equal(latestHead(await f.read()), repaired);
+  assert.equal(actionOf(nextStep(await f.read())), "review");
+  await f.review("implementation");
+  assert.equal(roundCount(await f.read(), "implementation"), 1);
+}
+for (const exhausted of [false, true])
+  test(`pi-workflow: hosted reset restarts at batch one after ${exhausted ? "exhaustion" : "a no-new-head repair"}`, () =>
+    proveHostedBatchRestart(exhausted));
 
 test("GREEN pi-workflow: every repaired head gets a fresh implementation round until one is clean", async () => {
   const f = await fixture();

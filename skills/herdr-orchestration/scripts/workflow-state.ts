@@ -820,8 +820,11 @@ export const gates = {
     "The hosted gate requires user input; resolve it through Finish or record an exact `waiver` for `finish` of `hosted:awaiting-user` on the current head",
 };
 // Ambiguous, undelivered, and conflicted workers name their recovery before any phase step.
-function deliveryStep(state: Workflow): Step | undefined {
-  for (const { name, kind, worker } of workers(state)) {
+function deliveryStep(
+  state: Workflow,
+  entries = workers(state),
+): Step | undefined {
+  for (const { name, kind, worker } of entries) {
     const can = capabilities[kind];
     if (worker.status === "conflict")
       return {
@@ -1578,8 +1581,142 @@ export function receipt(
     evidence: input.evidence,
   };
 }
-export async function transition(path: string, action: string, input: Input) {
-  return locked(path, (state) => {
+export type SlotVerification =
+  | {
+      kind: "adoptable";
+      agentId: string;
+      report: ImplementerReport;
+      quiet: boolean;
+    }
+  | { kind: "none" }
+  | { kind: "unobservable"; reason: string };
+type SlotVerifier = (
+  state: Workflow,
+  entry: Worker,
+  attempts: (Review & { agentId: string })[],
+) => Promise<SlotVerification>;
+
+function archivedPublication(state: Workflow) {
+  return state.orchestration === "planner-v2"
+    ? state.history?.findLast((batch) => batch.publication)
+    : undefined;
+}
+
+async function requireContinuationSafe(
+  state: Workflow,
+  phases: Input["allowedPhases"],
+  verify: SlotVerifier | undefined,
+) {
+  const inProgress = blockingInFlight(state);
+  requireThat(
+    !inProgress.length,
+    `Continuation cannot reset while ${inProgress.join(", ")} is in flight; run \`tick\``,
+  );
+  const implementers = workers(state).filter(
+    ({ kind }) => kind === "implementer",
+  );
+  const delivery = deliveryStep(state, implementers);
+  if (delivery?.result === "awaiting-user") throw new Error(delivery.gate);
+  if (delivery?.result === "changed")
+    throw new Error(`Run \`${delivery.next.action}\`: ${delivery.next.detail}`);
+
+  for (const phase of ["implementation", "hosted"] as const) {
+    const repair = state.repairs[phase];
+    requireThat(
+      repair?.status !== "started" || repair.session?.status !== "complete",
+      `Consume the ${phase} repair report at ${repair?.session?.report?.head} through \`repair\` with stage \`complete\``,
+    );
+  }
+  const planning = Array.isArray(phases) && phases.includes("planning");
+  const implementation =
+    Array.isArray(phases) && phases.includes("implementation");
+  for (const entry of implementers) {
+    const { name, worker } = entry;
+    const resets =
+      name === "handoff"
+        ? planning
+        : name === "implementation-repair"
+          ? planning || implementation
+          : true;
+    if (!resets) continue;
+    const failed = worker.status === "failed";
+    const attempts = (worker.attempts ?? []).filter(
+      (attempt) =>
+        failed || ["undelivered", "superseded"].includes(attempt.status),
+    );
+    if (failed) attempts.push(worker);
+    const identified = attempts.filter(
+      (attempt): attempt is Review & { agentId: string } =>
+        nonempty(attempt.agentId),
+    );
+    if (!identified.length) continue;
+    requireThat(
+      verify,
+      `Cannot verify ${name} attempts; run \`tick\` and use the runner's continuation entrypoint`,
+    );
+    const outcome = await verify(state, entry, identified);
+    if (outcome.kind === "adoptable") {
+      const {
+        agentId,
+        report: { branch, head },
+      } = outcome;
+      throw new Error(
+        `Run \`adopt\` for ${name} session ${agentId} at ${branch}@${head} before continuing`,
+      );
+    }
+    if (outcome.kind === "unobservable")
+      throw new Error(
+        `Cannot verify ${name} attempts; run \`tick\`: ${outcome.reason}`,
+      );
+  }
+  const hosted = state.repairs.hosted;
+  if (
+    hosted?.status === "complete" &&
+    hosted.head &&
+    hosted.head !== state.publication?.head
+  ) {
+    const step = nextStep(state);
+    if (step.result === "changed")
+      throw new Error(
+        `Hosted repair head ${hosted.head} is not republished; run \`${step.next.action}\`: ${step.next.detail}`,
+      );
+    requireThat(
+      implementation,
+      `Hosted repair head ${hosted.head} is not republished; use an implementation-scoped \`continuation\``,
+    );
+  }
+  requireThat(
+    !planning || state.handoff?.status !== "complete",
+    "Continuation keeps the completed handoff; run a `continuation` without planning, or start a new workflow with a new accepted plan to replan",
+  );
+}
+
+function continuationHead(state: Workflow) {
+  const fingerprint = state.rounds.planning?.fingerprint;
+  const authorization = state.currentAuthorization;
+  const carried =
+    authorization &&
+    !authorization.allowedPhases.includes("planning") &&
+    state.history?.at(-1)?.handoff?.status === "complete" &&
+    authorization.expectedHead !== fingerprint
+      ? authorization.expectedHead
+      : undefined;
+  return (
+    latestHead(state) ??
+    carried ??
+    (state.handoff?.status === "complete"
+      ? state.handoff.report?.head
+      : fingerprint)
+  );
+}
+
+export async function transition(
+  path: string,
+  action: string,
+  input: Input,
+  verify?: SlotVerifier,
+) {
+  return locked(path, async (state) => {
     requireCurrentReviewMode(state);
     if (action !== "continuation")
       requireThat(!state.finished, "Workflow already finished");
@@ -1606,6 +1743,7 @@ export async function transition(path: string, action: string, input: Input) {
           JSON.stringify(state.currentAuthorization?.allowedPhases)
       )
         return state;
+      await requireContinuationSafe(state, input.allowedPhases, verify);
       requireThat(
         nonempty(input.batchId) &&
           input.batchId !== state.batchId &&
@@ -1620,18 +1758,19 @@ export async function transition(path: string, action: string, input: Input) {
           nonempty(input.expectedHead),
         "Continuation requires explicit bounded authorization and expected head",
       );
-      // Before any implementation head, a planning-bound batch binds the current planning fingerprint.
       const currentHead =
         state.orchestration === "planner-v2"
-          ? (latestHead(state) ?? state.rounds.planning?.fingerprint)
+          ? continuationHead(state)
           : (state.repairs.hosted?.head ??
             state.repairs.implementation?.head ??
             state.publication?.head ??
             state.rounds.implementation?.head);
+      const previousPublication =
+        state.publication ?? archivedPublication(state)?.publication;
       requireThat(
         input.expectedHead === currentHead &&
-          (!state.publication ||
-            input.artifactUrl === state.publication.artifactUrl),
+          (!previousPublication ||
+            input.artifactUrl === previousPublication.artifactUrl),
         "Bookkeeping mismatch: continuation head or artifact identity differs from recorded state",
       );
       state.history ??= [];
@@ -1666,18 +1805,29 @@ export async function transition(path: string, action: string, input: Input) {
         expectedHead: input.expectedHead,
         ...(input.artifactUrl ? { artifactUrl: input.artifactUrl } : {}),
       };
-      if (input.allowedPhases.includes("planning")) {
+      const planning = input.allowedPhases.includes("planning");
+      const implementation =
+        planning || input.allowedPhases.includes("implementation");
+      if (planning) {
         state.rounds = {};
         delete state.priorRounds;
         delete state.handoff;
-      } else if (input.allowedPhases.includes("implementation")) {
+      } else if (implementation) {
         delete state.rounds.implementation;
         delete state.priorRounds?.implementation;
-        delete state.priorRounds?.hosted;
-      } else delete state.priorRounds?.hosted;
-      // A batch that does not reopen planning keeps the settled planning verdict.
+      } else {
+        // A hosted reset restarts batch numbering without losing the verdict for the published head.
+        if (state.rounds.implementation) state.rounds.implementation.cycle = 0;
+        if (state.priorRounds?.implementation)
+          state.priorRounds.implementation =
+            state.priorRounds.implementation.filter(
+              ({ round }) => !round.cycle,
+            );
+      }
+      delete state.priorRounds?.hosted;
       const reopened = (phase: Phase | "hosted") =>
-        input.allowedPhases?.includes("planning") || phase !== "planning";
+        phase === "hosted" ||
+        (phase === "planning" ? planning : implementation);
       state.decisions = Object.fromEntries(
         Object.entries(state.decisions).filter(
           ([phase]) => !reopened(phase as Phase),
@@ -1689,12 +1839,11 @@ export async function transition(path: string, action: string, input: Input) {
         ),
       );
       state.waivers = state.waivers.filter((waiver) => !reopened(waiver.phase));
-      state.repairs = {};
-      if (
-        input.allowedPhases.includes("planning") ||
-        input.allowedPhases.includes("implementation")
-      )
+      delete state.repairs.hosted;
+      if (implementation) {
+        delete state.repairs.implementation;
         delete state.publication;
+      }
       delete state.hosted;
       delete state.hostedMonitor;
       delete state.finished;
@@ -1812,11 +1961,6 @@ export async function transition(path: string, action: string, input: Input) {
         input.phase === "implementation" || input.phase === "hosted",
         "Invalid repair phase",
       );
-      requireThat(
-        !state.currentAuthorization ||
-          state.currentAuthorization.allowedPhases.includes(input.phase),
-        `Active continuation does not authorize ${input.phase} repair`,
-      );
       const phase = input.phase as "implementation" | "hosted";
       const decisions = settled(
         state,
@@ -1868,9 +2012,20 @@ export async function transition(path: string, action: string, input: Input) {
           /^[a-f0-9]{40,64}$/.test(input.targetBase),
         "Publication requires the exact target-base SHA",
       );
+      // A continuation reopens local review, not the identity of the Ready artifact.
+      const archived = state.publication
+        ? undefined
+        : archivedPublication(state);
+      const previousPublication = state.publication ?? archived?.publication;
+      const archivedRepair = archived?.repairs.hosted;
+      const reconciledBase =
+        state.repairs.hosted?.targetBase ??
+        (archivedRepair?.status === "complete" &&
+        archivedRepair.head !== archived?.publication?.head
+          ? archivedRepair.targetBase
+          : undefined);
       requireThat(
-        !state.repairs.hosted?.targetBase ||
-          input.targetBase === state.repairs.hosted.targetBase,
+        !reconciledBase || input.targetBase === reconciledBase,
         "Republication target base differs from the reconciled base",
       );
       const policy = validatedPolicy(state.deliveryPolicy);
@@ -1891,12 +2046,13 @@ export async function transition(path: string, action: string, input: Input) {
               state.rounds.implementation?.head)),
         "Publication head differs from the head with a clean review verdict",
       );
-      if (republication && state.publication) {
+      if (previousPublication)
         requireThat(
-          observed.artifactUrl === state.publication.artifactUrl &&
-            observed.reviewer === state.publication.reviewer,
+          observed.artifactUrl === previousPublication.artifactUrl &&
+            observed.reviewer === previousPublication.reviewer,
           "Republication artifact differs from publication",
         );
+      if (republication && state.publication) {
         state.priorRounds ??= {};
         state.priorRounds.hosted ??= [];
         state.priorRounds.hosted.push({

@@ -2019,6 +2019,53 @@ test("RED skill-rule-evals: a session handoff cannot prescribe the receiver's de
   assert.doesNotMatch(session, /workflow\.ts|scripts\//);
 });
 
+test("skill-rule-evals: continuation instructions preserve evidence and phase authority", () => {
+  const contract = read("skills/herdr-orchestration/references/workflow.md");
+  assert.match(
+    contract,
+    /scope selects what is reset, not which phase may run next/,
+  );
+  const ordered = [
+    /Blocking work.*`tick`/,
+    /Implementer delivery[\s\S]*?`retry-launch`/,
+    /Unconsumed work[\s\S]*?`repair`[\s\S]*?`adopt`[\s\S]*?`tick`[\s\S]*?not republished/,
+    /Completed handoff[\s\S]*?new accepted plan/,
+  ];
+  let after = contract.slice(contract.indexOf("Every `awaiting-user` result"));
+  for (const pattern of ordered) {
+    const match = after.match(pattern);
+    assert.ok(
+      match?.index !== undefined,
+      `Missing ordered continuation refusal: ${pattern}`,
+    );
+    after = after.slice(match.index + match[0].length);
+  }
+  assert.match(
+    contract.replace(/\s+/g, " "),
+    /Under the state lock, the runner checks earlier attempts before recommending `adopt` and reads receipt after observing terminal end or absence\./,
+  );
+  assert.match(
+    contract.replace(/\s+/g, " "),
+    /Late receipt by an undelivered attempt needs `tick` even without a report\. An ended, adjudicated report does not block\. `adoptable`.*?`unobservable`.*?`none`/,
+  );
+  assert.match(
+    contract.replace(/\s+/g, " "),
+    /Before discarding a repair slot, the runner checks unresolved earlier attempts even after the replacement report is consumed\. It also checks that adjudicated attempts have ended or are confirmed absent; a quiet live attempt blocks reset\./,
+  );
+  assert.match(
+    contract.replace(/\s+/g, " "),
+    /confirmed absent by `hc get` returning structured `not_found`\. Absent terminals do not count toward adoption, even if their session logs remain\./,
+  );
+  assert.match(
+    contract.replace(/\s+/g, " "),
+    /Republication must use the same Ready artifact and the reconciled target-base SHA, if one was recorded/,
+  );
+  assert.match(
+    contract,
+    /latest implementation head[\s\S]*?carried head[\s\S]*?handoff report\s+head[\s\S]*?planning fingerprint/,
+  );
+});
+
 test("GREEN skill-rule-evals: session handoff, worker handoff, and orchestration each have one owner", () => {
   const handoffRules = read("rules/handoff-and-resume.md");
   const session = read("skills/session-handoff/SKILL.md");
