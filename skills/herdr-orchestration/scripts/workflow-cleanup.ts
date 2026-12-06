@@ -17,7 +17,7 @@ import {
   sep,
 } from "node:path";
 import { labelledTerminals, stopWatcher, wakeRequestFile } from "./watch.ts";
-import { git, herdr, readWorktree } from "./workflow-io.ts";
+import { git, herdr, readWorktree, terminalNotFound } from "./workflow-io.ts";
 import {
   type CleanupReceipt,
   type CleanupTarget,
@@ -217,7 +217,7 @@ async function removeTerminals(
   );
   // A terminal started with --rm is removed as it dies, so its kill or rm reports not_found.
   const gone = (error: { stdout?: unknown }) => {
-    if (!/not_found/.test(`${error?.stdout ?? ""} ${error}`)) throw error;
+    if (!terminalNotFound(error)) throw error;
   };
   const removed: string[] = [];
   const progress = (remaining: string[]) => {

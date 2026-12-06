@@ -59,21 +59,38 @@ export const readProbe: Transport = async (args, timeout) =>
 export const digest = (text: string) =>
   createHash("sha256").update(text).digest("hex");
 
-// Observation calls retry transient transport errors; non-repeatable calls never come through here.
-export async function observe(
-  transport: Transport,
-  args: string[],
-  timeout: number,
-) {
+export function terminalNotFound(error: unknown) {
+  if (
+    !error ||
+    typeof error !== "object" ||
+    !("stdout" in error) ||
+    typeof error.stdout !== "string"
+  )
+    return false;
+  try {
+    return JSON.parse(error.stdout)?.error?.kind === "not_found";
+  } catch {
+    return false;
+  }
+}
+
+// Observation calls retry transient errors; non-repeatable calls never come through here.
+export async function retryObservation<T>(read: () => Promise<T>) {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await transport(args, timeout);
+      return await read();
     } catch (error) {
       if (attempt >= 3) throw error;
       await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
     }
   }
 }
+export const observe = (
+  transport: Transport,
+  args: string[],
+  timeout: number,
+) => retryObservation(() => transport(args, timeout));
+
 export async function hcVersion(transport: Transport) {
   return (await observe(transport, ["-V"], 30_000)).trim();
 }
@@ -150,20 +167,22 @@ type SessionEntry = {
 };
 // An unparseable trailing line is a partial or cut-short write and is ignored; earlier damage fails closed.
 async function sessionEntries(path: string | undefined, transport: Transport) {
-  if (!path) return [];
+  const entries: SessionEntry[] = [];
+  if (!path) return { entries, droppedTail: false };
   const lines = (await observe(transport, [sessionCommand, path], 30_000))
     .split("\n")
     .filter((line) => line.trim());
-  return lines.flatMap((line, index): SessionEntry[] => {
+  for (const [index, line] of lines.entries()) {
     try {
-      return [JSON.parse(line)];
+      entries.push(JSON.parse(line));
     } catch (error) {
-      if (index === lines.length - 1) return [];
+      if (index === lines.length - 1) return { entries, droppedTail: true };
       throw new Error(
         `Session ${path} line ${index + 1} is unreadable: ${error}`,
       );
     }
-  });
+  }
+  return { entries, droppedTail: false };
 }
 function messageText(content: unknown) {
   if (typeof content === "string") return content;
@@ -181,20 +200,34 @@ const messagesOf = (entries: SessionEntry[], role: string) =>
   );
 const messages = (entries: SessionEntry[], role: string) =>
   messagesOf(entries, role).map((message) => messageText(message.content));
-// The last assistant message in the worker's session JSONL; empty until one is written. A turn that ended in a provider error throws.
+export async function readReply(
+  session: string | undefined,
+  transport: Transport,
+) {
+  const { entries, droppedTail } = await sessionEntries(session, transport);
+  const last = entries.findLast(
+    (entry) => entry.type === "message" && entry.message?.role === "assistant",
+  );
+  const message = last?.message;
+  const providerError =
+    message?.stopReason === "error" || nonempty(message?.errorMessage)
+      ? `Worker turn ended in error: ${message?.errorMessage ?? "no message"}`
+      : undefined;
+  return {
+    text: messageText(message?.content),
+    droppedTail,
+    lastEntry: !!last && last === entries.at(-1),
+    providerError,
+  };
+}
+// Compatibility reader: empty until an assistant reply is written, or throws on a provider error.
 export async function lastReply(
   session: string | undefined,
   transport: Transport,
 ) {
-  const last = messagesOf(
-    await sessionEntries(session, transport),
-    "assistant",
-  ).at(-1);
-  if (last?.stopReason === "error" || nonempty(last?.errorMessage))
-    throw new Error(
-      `Worker turn ended in error: ${last?.errorMessage ?? "no message"}`,
-    );
-  return last ? messageText(last.content) : "";
+  const reply = await readReply(session, transport);
+  if (reply.providerError) throw new Error(reply.providerError);
+  return reply.text;
 }
 // Whether a user message in the session carries the assignment digest.
 export async function receivedAssignment(
@@ -202,8 +235,9 @@ export async function receivedAssignment(
   assignmentDigest: string,
   transport: Transport,
 ) {
-  return messages(await sessionEntries(session, transport), "user").some(
-    (text) => text.includes(assignmentDigest),
+  const { entries } = await sessionEntries(session, transport);
+  return messages(entries, "user").some((text) =>
+    text.includes(assignmentDigest),
   );
 }
 const runner = fileURLToPath(new URL("./workflow.ts", import.meta.url));

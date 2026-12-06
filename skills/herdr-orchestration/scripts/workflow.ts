@@ -13,8 +13,11 @@ import {
   lifecycle,
   observe,
   readProbe,
+  readReply,
   readWorktree,
   receivedAssignment,
+  retryObservation,
+  terminalNotFound,
   type WorktreeReader,
 } from "./workflow-io.ts";
 import {
@@ -54,6 +57,7 @@ import {
   type Review,
   type RiskFlag,
   type Role,
+  type SlotVerification,
   receipt,
   requireHerdrTransport,
   requireNoConflict,
@@ -435,11 +439,6 @@ export async function dispatchReview(
     requireThat(
       phase === "planning" || state.handoff?.status === "complete",
       "Implementation review requires a completed implementation handoff",
-    );
-    requireThat(
-      !state.currentAuthorization ||
-        state.currentAuthorization.allowedPhases.includes(phase),
-      `Active continuation does not authorize ${phase} review`,
     );
     const current = state.rounds[phase];
     if (current) {
@@ -1384,6 +1383,139 @@ const sameTree = (a: WorktreeState | undefined, b: WorktreeState) =>
   a.head === b.head &&
   JSON.stringify(a.uncommitted) === JSON.stringify(b.uncommitted);
 
+// Observes one attempt; only a conclusively ended attempt without an adoptable report is safe to forget.
+async function verifyImplementerAttempt(
+  state: Workflow,
+  name: string,
+  attempt: Review,
+  agentId: string,
+  transport: Transport,
+  worktree: WorktreeReader,
+  expected?: { branch: string; head: string },
+): Promise<SlotVerification> {
+  const unobservable = (error: unknown): SlotVerification => ({
+    kind: "unobservable",
+    reason: error instanceof Error ? error.message : String(error),
+  });
+  let actual: Inspection | undefined;
+  try {
+    actual = await inspectTerminal(agentId, transport);
+  } catch (error) {
+    if (expected || !terminalNotFound(error)) return unobservable(error);
+  }
+  if (actual && actual.id !== agentId)
+    return unobservable(
+      `Terminal address ${actual.id} differs from the recorded address ${agentId}`,
+    );
+  // Inspect first: a terminal can receive its assignment just before it exits.
+  try {
+    if (!expected && (await receivedAfterNonDelivery(attempt, transport)))
+      return unobservable(
+        "received its assignment; settle the delivery conflict before resetting",
+      );
+  } catch (error) {
+    return unobservable(error);
+  }
+  if (!actual) return { kind: "none" };
+  if (!expected && !["live", "finished", "exited"].includes(actual.state))
+    return unobservable(`Unrecognized terminal state: ${actual.state}`);
+  const activity = lifecycle(actual);
+  if (!expected && attempt.status === "superseded" && activity === "ended")
+    return { kind: "none" };
+  let launchError: unknown;
+  try {
+    requireTerminal(state, "implementer", attempt, actual);
+    requireThat(
+      activity === "quiet" || activity === "ended",
+      "The session is not quiet; adopt waits for it",
+    );
+  } catch (error) {
+    if (expected || activity !== "ended") return unobservable(error);
+    launchError = error;
+  }
+  let reply: Awaited<ReturnType<typeof readReply>>;
+  try {
+    reply = await readReply(attempt.session, transport);
+  } catch (error) {
+    return unobservable(error);
+  }
+  let observation: Promise<WorktreeState> | undefined;
+  const readTree: WorktreeReader = (cwd) => (observation ??= worktree(cwd));
+  try {
+    if (launchError) throw launchError;
+    if (reply.providerError) throw new Error(reply.providerError);
+    requireThat(nonempty(reply.text), "The session has no reply yet");
+    const report = await verifiedReport(reply.text, state.cwd, readTree);
+    if (expected)
+      requireThat(
+        report.branch === expected.branch && report.head === expected.head,
+        `Session report ${report.branch}@${report.head} differs from the expected ${expected.branch}@${expected.head}`,
+      );
+    const reviewed =
+      name === "implementation-repair"
+        ? state.rounds.implementation?.head
+        : name === "hosted-repair"
+          ? state.publication?.head
+          : undefined;
+    requireThat(
+      report.head !== reviewed,
+      "A repair report must name a head that differs from the reviewed head",
+    );
+    return { kind: "adoptable", agentId, report, quiet: activity === "quiet" };
+  } catch (error) {
+    if (expected) return unobservable(error);
+    if (activity === "ended") {
+      try {
+        await readTree(state.cwd);
+      } catch (readError) {
+        return unobservable(readError);
+      }
+      return { kind: "none" };
+    }
+    const marker = envelopeContracts.report.marker;
+    const partial =
+      reply.droppedTail ||
+      !reply.lastEntry ||
+      reply.text.lastIndexOf(`${marker}_BEGIN`) >
+        reply.text.lastIndexOf(`${marker}_END`);
+    return unobservable(
+      `${error instanceof Error ? error.message : String(error)}; reply ${partial ? "incomplete or pending" : "complete"}, but the terminal must end before the slot can clear`,
+    );
+  }
+}
+
+export function continuation(
+  path: string,
+  input: Parameters<typeof transition>[2],
+  transport: Transport = herdr,
+  worktree: WorktreeReader = readWorktree,
+) {
+  return transition(
+    path,
+    "continuation",
+    input,
+    async (state, { name, worker }, attempts) => {
+      for (const attempt of attempts) {
+        const outcome = await verifyImplementerAttempt(
+          state,
+          name,
+          attempt,
+          attempt.agentId,
+          transport,
+          (cwd) => retryObservation(() => worktree(cwd)),
+        );
+        if (outcome.kind === "none") continue;
+        if (attempt === worker) return outcome;
+        return {
+          kind: "unobservable",
+          reason: `Superseded session ${attempt.agentId}: ${outcome.kind === "unobservable" ? outcome.reason : outcome.quiet ? "the terminal must end before the slot can clear" : "reported the worktree head without confirmed assignment receipt"}`,
+        };
+      }
+      return { kind: "none" };
+    },
+  );
+}
+
 // Records a completion for an implementer session that produced a valid report after the runner lost track of it.
 export async function adopt(
   path: string,
@@ -1442,30 +1574,22 @@ export async function adopt(
       nonempty(input.authorizationSource),
     "Both conflicted sessions reported the worktree head; adopt needs an authorizationSource naming the user's choice",
   );
-  const actual = await inspectTerminal(input.agentId, transport);
-  requireTerminal(state, "implementer", attempt, actual);
-  // An ended terminal can write nothing further, so its recorded reply is as final as an idle one's.
-  requireThat(
-    ["quiet", "ended"].includes(lifecycle(actual)),
-    "The session is not quiet; adopt waits for it",
+  const verified = await verifyImplementerAttempt(
+    state,
+    input.worker,
+    attempt,
+    input.agentId,
+    transport,
+    worktree,
+    input,
   );
-  const reply = await lastReply(attempt.session, transport);
-  requireThat(nonempty(reply), "The session has no reply yet");
-  const report = await verifiedReport(reply, state.cwd, worktree);
   requireThat(
-    report.branch === input.branch && report.head === input.head,
-    `Session report ${report.branch}@${report.head} differs from the expected ${input.branch}@${input.head}`,
+    verified.kind === "adoptable",
+    verified.kind === "unobservable"
+      ? verified.reason
+      : "The session has no adoptable report",
   );
-  const reviewed =
-    input.worker === "implementation-repair"
-      ? state.rounds.implementation?.head
-      : input.worker === "hosted-repair"
-        ? state.publication?.head
-        : undefined;
-  requireThat(
-    report.head !== reviewed,
-    "A repair report must name a head that differs from the reviewed head",
-  );
+  const { report } = verified;
   const { adoptedState, superseded } = await locked(path, (current) => {
     const target = locate(current);
     requireThat(
@@ -1507,10 +1631,7 @@ export async function adopt(
     Object.assign(target, { status: "complete", report });
     return { adoptedState: current, superseded };
   });
-  if (
-    lifecycle(actual) === "quiet" &&
-    stoppable(adoptedState, input.agentId, callerId)
-  )
+  if (verified.quiet && stoppable(adoptedState, input.agentId, callerId))
     await stopQuietly(input.agentId, transport);
   for (const attempt of superseded) {
     const { agentId } = attempt;
@@ -1657,11 +1778,6 @@ export async function dispatchRepair(
   await locked(path, async (state) => {
     requireThat(!state.finished, "Workflow already finished");
     requireNoConflict(state);
-    requireThat(
-      !state.currentAuthorization ||
-        state.currentAuthorization.allowedPhases.includes(phase),
-      `Active continuation does not authorize ${phase} repair`,
-    );
     const requestedAction =
       phase === "implementation" ? "publication" : "finish";
     settled(state, phase, requestedAction);
@@ -2035,6 +2151,20 @@ async function settleDelivery(
     return `${name}: ${degraded ? degradedLine(kind) : "undelivered"}`;
   });
 }
+async function receivedAfterNonDelivery(attempt: Review, transport: Transport) {
+  return Boolean(
+    attempt.status === "undelivered" &&
+    attempt.agentId &&
+    attempt.sentAt &&
+    attempt.assignmentDigest &&
+    (await receivedAssignment(
+      attempt.session,
+      attempt.assignmentDigest,
+      transport,
+    )),
+  );
+}
+
 // A superseded attempt that later received its assignment conflicts with its replacement.
 async function watchSuperseded(
   path: string,
@@ -2044,18 +2174,9 @@ async function watchSuperseded(
 ) {
   for (const attempt of worker.attempts ?? []) {
     if (
-      attempt.status !== "undelivered" ||
-      !attempt.agentId ||
-      !attempt.sentAt ||
-      !attempt.assignmentDigest
+      !(await receivedAfterNonDelivery(attempt, transport).catch(() => false))
     )
       continue;
-    const received = await receivedAssignment(
-      attempt.session,
-      attempt.assignmentDigest,
-      transport,
-    ).catch(() => false);
-    if (!received) continue;
     return locked(path, (current) => {
       const target = locator(name)(current);
       const old = target.attempts?.find(
@@ -2083,27 +2204,29 @@ async function observeConflict(
     ...(worker.attempts ?? []).filter(
       (attempt) => attempt.status === "conflict",
     ),
-  ].filter((attempt) => nonempty(attempt.agentId));
-  try {
-    for (const { agentId } of sessions)
-      if (
-        !["quiet", "ended"].includes(
-          lifecycle(await inspectTerminal(agentId ?? "", transport)),
-        )
-      )
-        return undefined;
-  } catch (error) {
-    return `${name}: conflict inspect failed: ${String(error)}`;
+  ];
+  const observable: { agentId: string; session?: string }[] = [];
+  for (const { agentId, session } of sessions) {
+    if (!nonempty(agentId)) continue;
+    try {
+      const actual = await inspectTerminal(agentId, transport);
+      if (!["quiet", "ended"].includes(lifecycle(actual))) return undefined;
+      observable.push({ agentId, session });
+    } catch (error) {
+      // A missing row cannot keep running or supply an adoptable report.
+      if (!terminalNotFound(error))
+        return `${name}: conflict inspect failed: ${String(error)}`;
+    }
   }
   const reports: string[] = [];
-  for (const { agentId, session } of sessions)
+  for (const { agentId, session } of observable)
     try {
       await verifiedReport(
         await lastReply(session, transport),
         state.cwd,
         worktree,
       );
-      reports.push(agentId ?? "");
+      reports.push(agentId);
     } catch {
       /* A missing or mismatched report does not count toward the gate. */
     }
@@ -2260,6 +2383,8 @@ export async function main(
   else if (action === "adopt")
     await adopt(path, input, transport, readWorktree, caller.terminalId);
   else if (action === "retry-launch") await retryLaunch(path, input, transport);
+  else if (action === "continuation")
+    await continuation(path, input, transport);
   else if (action === "repair" && input.stage === "start")
     await dispatchRepair(path, input, transport);
   else await transition(path, action, input);

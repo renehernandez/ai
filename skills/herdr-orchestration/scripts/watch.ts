@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { withoutSessionEnvironment } from "./session-environment.ts";
-import { herdr, tickPrompt } from "./workflow-io.ts";
+import { herdr, terminalNotFound, tickPrompt } from "./workflow-io.ts";
 import {
   inFlight,
   locked,
@@ -185,12 +185,7 @@ export async function labelledTerminals(
       );
     } catch (error) {
       // A terminal removed between `ls` and `get` no longer exists.
-      if (
-        /not_found/.test(
-          `${(error as { stdout?: unknown }).stdout ?? ""} ${error}`,
-        )
-      )
-        continue;
+      if (terminalNotFound(error)) continue;
       throw error;
     }
     requireThat(
@@ -463,12 +458,7 @@ export function createWatcher(config: WatchConfig, deps: WatchDeps) {
           await deps.hc(["get", "--json", address], 30_000),
         );
       } catch (error) {
-        if (
-          /not_found/.test(
-            `${(error as { stdout?: unknown }).stdout ?? ""} ${error}`,
-          )
-        )
-          markChange();
+        if (terminalNotFound(error)) markChange();
         continue;
       }
       const status = terminal?.status?.state;
@@ -492,9 +482,7 @@ export function createWatcher(config: WatchConfig, deps: WatchDeps) {
         );
         fingerprint = `${terminal?.state}|${terminal?.status?.state}|${terminal?.turn}`;
       } catch (error) {
-        fingerprint = /not_found/.test(
-          `${(error as { stdout?: unknown }).stdout ?? ""} ${error}`,
-        )
+        fingerprint = terminalNotFound(error)
           ? "gone"
           : (polled.get(address) ?? "");
       }
