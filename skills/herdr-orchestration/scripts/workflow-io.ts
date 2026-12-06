@@ -1,11 +1,13 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { withoutSessionEnvironment } from "./session-environment.ts";
 import {
+  groupExists,
   isRecord,
   nonempty,
   ordersBlock,
@@ -49,13 +51,102 @@ export const herdrTransport =
           })
         ).stdout;
 export const herdr = herdrTransport();
-export const readProbe: Transport = async (args, timeout) =>
-  (
-    await execute(args[0], args.slice(1), {
-      timeout,
-      maxBuffer: 8 * 1024 * 1024,
-    })
-  ).stdout;
+export class UnsettledProbeError extends Error {
+  readonly groupId: number;
+
+  constructor(message: string, groupId: number) {
+    super(message);
+    this.groupId = groupId;
+  }
+}
+
+export const readProbe: Transport = async (args, timeout) => {
+  const child = spawn(args[0], args.slice(1), {
+    detached: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const { pid } = child;
+  const maxBuffer = 8 * 1024 * 1024;
+  let error: Error | undefined;
+  let exited = false;
+  let closed = false;
+  let killed = false;
+  const abort = (reason: Error) => {
+    error ??= reason;
+    if (exited || killed || pid === undefined) return;
+    killed = true;
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== "ESRCH")
+        error = new Error(`${reason.message}; group kill failed: ${cause}`);
+    }
+  };
+  const collect = (stream: typeof child.stdout) => {
+    const buffers: Buffer[] = [];
+    let size = 0;
+    stream.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > maxBuffer)
+        abort(new Error("Hosted probe output exceeded buffer limit"));
+      else buffers.push(chunk);
+    });
+    return () => Buffer.concat(buffers).toString("utf8");
+  };
+  const stdout = collect(child.stdout);
+  const stderr = collect(child.stderr);
+  child.once("close", () => {
+    closed = true;
+  });
+  const timer = setTimeout(
+    () => abort(new Error(`Hosted probe timed out after ${timeout}ms`)),
+    timeout,
+  );
+  try {
+    await new Promise<void>((resolve) => {
+      child.once("error", (cause) => {
+        error ??= cause;
+        resolve();
+      });
+      child.once("exit", (code, signal) => {
+        exited = true;
+        if (code !== 0)
+          error ??= new Error(`Hosted probe exited with ${signal ?? code}`);
+        resolve();
+      });
+    });
+    clearTimeout(timer);
+    if (pid !== undefined) {
+      const deadline = performance.now() + 2_000;
+      try {
+        while (groupExists(pid)) {
+          if (performance.now() >= deadline)
+            throw new Error("process group still exists after 2s");
+          await delay(20);
+        }
+      } catch (cause) {
+        throw new UnsettledProbeError(
+          `${error?.message ?? "Hosted probe exited"}; could not confirm settlement: ${cause}`,
+          pid,
+        );
+      }
+      // An escaped descendant may still hold a pipe even though the group is gone.
+      while (!closed && performance.now() < deadline) await delay(20);
+      if (!closed) error ??= new Error("Hosted probe pipes did not close");
+    }
+    if (error) {
+      const detail = stderr().trim();
+      throw new Error(`${error.message}${detail ? `; ${detail}` : ""}`, {
+        cause: error,
+      });
+    }
+    return stdout();
+  } finally {
+    clearTimeout(timer);
+    child.stdout.destroy();
+    child.stderr.destroy();
+  }
+};
 export const digest = (text: string) =>
   createHash("sha256").update(text).digest("hex");
 

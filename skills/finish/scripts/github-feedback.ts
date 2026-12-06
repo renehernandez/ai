@@ -29,8 +29,11 @@ export function github(
   if (!match) throw new Error("Expected GitHub PR URL");
   const [, owner, repo, number] = match;
   const endpoint = `repos/${owner}/${repo}`;
-  const api = (path: string) =>
-    object(JSON.parse(run("gh", ["api", "--hostname", url.hostname, path])));
+  const api = (path: string, first = false) => {
+    const output = run("gh", ["api", "--hostname", url.hostname, path]);
+    if (first) result.artifactRead = true;
+    return object(JSON.parse(output));
+  };
   const pages = (path: string): RecordValue[] => {
     const values = JSON.parse(
       run("gh", [
@@ -46,7 +49,7 @@ export function github(
       throw new Error("Missing GitHub pagination evidence");
     return values.flatMap(array);
   };
-  const pr = api(`${endpoint}/pulls/${number}`);
+  const pr = api(`${endpoint}/pulls/${number}`, true);
   assertArtifact(
     object(pr.head).sha,
     pr.draft,
@@ -256,7 +259,7 @@ export function assertArtifact(
   options: ProbeOptions,
   result: ProbeResult,
 ): void {
-  result.ready = draft === false;
+  result.ready = typeof draft === "boolean" ? !draft : null;
   if (head !== options.head || draft !== false || !open)
     throw new Error(
       "Artifact must remain open, Ready, and at the expected source head",

@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -24,42 +24,176 @@ export type ProbeResult = {
   head: string;
   artifactUrl: string;
   reviewer?: "genie" | "nitro";
-  ready: boolean;
+  ready: boolean | null;
   evidence: string;
   findings: RecordValue[];
+  artifactRead: boolean;
+  transient?: Transient;
 };
 
-const command: Command = (program, args, input) => {
-  const result = spawnSync(program, args, {
-    encoding: "utf8",
-    input,
-    timeout: 60_000,
-    maxBuffer: 32 * 1024 * 1024,
-  });
-  // gh pr checks deliberately uses nonzero exit codes for pending/failed CI.
-  const checks = program === "gh" && args[0] === "pr" && args[1] === "checks";
-  if (
-    result.error ||
-    (result.status !== 0 && !(checks && [1, 8].includes(result.status ?? -1)))
+type Transient = {
+  kind:
+    | "read-failed"
+    | "rate-limited"
+    | "pipeline-missing"
+    | "pipeline-changed";
+  retryAt?: string;
+};
+class ProbeError extends Error {
+  readonly transient?: Transient;
+
+  constructor(message: string, transient?: Transient) {
+    super(message);
+    this.transient = transient;
+  }
+}
+export class ReadFailure extends ProbeError {
+  readonly code: string | undefined;
+  readonly exitStatus: number | null;
+  readonly httpStatus: number | undefined;
+
+  constructor(
+    message: string,
+    transient: Transient | undefined,
+    code: string | undefined,
+    exitStatus: number | null,
+    httpStatus: number | undefined,
   ) {
-    throw new Error(
-      `Read-only command failed: ${program} ${args.slice(0, 2).join(" ")}; ${result.error?.message ?? result.stderr}`,
+    super(message, transient);
+    this.code = code;
+    this.exitStatus = exitStatus;
+    this.httpStatus = httpStatus;
+  }
+}
+
+type CommandResult = Pick<
+  SpawnSyncReturns<string>,
+  "error" | "status" | "signal" | "stdout" | "stderr"
+>;
+// Leave room for the runner's 60-second safety buffer within the Date range.
+const maxRetryAtMs = 8.64e15 - 60_000;
+
+function resetTime(output: string, now: number) {
+  const deadlines = Array.from(
+    output.matchAll(
+      /^(RateLimit-ResetTime|RateLimit-Reset|Retry-After):[ \t]*([^\r\n]+)/gim,
+    ),
+    ([, header, value]) => {
+      const text = value.trim();
+      if (!/^\d+$/.test(text))
+        return /\d{1,2}:\d{2}:\d{2}/.test(text) ? Date.parse(text) : NaN;
+      const seconds = Number(text) * 1000;
+      return header.toLowerCase() === "retry-after" ? now + seconds : seconds;
+    },
+  ).filter(
+    (time) => Number.isFinite(new Date(time).getTime()) && time <= maxRetryAtMs,
+  );
+  return deadlines.length
+    ? new Date(Math.max(...deadlines)).toISOString()
+    : undefined;
+}
+
+export function classifyRead(
+  program: string,
+  args: string[],
+  result: CommandResult,
+  now: number,
+): string | ReadFailure {
+  const code = (result.error as NodeJS.ErrnoException | undefined)?.code;
+  const provider = program === "gh" || program === "glab";
+  const fail = (transient?: Transient, httpStatus?: number) =>
+    new ReadFailure(
+      `Read-only command failed: ${program} ${args.slice(0, 2).join(" ")}; ${result.error?.message || result.stderr?.trim() || result.signal || `exit ${result.status}`}`,
+      transient,
+      code,
+      result.status,
+      httpStatus,
+    );
+  const readFailed = { kind: "read-failed" } as const;
+  if (result.error || result.signal) {
+    if (code === "ETIMEDOUT" || result.signal) return fail(readFailed);
+    return fail(
+      provider && !["ENOENT", "EACCES", "EPERM", "ENOEXEC"].includes(code ?? "")
+        ? readFailed
+        : undefined,
     );
   }
-  return result.stdout;
-};
+  if (result.status === 0) return result.stdout;
+  if (!provider) return fail();
+  const marker =
+    /\(HTTP (\d{3})\)/.exec(result.stderr) ??
+    (program === "glab" ? /^glab: HTTP (\d{3})\b/m.exec(result.stderr) : null);
+  const http = marker ? Number(marker[1]) : undefined;
+  if (http === 429) {
+    // Only reads that print headers (currently paged GitLab reads) can supply
+    // a reset time. Other reads use the runner's 15/30/60-minute fallback.
+    const retryAt = resetTime(`${result.stdout}\n${result.stderr}`, now);
+    return fail(
+      { kind: "rate-limited", ...(retryAt ? { retryAt } : {}) },
+      http,
+    );
+  }
+  if (http === 408 || (http !== undefined && http >= 500 && http < 600))
+    return fail(readFailed, http);
+  if (
+    http === 401 ||
+    http === 403 ||
+    http === 404 ||
+    (program === "gh" && result.status === 4)
+  )
+    return fail(undefined, http);
+  // gh pr checks deliberately uses nonzero exit codes for pending/failed CI.
+  if (
+    program === "gh" &&
+    args[0] === "pr" &&
+    args[1] === "checks" &&
+    (result.status === 1 || result.status === 8)
+  )
+    return result.stdout;
+  return fail(readFailed, http);
+}
+
+export const snapshotBudgetMs = 20_000;
+export function snapshotCommand(budget = snapshotBudgetMs): Command {
+  const deadline = performance.now() + budget;
+  return (program, args, input) => {
+    const timeout = Math.floor(deadline - performance.now());
+    const result =
+      timeout > 0
+        ? spawnSync(program, args, {
+            encoding: "utf8",
+            input,
+            timeout,
+            killSignal: "SIGKILL",
+            maxBuffer: 32 * 1024 * 1024,
+          })
+        : {
+            error: Object.assign(new Error("Hosted snapshot budget elapsed"), {
+              code: "ETIMEDOUT",
+            }),
+            status: null,
+            signal: null,
+            stdout: "",
+            stderr: "",
+          };
+    const output = classifyRead(program, args, result, Date.now());
+    if (output instanceof ReadFailure) throw output;
+    return output;
+  };
+}
 
 /** One read-only snapshot. `completed` means collected, never semantically approved. */
 export function probeHosted(
   options: ProbeOptions,
-  run: Command = command,
+  run: Command = snapshotCommand(),
 ): ProbeResult {
   const result: ProbeResult = {
     status: "awaiting-user",
     head: options.head,
     artifactUrl: options.artifactUrl,
     ...(options.reviewer ? { reviewer: options.reviewer } : {}),
-    ready: false,
+    ready: null,
+    artifactRead: false,
     evidence: "",
     findings: [],
   };
@@ -85,7 +219,12 @@ export function probeHosted(
     else if (url.hostname === "github.com") github(options, url, run, result);
     else throw new Error("Unknown provider or reviewer policy");
   } catch (error) {
-    result.status = "awaiting-user";
+    const transient = error instanceof ProbeError && error.transient;
+    if (transient) {
+      result.transient = transient;
+      result.findings = [];
+    }
+    result.status = transient ? "waiting" : "awaiting-user";
     result.evidence = error instanceof Error ? error.message : String(error);
   }
   result.findings = result.findings.map((finding, index) => ({
@@ -113,8 +252,11 @@ function gitlab(
     );
   const project = encodeURIComponent(match[1]);
   const endpoint = `projects/${project}/merge_requests/${match[2]}`;
-  const api = (path: string) =>
-    object(JSON.parse(run("glab", ["api", "--hostname", url.hostname, path])));
+  const api = (path: string, first = false) => {
+    const output = run("glab", ["api", "--hostname", url.hostname, path]);
+    if (first) result.artifactRead = true;
+    return object(JSON.parse(output));
+  };
   const collectorPath = fileURLToPath(
     new URL(
       "../../nitro-review-feedback/scripts/gitlab-evidence-collect.ts",
@@ -159,8 +301,13 @@ function gitlab(
     }
     throw new Error("GitLab pagination limit exceeded");
   };
-  const mr = api(endpoint);
+  const mr = api(endpoint, true);
   assertArtifact(mr.sha, mr.draft, mr.state === "opened", options, result);
+  const headPipeline = mr.head_pipeline && object(mr.head_pipeline);
+  if (!headPipeline || headPipeline.sha !== options.head)
+    throw new ProbeError("No exact-head GitLab pipeline", {
+      kind: "pipeline-missing",
+    });
   const notePages = pages(`${endpoint}/notes`);
   const discussionPages = pages(`${endpoint}/discussions`);
   const versionPages = pages(`${endpoint}/versions`);
@@ -222,11 +369,7 @@ function gitlab(
         );
     }
   };
-  if (!mr.head_pipeline || object(mr.head_pipeline).sha !== options.head)
-    throw new Error(
-      "No exact-head GitLab pipeline; CI policy needs human disposition",
-    );
-  pipeline(project, Number(object(mr.head_pipeline).id));
+  pipeline(project, Number(headPipeline.id));
   const final = api(endpoint);
   assertArtifact(
     final.sha,
@@ -235,8 +378,15 @@ function gitlab(
     options,
     result,
   );
-  if (object(final.head_pipeline).id !== object(mr.head_pipeline).id)
-    throw new Error("Pipeline changed during snapshot");
+  const finalPipeline = final.head_pipeline && object(final.head_pipeline);
+  if (
+    !finalPipeline ||
+    finalPipeline.id !== headPipeline.id ||
+    finalPipeline.sha !== options.head
+  )
+    throw new ProbeError("Pipeline changed during snapshot", {
+      kind: "pipeline-changed",
+    });
   const notes = notePages.flatMap((page) => page.items);
   result.findings = notes
     .filter((note) => object(note.author).username === "nitro")

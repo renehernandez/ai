@@ -187,13 +187,13 @@ export type Receipt = {
   ready: true;
   evidence: string;
 };
-const hostedStatuses = [
+export const probeStatuses = [
   "waiting",
   "completed",
   "awaiting-user",
   "failed",
-  "timed-out",
 ] as const;
+const hostedStatuses = [...probeStatuses, "timed-out"] as const;
 export type Hosted = Omit<Receipt, "ready"> & {
   ready: boolean | null;
   status: (typeof hostedStatuses)[number];
@@ -289,7 +289,24 @@ export type Workflow = {
   // When the latest tick began; the watcher skips a periodic prompt within the interval and holds one unconsumed prompt.
   lastTickAt?: string;
   standingOrders?: StandingOrderChange[];
-  hostedMonitor?: { probeCommand: string[]; deadline: string };
+  hostedMonitor?: {
+    probeCommand: string[];
+    deadline: string;
+    lastError?: string;
+    errorCount?: number;
+  };
+  providerProbe?: {
+    host: string;
+    token: string;
+    expires: string;
+    groupId?: number;
+  };
+  providerCooldown?: {
+    host: string;
+    until: string;
+    consecutive: number;
+    recordedAt: string;
+  };
   cwd: string;
   // The state file's directory, dedicated to this workflow; cleanup deletes only this recorded folder.
   scratch?: string;
@@ -849,7 +866,55 @@ function deliveryStep(
           };
   }
 }
-export function nextStep(state: Workflow, now = Date.now()): Step {
+export function groupExists(groupId: number) {
+  try {
+    process.kill(-groupId, 0);
+    return true;
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ESRCH") return false;
+    if (code === "EPERM") return true;
+    throw error;
+  }
+}
+
+export function liveProviderProbe(state: Workflow, now: number) {
+  const claim = state.providerProbe;
+  if (!claim) return;
+  const live =
+    claim.groupId === undefined
+      ? Date.parse(claim.expires) > now
+      : groupExists(claim.groupId);
+  return live ? claim : undefined;
+}
+
+function hostedSignals(state: Workflow, now: number) {
+  const claim = liveProviderProbe(state, now);
+  const cooldown = state.providerCooldown;
+  const monitor = state.hostedMonitor;
+  return {
+    ...(claim && {
+      providerProbe: { host: claim.host, expires: claim.expires },
+    }),
+    ...(cooldown &&
+      Date.parse(cooldown.until) > now && {
+        providerCooldown: { host: cooldown.host, until: cooldown.until },
+      }),
+    ...(state.hosted?.status === "waiting" &&
+      monitor?.errorCount && {
+        hosted: {
+          errorCount: monitor.errorCount,
+          lastError: monitor.lastError,
+        },
+      }),
+  };
+}
+
+export function nextStep(state: Workflow, now = Date.now()) {
+  return { ...workflowStep(state, now), ...hostedSignals(state, now) };
+}
+
+function workflowStep(state: Workflow, now: number): Step {
   if (state.finished) return { result: "finished" };
   const pending = blockingInFlight(state, now);
   if (pending.length) return { result: "unchanged", inFlight: pending };
@@ -2088,6 +2153,14 @@ export async function transition(
         state.hosted = { ...observed, status: "waiting", findings: [] };
       }
       state.publication = observed;
+      const cooldown = state.providerCooldown;
+      const now = Date.now();
+      if (
+        cooldown?.host === new URL(observed.artifactUrl).hostname &&
+        Date.parse(cooldown.until) <= now &&
+        !liveProviderProbe(state, now)
+      )
+        delete state.providerCooldown;
       if (unmonitored) {
         state.hosted = {
           ...observed,

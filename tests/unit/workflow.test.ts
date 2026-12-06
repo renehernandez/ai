@@ -2,22 +2,27 @@
 import assert from "node:assert/strict";
 import { execFileSync, type spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import fs from "node:fs/promises";
 import {
   chmod,
   mkdir,
   mkdtemp,
   readFile,
   realpath,
+  rmdir,
   stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { parseRoute } from "../../hooks/pi/provider-route.ts";
 import { resolvePiRoutes } from "../../scripts/ax/pi-routes.ts";
 import { read } from "../../scripts/charter-validator-reader.ts";
+import { snapshotBudgetMs } from "../../skills/finish/scripts/hosted-probe.ts";
 import {
   sessionNames,
   sessionPrefixes,
@@ -49,6 +54,8 @@ import {
   parsePlan,
   parseReport,
   parseReview,
+  probeCapMs,
+  probeClaimMs,
   requireOrchestratorCaller,
   retryLaunch,
   retryMisroutedHandoff,
@@ -67,7 +74,9 @@ import {
 import {
   herdrTransport,
   lastReply,
+  readProbe,
   sessionCommand,
+  UnsettledProbeError,
 } from "../../skills/herdr-orchestration/scripts/workflow-io.ts";
 import {
   assignReviewLenses,
@@ -2791,7 +2800,10 @@ test("hosted ticks probe once each and expire without inferring success", async 
   assert.deepEqual(expired.recorded, ["hosted: timed-out"]);
   assert.equal(expired.result === "changed" && expired.next.action, "triage");
   assert.equal(f.watchers().length, 0);
-  assert.equal((await f.read()).hosted?.status, "timed-out");
+  assert.equal(
+    (await f.read()).hosted?.evidence,
+    "Hosted monitor deadline elapsed; no pass inferred",
+  );
   await transition(f.path, "triage", {
     phase: "hosted",
     decisions: [
@@ -2991,7 +3003,7 @@ test("ordinary findings that resemble protected gates remain dismissible", async
   }
 });
 
-test("reserved hosted finding IDs fail the probe without duplicating the failure gate", async (t) => {
+test("reserved hosted finding IDs stay out of state and timeout keeps its protected gate", async (t) => {
   for (const status of [
     "missing",
     "waiting",
@@ -3006,12 +3018,20 @@ test("reserved hosted finding IDs fail the probe without duplicating the failure
         status === "failed" ? "failed" : "completed",
         [{ id, evidence: "Invalid reserved ID." }],
       );
-      const invalid = (await f.read()).hosted;
-      assert.equal(invalid?.status, "failed");
-      assert.deepEqual(invalid?.findings, []);
-      assert.ok(invalid?.evidence.includes(`Reserved hosted gate id: ${id}`));
+      const invalid = await f.read();
+      assert.equal(invalid.hosted?.status, "waiting");
+      assert.deepEqual(invalid.hosted?.findings, []);
+      assert.match(
+        invalid.hostedMonitor?.lastError ?? "",
+        /Reserved hosted gate id:/,
+      );
+      assert.ok(invalid.hostedMonitor?.lastError?.includes(id));
+      const expired = await f.step(f.transport, undefined, () =>
+        Date.parse(invalid.hostedMonitor?.deadline ?? ""),
+      );
+      assert.deepEqual(expired.recorded, ["hosted: timed-out"]);
       const decision = {
-        id: "hosted:failed",
+        id: "hosted:timed-out",
         reason: "Probe output was rejected.",
       };
       await assert.rejects(
@@ -3019,7 +3039,7 @@ test("reserved hosted finding IDs fail the probe without duplicating the failure
           phase: "hosted",
           decisions: [{ ...decision, action: "dismiss" }],
         }),
-        /hosted:failed.*`waiver`/,
+        /hosted:timed-out.*`waiver`/,
       );
       await transition(f.path, "triage", {
         phase: "hosted",
@@ -3040,6 +3060,892 @@ test("reserved hosted finding IDs fail the probe without duplicating the failure
       );
     };
     await t.test(status, verify);
+  }
+});
+
+const minute = 60_000;
+const hostedIso = (time: number) => new Date(time).toISOString();
+const providerHost = "github.com";
+const observed = (overrides: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    ...hostedReceipt,
+    status: "waiting",
+    findings: [],
+    ...overrides,
+  });
+const transientObservation = (
+  kind = "read-failed",
+  retryAt?: string,
+  artifactRead?: boolean,
+) =>
+  observed({
+    transient: { kind, retryAt },
+    artifactRead,
+    ready: null,
+    evidence: `Probe: ${kind}`,
+  });
+function heldProbe() {
+  const entered = Promise.withResolvers<undefined>();
+  const result = Promise.withResolvers<string>();
+  return {
+    entered: entered.promise,
+    resolve: result.resolve,
+    reject: result.reject,
+    probe: async () => {
+      entered.resolve(undefined);
+      return result.promise;
+    },
+  };
+}
+async function resilienceFixture() {
+  const f = await hostedGateFixture("waiting");
+  const deadline = Date.parse((await f.read()).hostedMonitor?.deadline ?? "");
+  let time = deadline - 30 * minute;
+  const step = (probe?: Transport) => f.step(f.transport, probe, () => time);
+  return {
+    ...f,
+    deadline,
+    step,
+    at: (next: number) => {
+      time = next;
+    },
+    now: () => time,
+  };
+}
+const unexpectedProbe: Transport = async () => {
+  assert.fail("unexpected hosted probe");
+};
+
+test("hosted observations retry once per eligible tick and retain diagnostics until a valid snapshot", async () => {
+  const f = await resilienceFixture();
+  const launches = () =>
+    f.calls.filter((argv) => ["run", "send"].includes(argv[0])).length;
+  const before = launches();
+  let calls = 0;
+  for (const [probe, message] of [
+    [async () => transientObservation(), /read-failed/],
+    [
+      async () => {
+        throw new Error("process failed");
+      },
+      /process failed/,
+    ],
+    [
+      async () => {
+        throw new Error("process timed out");
+      },
+      /timed out/,
+    ],
+    [async () => "not JSON", /JSON/],
+    [async () => observed({ findings: [null] }), /Invalid hosted probe output/],
+    [
+      async () => observed({ artifactRead: "true" }),
+      /Invalid hosted probe output/,
+    ],
+    [
+      async () =>
+        transientObservation("rate-limited", "+275760-09-13T00:00:00.000Z"),
+      /Invalid transient hosted probe output/,
+    ],
+    [async () => observed({ ready: false }), /observed Ready/],
+  ] as const) {
+    const line = await f.step(async () => {
+      calls++;
+      return probe();
+    });
+    assert.equal(line.result, "unchanged");
+    assert.equal(line.hosted?.errorCount, calls);
+    assert.match(line.hosted?.lastError ?? "", message);
+    assert.deepEqual(line.recorded, [
+      `hosted: probe error ${calls}: ${line.hosted?.lastError}`,
+    ]);
+    assert.equal((await f.read()).hosted?.evidence, line.hosted?.lastError);
+    assert.equal(line.providerProbe, undefined);
+    assert.equal(f.watchers().length, 1);
+  }
+  const recovered = await f.step(async () => {
+    calls++;
+    return observed({ status: "completed" });
+  });
+  assert.equal(calls, 9);
+  assert.equal(
+    recovered.result === "changed" && recovered.next.action,
+    "finish",
+  );
+  assert.deepEqual(recovered.recorded, ["hosted: completed"]);
+  assert.equal(recovered.hosted, undefined);
+  assert.equal((await f.read()).hostedMonitor?.errorCount, 0);
+  assert.equal((await f.read()).hostedMonitor?.lastError, undefined);
+  assert.equal(launches(), before); // The watcher has its own transport-call log.
+});
+
+test("hosted input and valid mismatches fail closed without retrying", async (t) => {
+  for (const [label, output] of [
+    ["input", { status: "awaiting-user", ready: null }],
+    ["head", { head: heads.second }],
+    ["artifact", { artifactUrl: `${hostedReceipt.artifactUrl}0` }],
+    ["reviewer", { reviewer: "nitro" }],
+  ] as const) {
+    const verify = async () => {
+      const f = await resilienceFixture();
+      const line = await f.step(async () =>
+        observed({ status: "completed", ...output }),
+      );
+      assert.deepEqual(line.recorded, [
+        `hosted: ${label === "input" ? "awaiting-user" : "failed"}`,
+      ]);
+      if (label === "input")
+        assert.equal(
+          line.result === "awaiting-user" && line.gate,
+          gates.hostedInput,
+        );
+      else
+        assert.match(
+          (await f.read()).hosted?.evidence ?? "",
+          /does not match published head/,
+        );
+    };
+    await t.test(label, verify);
+  }
+});
+
+test("hosted deadline at commit beats completion and retains transient or unsettled evidence", async (t) => {
+  const groupId = 1234;
+  t.mock.method(process, "kill", (pid: number, signal: number) => {
+    if (pid !== -groupId || signal !== 0) throw new Error("unexpected signal");
+    return true;
+  });
+  for (const result of ["completed", "transient", "unsettled"] as const) {
+    const verify = async () => {
+      const f = await resilienceFixture();
+      const held = heldProbe();
+      f.at(f.deadline - 1);
+      const ticking = f.step(held.probe);
+      await held.entered;
+      f.at(f.deadline);
+      if (result === "unsettled")
+        held.reject(new UnsettledProbeError("group still present", groupId));
+      else
+        held.resolve(
+          result === "transient"
+            ? transientObservation()
+            : observed({ status: "completed" }),
+        );
+      const line = await ticking;
+      const state = await f.read();
+      assert.equal(line.result === "changed" && line.next.action, "triage");
+      assert.ok(line.recorded.includes("hosted: timed-out"));
+      assert.match(state.hosted?.evidence ?? "", /no pass inferred/);
+      assert.equal(state.hosted?.status, "timed-out");
+      assert.equal(state.providerProbe !== undefined, result === "unsettled");
+      assert.equal(line.providerProbe !== undefined, result === "unsettled");
+      if (result !== "completed")
+        assert.match(state.hosted?.evidence ?? "", /last probe error \(1\): /);
+      if (result === "transient")
+        assert.match(state.hosted?.evidence ?? "", /read-failed/);
+    };
+    await t.test(result, verify);
+  }
+});
+
+test("late hosted results cannot land on a newer claim or on an unclaimed gate", async (t) => {
+  for (const result of ["completed", "rate-limited", "unclaimed"] as const) {
+    const verify = async () => {
+      const f = await resilienceFixture();
+      const a = heldProbe();
+      const tickA = f.step(a.probe);
+      await a.entered;
+      const claimA = (await f.read()).providerProbe;
+      assert.ok(claimA);
+      const overlapping = await f.step(unexpectedProbe);
+      assert.deepEqual(overlapping.recorded, []);
+      assert.deepEqual(overlapping.providerProbe, {
+        host: providerHost,
+        expires: claimA.expires,
+      });
+      f.at(Date.parse(claimA.expires));
+      let tokenB: string | undefined;
+      const second = await f.step(async () => {
+        tokenB = (await f.read()).providerProbe?.token;
+        return observed();
+      });
+      assert.equal(second.providerProbe, undefined);
+      const c = heldProbe();
+      const tickC = result === "unclaimed" ? undefined : f.step(c.probe);
+      if (tickC) await c.entered;
+      const claimC = (await f.read()).providerProbe;
+      a.resolve(
+        result === "rate-limited"
+          ? transientObservation("rate-limited")
+          : observed({ status: "completed" }),
+      );
+      await tickA;
+      const after = await f.read();
+      assert.equal(after.hosted?.status, "waiting");
+      assert.equal(after.hostedMonitor?.lastError, undefined);
+      assert.equal(after.hostedMonitor?.errorCount, 0);
+      assert.deepEqual(after.providerProbe, claimC);
+      assert.equal(
+        after.providerCooldown !== undefined,
+        result === "rate-limited",
+      );
+      if (tickC) {
+        assert.equal(new Set([claimA.token, tokenB, claimC?.token]).size, 3);
+        c.resolve(observed({ status: "completed" }));
+        assert.deepEqual((await tickC).recorded, ["hosted: completed"]);
+        assert.equal((await f.read()).providerProbe, undefined);
+      }
+    };
+    await t.test(result, verify);
+  }
+});
+
+function priorCooldown(now: number, consecutive = 1, host = providerHost) {
+  return {
+    host,
+    consecutive,
+    until: hostedIso(now),
+    recordedAt: hostedIso(now - minute),
+  };
+}
+
+test("a running recovery probe owns its host across timeout until settlement or expiry", async (t) => {
+  for (const result of ["rate-limited", "successful-read", "expiry"] as const) {
+    const verify = async () => {
+      const f = await resilienceFixture();
+      const held = heldProbe();
+      f.at(f.deadline - 1);
+      await locked(f.path, (state) => {
+        state.providerCooldown = priorCooldown(f.now());
+      });
+      const tickA = f.step(held.probe);
+      await held.entered;
+      f.at(f.deadline);
+      const expired = await f.step(unexpectedProbe);
+      assert.deepEqual(expired.recorded, ["hosted: timed-out"]);
+      assert.equal(expired.providerCooldown, undefined);
+      const claim = (await f.read()).providerProbe;
+      assert.ok(claim);
+      assert.deepEqual(expired.providerProbe, {
+        host: providerHost,
+        expires: claim.expires,
+      });
+      assert.equal(f.watchers().length, 0);
+      if (result === "expiry") {
+        f.at(Date.parse(claim.expires));
+        const line = await f.step(unexpectedProbe);
+        assert.equal(line.providerProbe, undefined);
+        assert.equal(line.providerCooldown, undefined);
+        assert.deepEqual((await f.read()).providerProbe, claim);
+        held.reject(new Error("probe failed without known surviving group"));
+      } else {
+        held.resolve(
+          result === "rate-limited"
+            ? transientObservation("rate-limited")
+            : observed({ status: "completed", artifactRead: true }),
+        );
+      }
+      const late = await tickA;
+      assert.deepEqual(late.recorded, []);
+      const state = await f.read();
+      assert.equal(state.hosted?.status, "timed-out");
+      assert.equal(state.hostedMonitor?.errorCount, undefined);
+      const line = await f.step(unexpectedProbe);
+      assert.equal(line.providerProbe, undefined);
+      if (result === "rate-limited") {
+        assert.equal(state.providerCooldown?.consecutive, 2);
+        assert.deepEqual(line.providerCooldown, {
+          host: providerHost,
+          until: hostedIso(f.now() + 30 * minute),
+        });
+      } else {
+        assert.equal(line.providerCooldown, undefined);
+        if (result === "successful-read")
+          assert.equal(state.providerCooldown, undefined);
+      }
+    };
+    await t.test(result, verify);
+  }
+});
+
+test("429 cooldown uses reset floors and consecutive fallback; deadline takes precedence", async (t) => {
+  for (const resetIn of [1, 10]) {
+    const verify = async () => {
+      const f = await resilienceFixture();
+      let calls = 0;
+      const limited: Transport = async () => {
+        calls++;
+        return transientObservation(
+          "rate-limited",
+          hostedIso(f.now() + resetIn * minute),
+        );
+      };
+      const line = await f.step(limited);
+      const until = f.now() + Math.max(5, resetIn + 1) * minute;
+      assert.deepEqual(line.providerCooldown, {
+        host: providerHost,
+        until: hostedIso(until),
+      });
+      f.at(until - 1);
+      assert.deepEqual((await f.step(limited)).recorded, []);
+      assert.equal(calls, 1);
+      f.at(until);
+      assert.equal((await f.step(limited)).hosted?.errorCount, 2);
+      assert.equal(calls, 2);
+    };
+    await t.test(`header +${resetIn}m`, verify);
+  }
+  const f = await resilienceFixture();
+  await locked(f.path, (state) => {
+    if (!state.hostedMonitor) throw new Error("Missing fixture monitor");
+    state.hostedMonitor.deadline = hostedIso(f.now() + 55 * minute);
+  });
+  for (const [index, minutes] of [15, 30, 60].entries()) {
+    const result = await f.step(async () =>
+      transientObservation("rate-limited"),
+    );
+    const until = f.now() + minutes * minute;
+    assert.deepEqual(result.providerCooldown, {
+      host: providerHost,
+      until: hostedIso(until),
+    });
+    assert.equal((await f.read()).providerCooldown?.consecutive, index + 1);
+    if (index < 2) f.at(until);
+  }
+  const record = (await f.read()).providerCooldown;
+  f.at(f.now() + 10 * minute - 1);
+  assert.deepEqual((await f.step(unexpectedProbe)).recorded, []);
+  f.at(f.now() + 1);
+  const expired = await f.step(unexpectedProbe);
+  assert.deepEqual(expired.recorded, ["hosted: timed-out"]);
+  assert.deepEqual(expired.providerCooldown, {
+    host: record?.host,
+    until: record?.until,
+  });
+  const state = await f.read();
+  assert.deepEqual(state.providerCooldown, record);
+  assert.match(
+    state.hosted?.evidence ?? "",
+    /no pass inferred; last probe error \(3\): Probe: rate-limited/,
+  );
+  await transition(f.path, "triage", {
+    phase: "hosted",
+    decisions: [
+      { id: "hosted:timed-out", action: "question", reason: "Timeout." },
+    ],
+  });
+  assert.deepEqual(
+    nextStep(await f.read(), f.now()).providerCooldown,
+    expired.providerCooldown,
+  );
+  assert.equal(f.watchers().length, 0);
+});
+
+test("cooldown escalation follows artifactRead, not snapshot status", async (t) => {
+  for (const [kind, artifactRead, count, minutes] of [
+    ["rate-limited", true, 1, 15],
+    ["rate-limited", false, 3, 60],
+    ["rate-limited", undefined, 3, 60],
+    ["read-failed", true, undefined, 0],
+    ["read-failed", false, 2, 0],
+    ["invalid", "yes", 2, 0],
+  ] as const) {
+    const verify = async () => {
+      const f = await resilienceFixture();
+      await locked(f.path, (state) => {
+        state.providerCooldown = priorCooldown(f.now(), 2);
+      });
+      const line = await f.step(async () =>
+        kind === "invalid"
+          ? observed({ artifactRead })
+          : transientObservation(
+              kind,
+              undefined,
+              artifactRead as boolean | undefined,
+            ),
+      );
+      assert.equal(line.result, "unchanged");
+      const cooldown = (await f.read()).providerCooldown;
+      assert.equal(cooldown?.consecutive, count);
+      if (count)
+        assert.equal(cooldown?.until, hostedIso(f.now() + minutes * minute));
+    };
+    await t.test(`${kind}/${artifactRead}`, verify);
+  }
+  const f = await resilienceFixture();
+  const elsewhere = {
+    ...priorCooldown(f.now(), 2, "other.example"),
+    until: hostedIso(f.now() + minute),
+  };
+  await locked(f.path, (state) => {
+    state.providerCooldown = elsewhere;
+  });
+  const line = await f.step(async () =>
+    observed({ status: "completed", artifactRead: true }),
+  );
+  assert.deepEqual(line.recorded, ["hosted: completed"]);
+  assert.deepEqual((await f.read()).providerCooldown, elsewhere);
+  f.at(Date.parse(elsewhere.until));
+  assert.equal((await f.step(unexpectedProbe)).providerCooldown, undefined);
+  assert.deepEqual((await f.read()).providerCooldown, elsewhere);
+});
+
+test("stale hosted evidence cannot clear, shorten, or escalate a newer cooldown", async (t) => {
+  for (const stale of [
+    "no header",
+    "later header",
+    "successful read",
+  ] as const) {
+    const verify = async () => {
+      const f = await resilienceFixture();
+      const held = heldProbe();
+      const first = f.step(held.probe);
+      await held.entered;
+      f.at(f.now() + probeClaimMs);
+      await f.step(async () =>
+        transientObservation("rate-limited", hostedIso(f.now() + 60 * minute)),
+      );
+      const saved = (await f.read()).providerCooldown;
+      assert.ok(saved);
+      const later = f.now() + 120 * minute;
+      held.resolve(
+        stale === "successful read"
+          ? observed({ status: "completed", artifactRead: true })
+          : transientObservation(
+              "rate-limited",
+              stale === "later header" ? hostedIso(later) : undefined,
+              true,
+            ),
+      );
+      await first;
+      assert.deepEqual((await f.read()).providerCooldown, {
+        ...saved,
+        until:
+          stale === "later header" ? hostedIso(later + minute) : saved.until,
+      });
+    };
+    await t.test(stale, verify);
+  }
+});
+
+test("an unsettled hosted read retains its claim across expiry until its group settles", async (t) => {
+  const f = await resilienceFixture();
+  const groupId = 1234;
+  let present = true;
+  t.mock.method(process, "kill", (pid: number, signal: number) => {
+    if (pid !== -groupId || signal !== 0) throw new Error("unexpected signal");
+    if (!present) throw Object.assign(new Error("no group"), { code: "ESRCH" });
+    return true;
+  });
+  const line = await f.step(async () => {
+    throw new UnsettledProbeError("group still present", groupId);
+  });
+  assert.match(line.hosted?.lastError ?? "", /group still present/);
+  assert.ok(line.providerProbe);
+  assert.deepEqual(
+    (await f.step(unexpectedProbe)).providerProbe,
+    line.providerProbe,
+  );
+  f.at(Date.parse(line.providerProbe.expires));
+  const held = await f.step(unexpectedProbe);
+  assert.deepEqual(held.recorded, []);
+  assert.deepEqual(held.providerProbe, line.providerProbe);
+  present = false;
+  const retried = await f.step(async () => observed({ status: "completed" }));
+  assert.deepEqual(retried.recorded, ["hosted: completed"]);
+  assert.equal(retried.providerProbe, undefined);
+});
+
+test("continuation and its publication preserve host ownership and cooldown after timeout", async () => {
+  const f = await resilienceFixture();
+  await locked(f.path, (state) => {
+    if (!state.hostedMonitor) throw new Error("Missing fixture monitor");
+    state.hostedMonitor.deadline = hostedIso(f.now() + probeClaimMs / 2);
+  });
+  const held = heldProbe();
+  const old = f.step(held.probe);
+  await held.entered;
+  const claim = (await f.read()).providerProbe;
+  assert.ok(claim);
+  const continueBatch = (batchId: string) =>
+    transition(f.path, "continuation", {
+      batchId,
+      expectedHead: heads.first,
+      artifactUrl: hostedReceipt.artifactUrl,
+      authorizationSource: "Fixture authorization",
+      purpose: "Continue while the host remains reserved",
+      allowedPhases: ["implementation"],
+    });
+  const continueAndPublish = async (batchId: string, deadlineMs: number) => {
+    await assert.rejects(continueBatch(batchId), /hosted is in flight/);
+    const monitor = (await f.read()).hostedMonitor;
+    assert.ok(monitor);
+    f.at(Date.parse(monitor.deadline));
+    assert.deepEqual((await f.step(unexpectedProbe)).recorded, [
+      "hosted: timed-out",
+    ]);
+    const continued = await continueBatch(batchId);
+    assert.equal(continued.hostedMonitor, undefined);
+    await f.review("implementation");
+    const published = await transition(f.path, "publication", {
+      ...hostedReceipt,
+      deadlineMs,
+    });
+    assert.deepEqual((await f.step(unexpectedProbe)).recorded, []);
+    return [continued, published] as const;
+  };
+  const [continued, published] = await continueAndPublish(
+    "first batch",
+    5 * minute,
+  );
+  for (const state of [continued, published])
+    assert.equal(
+      nextStep(state, f.now()).providerProbe?.expires,
+      claim.expires,
+    );
+  held.resolve(transientObservation("rate-limited"));
+  const late = await old;
+  const state = await f.read();
+  assert.equal(late.providerProbe, undefined);
+  assert.deepEqual(state.hostedMonitor, published.hostedMonitor);
+  assert.equal(state.providerCooldown?.consecutive, 1);
+  assert.ok(late.providerCooldown);
+  for (const stateAfter of await continueAndPublish(
+    "second batch",
+    55 * minute,
+  ))
+    assert.deepEqual(stateAfter.providerCooldown, state.providerCooldown);
+  f.at(Date.parse(late.providerCooldown.until));
+  const completed = await f.step(async () =>
+    observed({ status: "completed", artifactRead: true }),
+  );
+  assert.deepEqual(completed.recorded, ["hosted: completed"]);
+  assert.equal((await f.read()).providerCooldown, undefined);
+});
+
+async function republishAfterTimeout(
+  f: Awaited<ReturnType<typeof resilienceFixture>>,
+) {
+  await transition(f.path, "triage", {
+    phase: "hosted",
+    decisions: [
+      {
+        id: "hosted:timed-out",
+        action: "question",
+        reason: "Fixture timeout.",
+      },
+    ],
+  });
+  await transition(f.path, "waiver", {
+    phase: "hosted",
+    target: heads.first,
+    requestedAction: "finish",
+    failedGates: ["hosted:timed-out"],
+    reason: "Fixture waiver for base reconciliation.",
+  });
+  f.reportHead(heads.second);
+  const movedBase = hex(8);
+  await dispatchRepair(
+    f.path,
+    { phase: "hosted", briefPath: f.repairBrief, targetBase: movedBase },
+    f.transport,
+  );
+  await f.step(unexpectedProbe);
+  await transition(f.path, "repair", {
+    phase: "hosted",
+    stage: "complete",
+    head: heads.second,
+    verification: "Fixture repair evidence.",
+  });
+  await f.review("implementation");
+  return transition(f.path, "publication", {
+    ...hostedReceipt,
+    head: heads.second,
+    targetBase: movedBase,
+    deadlineMs: 55 * minute,
+  });
+}
+
+test("republication preserves an active cooldown or an expired cooldown with a live claim", async (t) => {
+  for (const kind of ["active", "expired", "held"] as const) {
+    const verify = async () => {
+      const f = await resilienceFixture();
+      const held = heldProbe();
+      const now = Date.now();
+      const earlyDeadline = now + 500;
+      await locked(f.path, (state) => {
+        if (!state.hostedMonitor) throw new Error("Missing fixture monitor");
+        state.hostedMonitor.deadline = hostedIso(earlyDeadline);
+        state.providerCooldown = priorCooldown(
+          kind === "active" ? now + 10 * minute : now - 500,
+        );
+      });
+      f.at(now);
+      const old = kind === "held" ? f.step(held.probe) : undefined;
+      if (old) await held.entered;
+      const prior = (await f.read()).providerCooldown;
+      f.at(earlyDeadline);
+      assert.deepEqual((await f.step(unexpectedProbe)).recorded, [
+        "hosted: timed-out",
+      ]);
+      const published = await republishAfterTimeout(f);
+      if (kind === "expired") {
+        assert.equal(published.providerCooldown, undefined);
+        return;
+      }
+      assert.deepEqual(published.providerCooldown, prior);
+      assert.deepEqual((await f.step(unexpectedProbe)).recorded, []);
+      if (old) {
+        assert.ok(nextStep(published, f.now()).providerProbe);
+        held.resolve(transientObservation("rate-limited"));
+        assert.ok((await old).providerCooldown);
+        assert.deepEqual(
+          (await f.read()).hostedMonitor,
+          published.hostedMonitor,
+        );
+        assert.equal((await f.read()).providerProbe, undefined);
+      }
+      f.at(Date.parse((await f.read()).providerCooldown?.until ?? ""));
+      const line = await f.step(async () =>
+        observed({
+          head: heads.second,
+          ready: null,
+          evidence: "429 again",
+          transient: { kind: "rate-limited" },
+        }),
+      );
+      assert.equal(line.hosted?.errorCount, 1);
+      assert.equal((await f.read()).providerCooldown?.consecutive, old ? 3 : 2);
+    };
+    await t.test(kind, verify);
+  }
+});
+
+test("a 429 that cannot commit twice fails closed and reports the recovery time", async (t) => {
+  for (const kind of [
+    "lock",
+    "save",
+    "no header",
+    "consecutive",
+    "completed",
+  ] as const) {
+    const verify = async () => {
+      const f = await resilienceFixture();
+      const held = heldProbe();
+      if (kind === "consecutive")
+        await locked(f.path, (state) => {
+          state.providerCooldown = priorCooldown(f.now());
+        });
+      const ticking = f.step(held.probe);
+      await held.entered;
+      const lock = `${f.path}.lock`;
+      const blocked =
+        kind === "lock" || kind === "completed"
+          ? lock
+          : `${f.path}.${process.pid}.tmp`;
+      const before = await readFile(f.path, "utf8");
+      await mkdir(blocked);
+      try {
+        const retryAt =
+          kind === "no header" || kind === "consecutive"
+            ? undefined
+            : hostedIso(f.now() + 10 * minute);
+        const until = retryAt
+          ? hostedIso(f.now() + 11 * minute)
+          : hostedIso(f.now() + (kind === "consecutive" ? 30 : 15) * minute);
+        held.resolve(
+          kind === "completed"
+            ? observed({ status: "completed" })
+            : transientObservation("rate-limited", retryAt),
+        );
+        await assert.rejects(ticking, (error: Error) => {
+          if (kind === "completed") {
+            assert.match(error.message, /EEXIST/);
+            assert.doesNotMatch(error.message, /HTTP 429/);
+          } else
+            assert.ok(
+              error.message.includes(
+                `${providerHost}: HTTP 429 cooldown could not be recorded (${retryAt ?? "no reset header"}); resume at ${until}`,
+              ),
+            );
+          return true;
+        });
+        assert.equal(await readFile(f.path, "utf8"), before);
+        if (kind !== "completed") {
+          let reads = 0;
+          await assert.rejects(
+            f.step(async () => {
+              reads++;
+              return observed();
+            }),
+            /EEXIST|EISDIR/,
+          );
+          assert.equal(reads, 0);
+        }
+      } finally {
+        await rmdir(blocked);
+      }
+      const after = await f.step(unexpectedProbe);
+      assert.deepEqual(after.recorded, []);
+      assert.ok(after.providerProbe);
+    };
+    await t.test(kind, verify);
+  }
+});
+
+test("an unrecorded 429 outranks an earlier consult save failure", async (t) => {
+  const f = await resilienceFixture();
+  await dispatchConsult(
+    f.path,
+    { briefPath: f.artifactPath, planners: ["consult-primary"] },
+    f.transport,
+  );
+  const retryAt = hostedIso(f.now() + 10 * minute);
+  const resume = hostedIso(f.now() + 11 * minute);
+  const workerSave = Promise.withResolvers<undefined>();
+  const attempts: string[] = [];
+  const original = fs.writeFile;
+  const save = t.mock.method(
+    fs,
+    "writeFile",
+    async (...args: Parameters<typeof original>) => {
+      const [path, data] = args;
+      if (path === `${f.path}.${process.pid}.tmp`) {
+        const state = JSON.parse(String(data)) as Workflow;
+        if (state.consult?.sessions["consult-primary"]?.status === "complete") {
+          attempts.push("consult");
+          workerSave.resolve(undefined);
+          throw new Error("consult save failed");
+        }
+        if (state.providerCooldown) {
+          attempts.push("cooldown");
+          throw new Error("cooldown save failed");
+        }
+      }
+      return original(...args);
+    },
+  );
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(
+      f.step(async () => {
+        await workerSave.promise;
+        return transientObservation("rate-limited", retryAt);
+      }),
+      {
+        message: `${providerHost}: HTTP 429 cooldown could not be recorded (${retryAt}); resume at ${resume}; Error: cooldown save failed`,
+      },
+    );
+    assert.deepEqual(attempts, ["consult", "cooldown", "cooldown"]);
+    assert.equal((await f.read()).providerCooldown, undefined);
+  } finally {
+    save.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test("a 429 is retained when the second state commit can take the lock", async () => {
+  const f = await resilienceFixture();
+  const held = heldProbe();
+  const ticking = f.step(held.probe);
+  await held.entered;
+  const lock = `${f.path}.lock`;
+  await mkdir(lock);
+  held.resolve(transientObservation("rate-limited"));
+  await delay(3_000);
+  await rmdir(lock);
+  const line = await ticking;
+  assert.ok(line.providerCooldown);
+  assert.equal(line.providerProbe, undefined);
+  assert.equal((await f.read()).providerCooldown?.consecutive, 1);
+});
+
+async function hangingProbe(dir: string) {
+  const script = join(dir, "provider");
+  const pidPath = join(dir, "provider.pid");
+  await writeFile(
+    script,
+    `#!/bin/sh\necho $$ > '${pidPath}'\nexec /bin/sleep 600\n`,
+    { mode: 0o700 },
+  );
+  const argv = [
+    process.execPath,
+    "-e",
+    `require("node:child_process").spawnSync(${JSON.stringify(script)})`,
+  ];
+  return {
+    argv,
+    pid: async () => Number((await readFile(pidPath, "utf8")).trim()),
+  };
+}
+
+test("real probe cap kills the process group and settles before releasing the claim", async () => {
+  assert.ok(snapshotBudgetMs + 5_000 <= probeCapMs);
+  assert.equal(probeClaimMs, probeCapMs + 30_000);
+  const dir = await mkdtemp(join(tmpdir(), "hosted-cap-"));
+  const capped = await hangingProbe(dir);
+  await assert.rejects(readProbe(capped.argv, 750), (error: Error) => {
+    assert.match(error.message, /Hosted probe timed out/);
+    assert.ok(!(error instanceof UnsettledProbeError));
+    return true;
+  });
+  const cappedPid = await capped.pid();
+  assert.throws(() => process.kill(cappedPid, 0), { code: "ESRCH" });
+  const f = await hostedGateFixture("waiting");
+  const throughTick = await hangingProbe(f.dir);
+  await locked(f.path, (state) => {
+    state.hostedMonitor = {
+      probeCommand: throughTick.argv,
+      deadline: hostedIso(Date.now() + 950),
+    };
+  });
+  const line = await f.step(f.transport, readProbe);
+  assert.ok(line.recorded.includes("hosted: timed-out"));
+  assert.equal(line.providerProbe, undefined);
+  const state = await f.read();
+  assert.equal(state.providerProbe, undefined);
+  assert.equal(state.hosted?.status, "timed-out");
+  const tickPid = await throughTick.pid();
+  assert.throws(() => process.kill(tickPid, 0), { code: "ESRCH" });
+});
+
+test("a real provider child surviving the probe leader holds the claim across expiry and hosted timeout", async () => {
+  const f = await resilienceFixture();
+  const pidPath = join(f.dir, "probe-group.pid");
+  await locked(f.path, (state) => {
+    if (!state.hostedMonitor) throw new Error("expected hosted monitor");
+    state.hostedMonitor.probeCommand = [
+      process.execPath,
+      "-e",
+      `require("node:fs").writeFileSync(${JSON.stringify(pidPath)}, String(process.pid));
+       require("node:child_process").spawn("/bin/sleep", ["10"], { stdio: "ignore" }).unref();`,
+    ];
+  });
+  try {
+    const unsettled = await f.step(readProbe);
+    assert.match(
+      unsettled.hosted?.lastError ?? "",
+      /process group still exists/,
+    );
+    assert.ok(unsettled.providerProbe);
+    f.at(Date.parse(unsettled.providerProbe.expires) + 1);
+    const afterExpiry = await f.step(unexpectedProbe);
+    assert.deepEqual(afterExpiry.recorded, []);
+    assert.deepEqual(afterExpiry.providerProbe, unsettled.providerProbe);
+    f.at(f.deadline);
+    const timedOut = await f.step(unexpectedProbe);
+    assert.deepEqual(timedOut.recorded, ["hosted: timed-out"]);
+    assert.deepEqual(timedOut.providerProbe, unsettled.providerProbe);
+    assert.equal(f.watchers().length, 0);
+  } finally {
+    const groupId = Number(await readFile(pidPath, "utf8").catch(() => ""));
+    if (groupId > 0) {
+      try {
+        process.kill(-groupId, "SIGKILL");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      }
+    }
   }
 });
 
@@ -6272,6 +7178,44 @@ async function cleanupFixture(
   };
 }
 type CleanupFixture = Awaited<ReturnType<typeof cleanupFixture>>;
+
+test("cleanup waits for a timed-out gate's live probe to record its late 429", async () => {
+  const c = await cleanupFixture();
+  const now = Date.now();
+  const deadline = now + 1_000;
+  await locked(c.path, (state) => {
+    state.publication = hostedReceipt;
+    state.hosted = { ...hostedReceipt, status: "waiting", findings: [] };
+    state.hostedMonitor = {
+      deadline: hostedIso(deadline),
+      probeCommand: ["probe"],
+    };
+  });
+  const held = heldProbe();
+  const running = tick(c.path, {}, c.transport, held.probe, () => now);
+  await held.entered;
+  const timedOut = await tick(
+    c.path,
+    {},
+    c.transport,
+    unexpectedProbe,
+    () => deadline,
+  );
+  assert.deepEqual(timedOut.recorded, ["hosted: timed-out"]);
+  assert.equal(timedOut.watcher.status, "stopped");
+  try {
+    await assert.rejects(c.run(), /Cleanup.*probe/);
+    await c.untouched();
+  } finally {
+    held.resolve(transientObservation("rate-limited"));
+    await running;
+  }
+  const state = JSON.parse(await readFile(c.path, "utf8")) as Workflow;
+  assert.equal(state.hosted?.status, "timed-out");
+  assert.equal(state.providerCooldown?.consecutive, 1);
+  assert.equal(state.providerProbe, undefined);
+  assert.equal((await c.run()).targets.scratch.status, "removed");
+});
 
 test("GREEN pi-workflow: authorized cleanup removes labelled terminals children first, never the caller, then the clean linked worktree and the scratch folder", async () => {
   const c = await cleanupFixture();

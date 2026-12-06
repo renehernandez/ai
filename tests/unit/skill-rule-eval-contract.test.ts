@@ -191,6 +191,40 @@ test("GREEN skill-rule-evals: delivery exercises execution and publication with 
   );
 });
 
+test("RED skill-rule-evals: Finish cannot read through a hosted probe claim or unrecorded cooldown", () => {
+  assert.deepEqual(simulatedCoverageGap("hosted-recovery-without-owner"), [
+    "hosted-recovery-without-owner",
+  ]);
+  const workflow = read("skills/herdr-orchestration/references/workflow.md");
+  assert.match(
+    workflow,
+    /carries `providerCooldown` or\s+`providerProbe`[^.]*no read\s+or write on that host/,
+  );
+  assert.match(
+    workflow,
+    /429 could not be recorded[\s\S]*?runs no `tick` before\s+the named resume time/,
+  );
+});
+
+test("GREEN skill-rule-evals: managed hosted errors stay visible and recovery requires a fresh tick", () => {
+  assert.deepEqual(
+    currentManagedSkillCoverageGaps(["herdr-orchestration", "finish"]),
+    [],
+  );
+  const workflow = read("skills/herdr-orchestration/references/workflow.md");
+  assert.match(workflow, /transient read failure keeps the gate\s+`waiting`/);
+  assert.match(workflow, /report the first hosted probe error/);
+  assert.match(
+    workflow,
+    /surviving\s+probe group holds the claim past `expires`/,
+  );
+  assert.match(workflow, /Cleanup refuses while a probe claim is live/);
+  assert.match(
+    workflow,
+    /fresh result line with `tick`[^.]*\. Only when that\s+line carries neither field and no hosted gate is waiting, make one lightweight\s+MR read/,
+  );
+});
+
 const managedSkills = (
   axConfig.blocks["personal-skills"] as {
     skills: Array<{ names: string[] }>;
