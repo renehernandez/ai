@@ -202,11 +202,11 @@ export async function newWorktree(io, dir, name) {
 export const ORCHESTRATOR_ARGV = [
   "sh",
   "-c",
-  'exec node "$HOME/.agents/hooks/pi/launch.ts" orchestrator',
+  'exec node "$HOME/.agents/hooks/pi/launch.ts" plan',
 ];
 
 // A fresh worktree of the project at dir, then a space in it that starts the
-// managed orchestrator. io: newWorktree's io plus newSpace(args). A newSpace
+// managed planner. io: newWorktree's io plus newSpace(args). A newSpace
 // error keeps its properties and gains the `worktree` { path, branch }.
 export async function newProjectSpace(io, dir, name) {
   const made = await newWorktree(io, dir, name);

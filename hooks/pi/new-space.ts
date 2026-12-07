@@ -4,7 +4,6 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isOrchestratorRole } from "./policy.ts";
 
 const directory = dirname(fileURLToPath(import.meta.url));
 
@@ -130,9 +129,8 @@ export async function runNewSpace(request: NewSpaceRequest): Promise<void> {
   notify(message, level);
 }
 
-// Only the orchestrator, the session a person talks to, gets the command.
 export function registerNewSpace(pi: NewSpacePi, role: string): void {
-  if (!isOrchestratorRole(role)) return;
+  if (role !== "plan") return;
   let running = false;
   pi.registerCommand("new-space", {
     description:

@@ -237,10 +237,10 @@ test("agents name their Herdr space after the current work", () => {
   assert.match(startup, /work\s+changes direction/);
   assert.match(startup, /never pass\s+an empty name/i);
   assert.match(startup, /skip the step silently/i);
-  // Managed Pi: only the orchestrator renames, automatically and on a cadence.
+  // Managed Pi: only the planner renames, automatically and on a cadence.
   assert.match(
     startup,
-    /adapter names the space automatically for the `orchestrator` role\s+only/,
+    /adapter names the space automatically for the `plan` role only/,
   );
   assert.match(
     startup,
@@ -248,7 +248,7 @@ test("agents name their Herdr space after the current work", () => {
   );
   assert.match(
     startup,
-    /No\s+managed role, the orchestrator included, runs the rename itself: the\s+managed policy denies `herdr-app do space\.rename` to every role, so only the\s+orchestrator's adapter renames the space, and the `planner` alias,\s+implementers, reviewers, authors, consult planners, and `side` never do\./,
+    /Other\s+managed roles leave the space name to the planner\x27s adapter/,
   );
   assert.doesNotMatch(startup, /rename the space by hand/);
   // Unmanaged top-level sessions keep the manual step.
@@ -546,15 +546,11 @@ test("AI repo overrides the general change-size limits for this repository only"
     " ",
   );
 
+  assert.match(repoAgents, /Ship one coherent final MR/);
   assert.match(
     repoAgents,
-    /For this repository only.*at most 15 changed files and 1,500 changed lines/,
+    /15-file and 1,500-changed-line targets are advisory/,
   );
-  assert.match(
-    repoAgents,
-    /above 30 files or 3,000 changed lines returns to Plan/,
-  );
-  assert.match(repoAgents, /50-file hard cap/);
   assert.match(
     gitRules,
     /More than 15 files or 1,000 changed lines returns to Plan/,

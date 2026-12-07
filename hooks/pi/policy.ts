@@ -6,7 +6,6 @@ import { findForcePush } from "../block-agent-force-push.ts";
 import { evaluateCommand } from "../block-delete-outside-cwd.ts";
 import {
   basename,
-  isCompoundCommand,
   isShellCommandFlag,
   SHELLS,
   type ShellWord,
@@ -14,21 +13,17 @@ import {
   unwrap,
 } from "../shell-command.ts";
 import { findNewSpaceCreation } from "./new-space-policy.ts";
-import { packageManagerOptions, packageSubcommand } from "./package-manager.ts";
+import type { Route } from "./provider-route.ts";
 
-// `planner` is the orchestrator's earlier name; it keeps identical policy so sessions launched under it still work.
 export const roles = [
+  "plan",
   "orchestrator",
-  "planner",
   "implementer",
-  "author-default",
-  "author-deep",
   "review-correctness",
   "review-quality",
   "review-architecture",
   "review-simplification",
   "review-contract",
-  "review-astra",
   "consult-primary",
   "consult-secondary",
   // A person's `/side` command starts this role in a Herdr tab; the workflow runner never launches it.
@@ -40,13 +35,12 @@ export type Contract = {
   model: string;
   thinking: string;
   nonce: string;
+  routes?: Route[];
 };
 export const readTools = ["read", "grep", "find", "ls"];
 export const writeTools = [...readTools, "bash", "edit", "write", "mcp"];
 // Consult planners get no shell, edit, or write tools; their user-configured MCP stays available.
 export const consultTools = [...readTools, "mcp"];
-// Plan authors write only inside .agents/plans and get no shell, so the implementer commits the plan.
-export const authorTools = [...consultTools, "edit", "write"];
 // Side sessions read only inside their worktree and search the web through pi-web-search; no shell, edits, or MCP.
 export const sideTools = [...readTools, "web_search"];
 
@@ -72,7 +66,6 @@ export function parseContract(value: unknown): Contract {
 
 export function allowedTools(role: string): string[] {
   if (role.startsWith("review-")) return readTools;
-  if (role.startsWith("author-")) return authorTools;
   if (role === "side") return sideTools;
   return role.startsWith("consult-") ? consultTools : writeTools;
 }
@@ -190,183 +183,8 @@ export function findHerdrDenial(command: string): string | undefined {
   return undefined;
 }
 
-// Nested shell `-c` and `env -S` payloads are checked like the outer command; an uninspectable one counts as compound.
-function compoundPayload(words: ShellWord[]): boolean {
-  const { words: unwrapped, splitCommand } = unwrap(words);
-  if (splitCommand)
-    return splitCommand.dynamic || findCompoundCommand(splitCommand.value);
-  if (!SHELLS.has(basename(unwrapped[0]?.value ?? ""))) return false;
-  const flag = unwrapped.findIndex((word) => isShellCommandFlag(word.value));
-  const nested = flag >= 0 ? unwrapped[flag + 1] : undefined;
-  return (
-    nested !== undefined &&
-    (nested.dynamic || findCompoundCommand(nested.value))
-  );
-}
-
-export function findCompoundCommand(command: string): boolean {
-  return isCompoundCommand(command) || tokenize(command).some(compoundPayload);
-}
-
-const orchestratorRoles = new Set(["orchestrator", "planner"]);
-// The session a person talks to: the orchestrator and its planner alias.
 export const isOrchestratorRole = (role: string): boolean =>
-  orchestratorRoles.has(role);
-const compoundRoles = new Set([...orchestratorRoles, "implementer"]);
-
-// Git subcommands that change branch content; the orchestrator delegates them to a runner-launched implementer.
-const orchestratorGitMutations = new Set([
-  "add",
-  "am",
-  "apply",
-  "checkout",
-  "checkout-index",
-  "cherry-pick",
-  "commit",
-  "commit-tree",
-  "merge",
-  "mv",
-  "read-tree",
-  "rebase",
-  "reset",
-  "restore",
-  "revert",
-  "rm",
-  "stash",
-  "switch",
-  "update-ref",
-]);
-const gitValueOptions = new Set([
-  "-C",
-  "-c",
-  "--git-dir",
-  "--work-tree",
-  "--namespace",
-]);
-
-function gitMutation(words: ShellWord[]): string | undefined {
-  const { words: unwrapped, splitCommand } = unwrap(words);
-  if (splitCommand)
-    return splitCommand.dynamic
-      ? "<dynamic split command>"
-      : findOrchestratorGitMutation(splitCommand.value);
-  if (unwrapped.length === 0) return undefined;
-  const next = unwrapped[1]?.value ?? "";
-  if (unwrapped[0].dynamic && orchestratorGitMutations.has(next)) return next;
-  const executable = basename(unwrapped[0].value);
-  if (SHELLS.has(executable)) {
-    const flag = unwrapped.findIndex((word) => isShellCommandFlag(word.value));
-    const nested = flag >= 0 ? unwrapped[flag + 1] : undefined;
-    return nested ? findOrchestratorGitMutation(nested.value) : undefined;
-  }
-  if (executable !== "git") return undefined;
-  let index = 1;
-  while (index < unwrapped.length) {
-    const word = unwrapped[index];
-    if (word.dynamic) return word.value || "<dynamic subcommand>";
-    if (!word.value.startsWith("-")) break;
-    index += gitValueOptions.has(word.value) ? 2 : 1;
-  }
-  const subcommand = unwrapped[index]?.value;
-  if (!subcommand) return undefined;
-  if (orchestratorGitMutations.has(subcommand)) return subcommand;
-  // A pull that may merge creates an orchestrator-authored commit; a fast-forward only moves to published history.
-  if (
-    subcommand === "pull" &&
-    !unwrapped.slice(index + 1).some((word) => word.value === "--ff-only")
-  )
-    return subcommand;
-  return undefined;
-}
-
-export function findOrchestratorGitMutation(
-  command: string,
-): string | undefined {
-  for (const words of tokenize(command)) {
-    const match = gitMutation(words);
-    if (match) return match;
-  }
-  return undefined;
-}
-
-// Package-manager subcommands, with their aliases, that change dependencies; the orchestrator delegates them to an implementer.
-const dependencyChanges = new Set([
-  "add",
-  "ci",
-  "cit",
-  "clean-install",
-  "i",
-  "ic",
-  "in",
-  "ins",
-  "inst",
-  "insta",
-  "instal",
-  "install",
-  "install-ci-test",
-  "install-clean",
-  "install-test",
-  "isnt",
-  "isnta",
-  "isntal",
-  "isntall",
-  "it",
-  "r",
-  "remove",
-  "rm",
-  "udpate",
-  "un",
-  "uninstall",
-  "unlink",
-  "up",
-  "update",
-  "upgrade",
-]);
-
-function dependencyChange(words: ShellWord[]): string | undefined {
-  const { words: unwrapped, splitCommand } = unwrap(words);
-  if (splitCommand)
-    return splitCommand.dynamic
-      ? "<dynamic split command>"
-      : findDependencyChange(splitCommand.value);
-  if (unwrapped.length === 0) return undefined;
-  if (unwrapped[0].dynamic) {
-    // A dynamic executable may be a package manager with any options, so any later dependency subcommand or dynamic word fails closed.
-    const match = unwrapped
-      .slice(1)
-      .find((word) => word.dynamic || dependencyChanges.has(word.value));
-    return match && (match.value || "<dynamic subcommand>");
-  }
-  const executable = basename(unwrapped[0].value);
-  if (SHELLS.has(executable)) {
-    const flag = unwrapped.findIndex((word) => isShellCommandFlag(word.value));
-    const nested = flag >= 0 ? unwrapped[flag + 1] : undefined;
-    return nested ? findDependencyChange(nested.value) : undefined;
-  }
-  const options = packageManagerOptions.get(executable);
-  if (!options) return undefined;
-  const found = packageSubcommand(unwrapped, options);
-  if ("error" in found) return found.error;
-  const subcommand = unwrapped[found.index]?.value;
-  return subcommand && dependencyChanges.has(subcommand)
-    ? subcommand
-    : undefined;
-}
-
-export function findDependencyChange(command: string): string | undefined {
-  for (const words of tokenize(command)) {
-    const match = dependencyChange(words);
-    if (match) return match;
-  }
-  return undefined;
-}
-
-function insideGitWorkTree(path: string): boolean {
-  for (let directory = dirname(path); ; directory = dirname(directory)) {
-    if (existsSync(join(directory, ".git"))) return true;
-    if (dirname(directory) === directory) return false;
-  }
-}
+  role === "orchestrator";
 
 // Pi's tools normalize Unicode spaces, strip one leading `@`, then expand `~` or a `file://` URL
 // (Pi `resolveToCwd`); the policy resolves the same way so it judges the path the tool opens.
@@ -398,17 +216,6 @@ function readVariant(path: string): string {
       curly(nfd),
     ].find((candidate) => existsSync(candidate)) ?? path
   );
-}
-
-// The orchestrator writes only private task files; plans belong to a fresh author and implementation to a fresh implementer.
-function orchestratorWriteDenial(
-  input: Record<string, unknown>,
-  cwd: string,
-): string | undefined {
-  const target = writeTarget(input, cwd);
-  if (!target) return "Orchestrator writes require an explicit path";
-  if (!insideGitWorkTree(target)) return undefined;
-  return `Orchestrator policy: ${target} is inside a Git work tree; the orchestrator writes only private task files outside every Git work tree, plans go to a fresh author through the runner \`author\`, and implementation goes to a fresh implementer through the runner handoff or repair`;
 }
 
 // The realpath of a target that may not exist yet: its deepest existing ancestor, resolved, plus the rest.
@@ -457,40 +264,19 @@ function sideReadDenial(
     return "Side policy: a pattern that is absolute, starts with `~` or `file:`, or has a `..` segment can leave the worktree";
 }
 
-function authorWriteDenial(
-  input: Record<string, unknown>,
-  cwd: string,
-): string | undefined {
-  const target = writeTarget(input, cwd);
-  if (!target) return "Author writes require an explicit path";
-  if (target.startsWith(`${resolve(cwd, ".agents/plans")}${sep}`))
-    return undefined;
-  return `Author policy: ${target} is outside .agents/plans; plan authors write only plan files there`;
-}
-
 export function shellDenial(
   command: unknown,
   cwd: string,
-  denyCompound: boolean,
-  orchestrator = false,
+  restrictHerdr: boolean,
 ): string | undefined {
   if (typeof command !== "string") return "Shell command must be a string";
   const force = findForcePush(command);
   if (force) return `Force-push policy: ${force.detail}`;
   const deletion = evaluateCommand(command, cwd);
   if (deletion) return `Deletion policy: ${deletion.detail}`;
-  if (denyCompound && findCompoundCommand(command))
-    return "Shell discipline (rules/command-and-tools.md): compound commands are denied; issue one command per tool call without `&&`, `||`, `;`, pipes, background `&`, subshells, command substitution, or newline-separated commands";
-  const herdr = findHerdrDenial(command);
+  const herdr = restrictHerdr && findHerdrDenial(command);
   if (herdr)
     return `herdr-core policy: \`${herdr}\` is not on the managed allow-list; the workflow runner is the only dispatcher. Allowed: hc ls, get, read, wait, events, templates, schema, machine ls, file read, server status, --help, --skill, -V; herdr-app ls, status, commands, shot, --help, --skill, --version`;
-  if (!orchestrator) return undefined;
-  const mutation = findOrchestratorGitMutation(command);
-  if (mutation)
-    return `Orchestrator policy: \`git ${mutation}\` changes branch content; the orchestrator delegates code, merges, and conflict resolution to a fresh implementer through the runner handoff or repair`;
-  const dependency = findDependencyChange(command);
-  if (dependency)
-    return `Orchestrator policy: package-manager \`${dependency}\` changes dependencies; the orchestrator delegates dependency changes to a fresh implementer through the runner handoff or repair, and \`pnpm run\`, \`pnpm exec\`, \`pnpm dlx\`, \`npm run\`, and \`npx\` remain available`;
 }
 
 export function toolDenial(
@@ -498,7 +284,7 @@ export function toolDenial(
   name: string,
   input: Record<string, unknown>,
   cwd: string,
-  // Shell discipline governs agent tool calls; a person's own `!` commands skip only the compound check.
+  // The Herdr allow-list applies to implementer agent calls, not a person's `!` commands.
   origin: "agent" | "user" = "agent",
 ): string | undefined {
   // pi-mcp-adapter runs each `mcp({ tool })` call as a nested `mcp__<server>__<tool>` call.
@@ -509,8 +295,7 @@ export function toolDenial(
     const denial = shellDenial(
       input.command,
       cwd,
-      origin === "agent" && compoundRoles.has(role),
-      origin === "agent" && isOrchestratorRole(role),
+      origin === "agent" && role === "implementer",
     );
     if (denial || origin !== "agent") return denial;
     const form = findNewSpaceCreation(input.command as string);
@@ -518,10 +303,6 @@ export function toolDenial(
       ? `New-space policy: \`${form}\` creates a worktree and opens a Herdr space; agents may run only \`new-space.ts --list\` or \`--help\`. Ask the user to type \`/new-space <project>\`.`
       : undefined;
   }
-  if (isOrchestratorRole(role) && (name === "edit" || name === "write"))
-    return orchestratorWriteDenial(input, cwd);
-  if (role.startsWith("author-") && (name === "edit" || name === "write"))
-    return authorWriteDenial(input, cwd);
   if (role === "side") return sideReadDenial(name, input, cwd);
   if (name === "mcp" && input.action !== undefined)
     return "MCP configuration and authentication actions require explicit operator handling";
@@ -542,9 +323,12 @@ export function runtimeDenial(
 ): string | undefined {
   if (
     !model ||
-    model.provider !== c.provider ||
-    model.id !== c.model ||
-    thinking !== c.thinking
+    !(c.role === "plan" && c.routes ? c.routes : [c]).some(
+      (route) =>
+        model.provider === route.provider &&
+        model.id === route.model &&
+        thinking === route.thinking,
+    )
   )
     return "Active Pi model or thinking level does not match the fixed role";
 }

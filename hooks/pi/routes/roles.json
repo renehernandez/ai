@@ -1,27 +1,23 @@
 {
+  "plan": {
+    "label": "Plan",
+    "routes": ["opus:medium", "fable:medium"]
+  },
   "orchestrator": {
     "label": "Orchestrator",
-    "routes": ["sonnet:medium"]
+    "routes": ["sonnet:high"]
   },
   "implementer": {
     "label": "Sol · Implement",
-    "routes": ["sol:medium"]
-  },
-  "author-default": {
-    "label": "Sol · Default Author",
-    "routes": ["sol:medium"]
-  },
-  "author-deep": {
-    "label": "Fable · Deep Author",
-    "routes": ["fable:medium"]
+    "routes": ["sol:high"]
   },
   "review-correctness": {
     "label": "Opus · Correctness Review",
     "routes": ["opus:medium"]
   },
   "review-quality": {
-    "label": "Terra · Risk & Quality Review",
-    "routes": ["terra:high"]
+    "label": "Sol · Risk & Quality Review",
+    "routes": ["sol:medium"]
   },
   "review-architecture": {
     "label": "Sol · Architecture Review",

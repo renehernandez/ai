@@ -22,6 +22,7 @@ import {
   type CleanupReceipt,
   type CleanupTarget,
   inFlight,
+  isLight,
   liveProviderProbe,
   locked,
   nonempty,
@@ -30,6 +31,7 @@ import {
   requireThat,
   type Transport,
   unsettledConsult,
+  unresolvedWriters,
   type Workflow,
 } from "./workflow-state.ts";
 
@@ -249,6 +251,29 @@ async function removeTerminals(
     : { status: "skipped", target, reason: "no labelled terminals" };
 }
 
+function providerBusy(state: Workflow, now = Date.now()) {
+  return (
+    liveProviderProbe(state, now) ||
+    (isLight(state) &&
+      state.providerCooldown &&
+      Date.parse(state.providerCooldown.until) > now)
+  );
+}
+
+function cleanupBlockers(state: Workflow) {
+  if (isLight(state)) return unresolvedWriters(state);
+  // Older states retain their original cleanup gate, including their plan-writing slot.
+  const old = state as Workflow & { author?: { session?: { status: string } } };
+  const pending = inFlight(state);
+  if (
+    ["reserved", "running", "ambiguous", "conflict"].includes(
+      old.author?.session?.status ?? "",
+    )
+  )
+    pending.push("legacy plan writer");
+  return [...pending, ...unsettledConsult(state)];
+}
+
 // Removes the workflow's terminals, its linked worktree when safe, and its scratch folder after validating every target.
 export async function cleanup(
   path: string,
@@ -256,7 +281,7 @@ export async function cleanup(
   caller: { terminalId?: string; cwd?: string },
   transport: Transport = herdr,
   tempRoots: string[] = defaultTempRoots(),
-): Promise<{ targets: CleanupReceipt }> {
+): Promise<{ targets: CleanupReceipt; notes?: string[] }> {
   requireThat(
     nonempty(input.authorizationSource) &&
       /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(input.head),
@@ -264,30 +289,22 @@ export async function cleanup(
   );
   const saved = JSON.parse(await readFile(path, "utf8"));
   requireHerdrTransport(saved);
-  const pending = inFlight(saved);
+  const pending = cleanupBlockers(saved);
   requireThat(
     !pending.length,
     `Cleanup refuses while work is in flight: ${pending.join(", ")}`,
   );
   requireThat(
-    !liveProviderProbe(saved, Date.now()),
-    "Cleanup waits for the live provider probe to settle",
-  );
-  const unsettled = unsettledConsult(saved);
-  requireThat(
-    !unsettled.length,
-    `Cleanup waits for the current consult to settle: ${unsettled.join(", ")}`,
+    !providerBusy(saved),
+    "Cleanup waits for the live provider probe to settle and any host cooldown to expire",
   );
   // Every check that can refuse runs first and mutates nothing; the reservation is saved before the first removal, so later actions refuse.
   // The watcher stops and this workflow's wake request goes only after the reservation, in the receipt's terminal step.
-  const { state, targets } = await locked(path, async (state) => {
+  const { state, targets, notes } = await locked(path, async (state) => {
+    requireThat(!cleanupBlockers(state).length, "Work started before cleanup");
     requireThat(
-      !inFlight(state).length && !unsettledConsult(state).length,
-      "Work started before cleanup",
-    );
-    requireThat(
-      !liveProviderProbe(state, Date.now()),
-      "Cleanup waits for the live provider probe to settle",
+      !providerBusy(state),
+      "Cleanup waits for the live provider probe to settle and any host cooldown to expire",
     );
     requireThat(
       state.finished || nonempty(input.reason),
@@ -308,7 +325,11 @@ export async function cleanup(
       worktree: { status: "remaining", target: resolve(state.cwd) },
       scratch,
     };
-    return { state: structuredClone(state), targets };
+    const pending = inFlight(state);
+    const notes = pending.length
+      ? [`Cleanup abandoned read-only work: ${pending.join(", ")}`]
+      : [];
+    return { state: structuredClone(state), targets, notes };
   });
   let watcherStopped = false;
   const step = async <T>(name: string, body: () => Promise<T>) => {
@@ -356,5 +377,5 @@ export async function cleanup(
       await rm(targets.scratch.target, { recursive: true });
       targets.scratch.status = "removed";
     });
-  return { targets };
+  return { targets, ...(notes.length ? { notes } : {}) };
 }

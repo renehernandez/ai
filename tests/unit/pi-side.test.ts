@@ -10,7 +10,13 @@ import {
   readRoutes,
 } from "../../hooks/pi/launch.ts";
 import { parseRoute } from "../../hooks/pi/provider-route.ts";
-import { openSide, registerSide, sideSlug } from "../../hooks/pi/side.ts";
+import {
+  openSide,
+  registerOrchestrate,
+  registerSide,
+  sideSlug,
+  type SidePi,
+} from "../../hooks/pi/side.ts";
 import { resolvePiRoutes } from "../../scripts/ax/pi-routes.ts";
 
 const sideRoute = parseRoute(resolvePiRoutes("personal").side.routes[0]);
@@ -56,6 +62,58 @@ function tabNewArguments(calls: Call[]) {
     argv: string[];
   };
 }
+
+test("/orchestrate is plan-only and opens exactly one tab with the plan and verbatim orders", async () => {
+  const hooks = hooksDirectory();
+  const terminal = process.env.HC_TERMINAL_ID;
+  process.env.HC_TERMINAL_ID = "t8";
+  try {
+    const { calls, exec } = runner(space);
+    const commands = new Map<
+      string,
+      Parameters<SidePi["registerCommand"]>[1]
+    >();
+    const pi: SidePi = {
+      exec,
+      registerCommand: (name, cmd) => {
+        commands.set(name, cmd);
+      },
+    };
+    registerOrchestrate(pi, "orchestrator", hooks);
+    assert.equal(commands.size, 0);
+    registerOrchestrate(pi, "plan", hooks);
+    const command = commands.get("orchestrate");
+    assert.ok(command);
+    const ctx = { cwd: "/work/tree", ui: { notify: () => {} } };
+    await command.handler("../outside.md", ctx);
+    assert.equal(calls.length, 0);
+    await command.handler(
+      ".agents/plans/ship.md one MR; no merge\nKeep the notes.",
+      ctx,
+    );
+    assert.equal(
+      calls.filter(({ command }) => command === "herdr-app").length,
+      1,
+    );
+    const tab = tabNewArguments(calls);
+    assert.equal(tab.space, "sp1");
+    assert.equal(tab.folder, ctx.cwd);
+    const launch = launchArguments(
+      tab.argv.slice(2),
+      readRoutes(join(hooks, "routes.json")),
+      false,
+    );
+    assert.equal(launch.contract.role, "orchestrator");
+    assert.equal(
+      launch.question,
+      "Plan: .agents/plans/ship.md\nStanding orders: one MR; no merge\nKeep the notes.",
+    );
+  } finally {
+    if (terminal === undefined) delete process.env.HC_TERMINAL_ID;
+    else process.env.HC_TERMINAL_ID = terminal;
+    rmSync(hooks, { recursive: true, force: true });
+  }
+});
 
 test("side slugs lowercase the first words, cut to 24 characters, and trim dashes", () => {
   assert.equal(

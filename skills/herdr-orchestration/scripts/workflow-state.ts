@@ -4,12 +4,13 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rename,
   rm,
   writeFile,
 } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, resolve } from "node:path";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 
@@ -22,11 +23,8 @@ export type Role =
   | "review-architecture"
   | "review-simplification"
   | "review-contract"
-  | AuthorRole
   | PlannerRole;
 export type PlannerRole = "consult-primary" | "consult-secondary";
-export type AuthorRole = "author-default" | "author-deep";
-export type RiskFlag = "migration" | "cross-component-contract" | "rehearsal";
 export type Lens = { id: string; objective: string; [key: string]: unknown };
 export type Route = { provider: string; model: string; thinking: string };
 export type Outcome = {
@@ -52,23 +50,6 @@ export type Advice = {
   risks: string[];
   questions: string[];
   draft?: string;
-};
-// A plan author's parsed envelope; the runner hashes the plan file when a tick records it.
-export type PlanReport = {
-  path: string;
-  sha256: string;
-  summary: string;
-  openQuestions: string[];
-};
-// One plan-author assignment; every plan and revision gets a fresh one.
-export type Authoring = {
-  fingerprint: string;
-  brief: Snapshot;
-  role: AuthorRole;
-  riskFlags: RiskFlag[];
-  // Why this author: the person asked, a risk flag selected deep, or the default.
-  reason: "requested" | "risk-flags" | "default";
-  session: Review;
 };
 export type Consult = {
   fingerprint: string;
@@ -126,7 +107,6 @@ export type Review = {
   outcomes?: Record<string, Outcome>;
   report?: ImplementerReport;
   advice?: Advice;
-  plan?: PlanReport;
   error?: string;
   // Implementer worktree at the original reservation; a relaunch requires it unchanged.
   baseline?: WorktreeState;
@@ -143,7 +123,6 @@ export type StandingOrderChange = {
   id: string;
   op: "add" | "amend" | "retire";
   constraint?: string;
-  roundLimit?: 4 | 5;
   authorizationSource: string;
 };
 export type Step =
@@ -170,12 +149,6 @@ export type Decision = {
   id: string;
   action: "fix" | "dismiss" | "question";
   reason: string;
-  severity?: "critical" | "noncritical";
-  scope?: "in" | "out";
-};
-export type FallbackAssessment = {
-  role: Extract<Role, `review-${string}`>;
-  outcomes: Record<string, Outcome>;
 };
 export type Waiver = {
   phase: Phase | "hosted";
@@ -218,8 +191,6 @@ export type Input = Partial<Receipt> &
   Partial<Waiver> & {
     phase?: Phase | "hosted";
     decisions?: Decision[];
-    roundLimit?: number;
-    assessments?: FallbackAssessment[];
     stage?: "start" | "complete";
     verification?: string;
     deliveryPolicy?: DeliveryPolicy;
@@ -245,9 +216,7 @@ export type Round = {
   head?: string;
   // Uncommitted worktree files observed at dispatch; evidence only, never reviewed.
   uncommitted?: string[];
-  // 0 before publication; n for the local rounds of hosted feedback batch n.
-  cycle?: number;
-  // The authored plan's digest a planning round reviewed.
+  // The plan digest seen by the planning round.
   planSha?: string;
   reviews: Record<string, Review>;
 };
@@ -259,19 +228,6 @@ export type Repair = {
   targetBase?: string;
   userFeedback?: { statement: string; authorizationSource: string };
   session?: Review & { brief: Snapshot };
-};
-// A superseded round keeps its triage and repair; a new head or plan needs its own round.
-export type ArchivedRound = {
-  round: Round;
-  decisions?: Decision[];
-  assessments?: FallbackAssessment[];
-  repair?: Repair;
-};
-export type ArchivedHostedBatch = {
-  publication: Receipt;
-  hosted?: Hosted;
-  decisions?: Decision[];
-  repair?: Repair;
 };
 export type CleanupTarget = {
   status: "removed" | "skipped" | "remaining";
@@ -286,7 +242,10 @@ export type Workflow = {
   version: 1;
   // `sol-focused-v1` and `focused-v2` mark the earlier three- and four-reviewer rosters; only `focused-v3` states may continue.
   reviewMode?: "sol-focused-v1" | "focused-v2" | "focused-v3";
-  orchestration?: "planner-v1" | "planner-v2";
+  orchestration?: string;
+  planPath?: string;
+  notes?: string[];
+  hostedRepairUsed?: boolean;
   // States without this marker were written by the Paseo runner and refuse every action except `status`.
   transport?: "herdr-core";
   // Labels every launched terminal `ax.workflow=<id>`.
@@ -339,20 +298,12 @@ export type Workflow = {
   lenses: Record<Phase, Lens[]>;
   timeoutSeconds: number;
   rounds: Partial<Record<Phase, Round>>;
-  priorRounds?: {
-    planning?: ArchivedRound[];
-    implementation?: ArchivedRound[];
-    hosted?: ArchivedHostedBatch[];
-  };
   decisions: Partial<Record<Phase | "hosted", Decision[]>>;
-  assessments: Partial<Record<Phase, FallbackAssessment[]>>;
   waivers: Waiver[];
   handoff?: Review & { brief: Snapshot; planResolution: Snapshot };
   // Advisory planner consults; they never gate phase progression.
   consult?: Consult;
   priorConsults?: Consult[];
-  author?: Authoring;
-  priorAuthors?: Authoring[];
   repairs: Partial<Record<"implementation" | "hosted", Repair>>;
   deliveryPolicy?: DeliveryPolicy;
   publication?: Receipt;
@@ -377,10 +328,8 @@ export type Workflow = {
     authorization?: Workflow["currentAuthorization"];
     artifactUrl?: string;
     rounds: Workflow["rounds"];
-    priorRounds?: Workflow["priorRounds"];
     handoff?: Workflow["handoff"];
     decisions: Workflow["decisions"];
-    assessments: Workflow["assessments"];
     waivers: Waiver[];
     repairs: Workflow["repairs"];
     publication?: Receipt;
@@ -416,19 +365,8 @@ export const plannerRoles: PlannerRole[] = [
   "consult-primary",
   "consult-secondary",
 ];
-export const authorRoles: AuthorRole[] = ["author-default", "author-deep"];
-export const riskFlags: RiskFlag[] = [
-  "migration",
-  "cross-component-contract",
-  "rehearsal",
-];
-// States initialized before plan authors have no author routes; their orchestrator wrote the plan.
-export function authored(state: Workflow) {
-  return authorRoles.every((role) => state.routes[role]);
-}
 export const roles: Role[] = [
   "implementer",
-  ...authorRoles,
   "review-correctness",
   "review-quality",
   "review-architecture",
@@ -497,65 +435,22 @@ export const paseoStateRefusal =
 export function requireHerdrTransport(state: Workflow) {
   requireThat(state.transport === "herdr-core", paseoStateRefusal);
 }
+export const isLight = (state: Workflow) => state.orchestration === "light-v1";
 export function requireOrchestration(state: Workflow) {
   requireHerdrTransport(state);
-  requireCurrentReviewMode(state);
   requireThat(
-    state.orchestration === "planner-v2",
-    "Workflow state predates planner orchestration with head-keyed review; it stays readable through status, but tick and orchestrator dispatch refuse it",
+    isLight(state),
+    "Workflow state predates light-v1; it stays readable through status, but tick and dispatch require a new state",
   );
+  requireCurrentReviewMode(state);
 }
-const defaultReviewRounds = 3;
-export const maxHostedBatches = 3;
-// Hosted feedback batch n follows the nth publication of a head.
-export function hostedBatch(state: Workflow) {
-  return (state.priorRounds?.hosted?.length ?? 0) + 1;
-}
-export function implementationCycle(state: Workflow) {
-  return state.publication ? hostedBatch(state) : 0;
-}
-// Rounds already dispatched in the current planning phase or implementation cycle.
-export function roundCount(state: Workflow, phase: Phase) {
-  const all = [
-    ...(state.priorRounds?.[phase] ?? []).map((item) => item.round),
-    ...(state.rounds[phase] ? [state.rounds[phase]] : []),
-  ];
-  if (phase === "planning") return all.length;
-  const cycle = implementationCycle(state);
-  return all.filter((round) => (round.cycle ?? 0) === cycle).length;
-}
-// Moves the current round, its triage, and its repair aside so the next round starts clean.
-export function archiveRound(state: Workflow, phase: Phase) {
-  const round = state.rounds[phase];
-  requireThat(round, "No round to archive");
-  const repair =
-    phase === "implementation" ? state.repairs.implementation : undefined;
-  state.priorRounds ??= {};
-  state.priorRounds[phase] ??= [];
-  state.priorRounds[phase].push({
-    round,
-    ...(state.decisions[phase] ? { decisions: state.decisions[phase] } : {}),
-    ...(state.assessments[phase]
-      ? { assessments: state.assessments[phase] }
-      : {}),
-    ...(repair ? { repair } : {}),
-  });
-  delete state.rounds[phase];
-  delete state.decisions[phase];
-  delete state.assessments[phase];
-  if (phase === "implementation") delete state.repairs.implementation;
-}
-// The newest head a runner-launched implementer produced, reviewed or not.
 export function latestHead(state: Workflow) {
-  const round = state.rounds.implementation;
-  if (state.repairs.implementation?.head)
-    return state.repairs.implementation.head;
-  if (
-    state.repairs.hosted?.head &&
-    (round?.cycle ?? 0) !== implementationCycle(state)
-  )
-    return state.repairs.hosted.head;
-  return round?.head ?? state.publication?.head;
+  return (
+    state.repairs.hosted?.head ??
+    state.publication?.head ??
+    state.repairs.implementation?.head ??
+    state.rounds.implementation?.head
+  );
 }
 // Binds a caller-supplied head to the worktree-verified head in the implementer's structured report.
 export function reportsHead(worker: Review | undefined, head: unknown) {
@@ -567,10 +462,9 @@ export function effectiveOrders(state: Workflow) {
     if (change.op === "retire") orders.delete(change.id);
     else orders.set(change.id, change);
   }
-  return [...orders.values()].map(({ id, constraint, roundLimit }) => ({
+  return [...orders.values()].map(({ id, constraint }) => ({
     id,
     constraint: constraint ?? "",
-    ...(roundLimit !== undefined && { roundLimit }),
   }));
 }
 export function ordersBlock(state: Workflow) {
@@ -579,7 +473,7 @@ export function ordersBlock(state: Workflow) {
     ? `Standing orders (effective set; follow each verbatim):\n${orders.map((order) => `- ${order.id}: ${order.constraint}`).join("\n")}`
     : "Standing orders: none recorded.";
 }
-export type WorkerKind = "implementer" | "author" | "review" | "consult";
+export type WorkerKind = "implementer" | "review" | "consult";
 // The one owner of per-kind worker behavior; call sites read it instead of inferring from phase or role prefix.
 export const capabilities: Record<
   WorkerKind,
@@ -608,17 +502,6 @@ export const capabilities: Record<
     degradesWhenAmbiguousPastTimeout: false,
     blocksProgression: true,
   },
-  // A failed author stops for the orchestrator; a fresh `author` call is its recovery.
-  author: {
-    baseline: false,
-    conflictWatch: false,
-    degrades: false,
-    retriesLaunchFailure: false,
-    degradesAfterRetry: false,
-    adoptable: false,
-    degradesWhenAmbiguousPastTimeout: false,
-    blocksProgression: true,
-  },
   review: {
     baseline: false,
     conflictWatch: false,
@@ -626,7 +509,7 @@ export const capabilities: Record<
     retriesLaunchFailure: true,
     degradesAfterRetry: true,
     adoptable: false,
-    degradesWhenAmbiguousPastTimeout: false,
+    degradesWhenAmbiguousPastTimeout: true,
     blocksProgression: true,
     degradedNote: "reduced independence",
   },
@@ -662,13 +545,6 @@ export function workers(state: Workflow): Worker[] {
       role: "implementer",
       kind: "implementer",
       worker: state.handoff,
-    });
-  if (state.author)
-    entries.push({
-      name: "author",
-      role: state.author.role,
-      kind: "author",
-      worker: state.author.session,
     });
   for (const phase of ["planning", "implementation"] as Phase[])
     for (const role of reviewRoles[phase]) {
@@ -770,6 +646,49 @@ export function blockingInFlight(state: Workflow, now = Date.now()) {
     ...hostedInFlight(state),
   ];
 }
+// Cleanup and continuation may abandon read-only work, not an unresolved writer.
+export function unresolvedWriters(state: Workflow) {
+  return workers(state)
+    .filter(
+      ({ kind, worker }) =>
+        kind === "implementer" &&
+        [
+          "reserved",
+          "running",
+          "ambiguous",
+          "undelivered",
+          "conflict",
+        ].includes(worker.status),
+    )
+    .map(({ name }) => name);
+}
+export function workflowNotes(state: Workflow) {
+  return [
+    ...(state.notes ?? []),
+    ...(["planning", "implementation"] as const).flatMap((phase) => {
+      const round = state.rounds[phase];
+      return round
+        ? missingReviewers(state, phase).map(
+            (role) =>
+              `${phase}: ${role} lacks independent evidence for ${round.lensAssignments[role].lensIds.join(", ")}`,
+          )
+        : [];
+    }),
+    ...(state.hosted && state.hosted.status !== "completed"
+      ? [`Hosted ${state.hosted.status}: ${state.hosted.evidence}`]
+      : !state.hosted && state.publication
+        ? ["No hosted probe result is recorded for the published head"]
+        : []),
+    ...(state.hostedRepairUsed
+      ? (state.decisions.hosted ?? [])
+          .filter(({ action }) => action === "fix")
+          .map(
+            ({ id, reason }) =>
+              `Hosted follow-up after the one repair: ${id}: ${reason}`,
+          )
+      : []),
+  ];
+}
 export function consulting(state: Workflow, now = Date.now()) {
   return inFlightWorkers(state, now)
     .filter(({ kind }) => kind === "consult")
@@ -794,27 +713,16 @@ function openQuestions(
   phase: Phase | "hosted",
   requestedAction: string,
 ) {
-  const decisions = state.decisions[phase] ?? [];
-  const protectedIds = decisions.some(
-    (decision) => decision.action === "dismiss",
-  )
-    ? protectedGateIds(classifiedReviewGates(state, phase))
-    : undefined;
-  return decisions.filter(
+  return (state.decisions[phase] ?? []).filter(
     (decision) =>
-      (decision.action === "question" ||
-        (decision.action === "dismiss" && protectedIds?.has(decision.id))) &&
+      decision.action === "question" &&
       !waiverFor(state, phase, requestedAction, decision.id),
   );
 }
-// Degraded or failed reviewers whose missing evidence has no waiver; each blocks triage.
-function unwaivedDegraded(state: Workflow, phase: Phase) {
+function missingReviewers(state: Workflow, phase: Phase) {
   return reviewRoles[phase].filter((role) => {
-    const status = state.rounds[phase]?.reviews[role].status;
-    return (
-      (status === "degraded" || status === "failed") &&
-      !waiverFor(state, phase, undefined, `${role}:review-evidence`)
-    );
+    const status = state.rounds[phase]?.reviews[role]?.status;
+    return status === undefined || status === "degraded" || status === "failed";
   });
 }
 function unwaivedFixes(
@@ -836,88 +744,13 @@ export function pendingFixes(
   return unwaivedFixes(state, phase, requestedAction).length > 0;
 }
 
-export function roundAdmission(state: Workflow, phase: Phase) {
-  const order = effectiveOrders(state).reduce<
-    ReturnType<typeof effectiveOrders>[number] | undefined
-  >(
-    (best, candidate) =>
-      (candidate.roundLimit === 4 || candidate.roundLimit === 5) &&
-      candidate.roundLimit > (best?.roundLimit ?? defaultReviewRounds)
-        ? candidate
-        : best,
-    undefined,
-  );
-  const fixes = unwaivedFixes(
-    state,
-    phase,
-    phase === "planning" ? "handoff" : "publication",
-  );
-  const qualifies =
-    fixes.length > 0 &&
-    fixes.every(
-      ({ severity, scope }) => severity === "critical" && scope === "in",
-    );
-  const limit = (qualifies && order?.roundLimit) || defaultReviewRounds;
-  const round = roundCount(state, phase);
-  const exhausted = round >= limit;
-  const reason = !order
-    ? "default"
-    : !qualifies
-      ? "not-critical"
-      : exhausted
-        ? "ceiling"
-        : "extended";
-  const classifications = fixes
-    .map(
-      ({ id, severity, scope }) =>
-        `${id} (${severity ?? "unclassified"}/${scope ?? "unclassified"})`,
-    )
-    .join(", ");
-  const detail = `round ${round + 1}, limit ${limit}, order ${order?.id ?? "none"}, ${reason}; open fixes: ${classifications || "none"}`;
-  return {
-    limit,
-    exhausted,
-    reason,
-    hasFixes: fixes.length > 0,
-    detail,
-    extension: round >= defaultReviewRounds ? ` (${detail})` : "",
-  };
-}
-export function requireRoundAdmission(state: Workflow, phase: Phase) {
-  const admission = roundAdmission(state, phase);
-  requireThat(!admission.exhausted, gates.bound(phase, admission));
-}
-
-const continueBatch =
-  "open another batch through a user-authorized `continuation`";
-const boundRemedies = {
-  default: `${continueBatch} or use a \`roundLimit\` order to extend the loop for qualifying fixes`,
-  "not-critical":
-    "use `triage` again, an exact `waiver`, or a user-authorized `continuation`",
-  ceiling: continueBatch,
-  extended: continueBatch,
-};
-// Every awaiting-user gate names the supported action that clears it.
 export const gates = {
   questions: (phase: Phase | "hosted") =>
     `${phase} findings need user input; record the answer through \`triage\` or an exact scoped \`waiver\``,
-  bound: (phase: Phase, admission: ReturnType<typeof roundAdmission>) =>
-    `${phase} review bound of ${admission.limit} reached${admission.hasFixes ? " with open fixes" : ""} (${admission.detail}); ${admission.hasFixes ? boundRemedies[admission.reason] : continueBatch}`,
-  hostedBound: `hosted review bound of ${maxHostedBatches} reached (fixed cap of ${maxHostedBatches} batches); use a user-authorized \`continuation\``,
-  noNewHead: (phase: "implementation" | "hosted") =>
-    `The ${phase} repair reported no new head; a round limit does not apply. Resolve the open fixes through a user-authorized \`continuation\``,
-  authorFailed:
-    "The plan author failed; inspect its saved error, then run a fresh `author` with a corrected brief",
-  authorQuestions:
-    "The plan author reported open questions; answer them with the user, then run a fresh `author` with the answers in its brief",
-  acceptance:
-    "Plan acceptance is required before implementation; run `handoff` once the user accepts the plan",
   failed: (name: string) =>
     `${name} failed; inspect the saved error. After the worker corrects its report, run \`tick\` to record verified evidence for \`adopt\`; use \`retry-handoff\` only for a verified no-write misroute`,
   ambiguous: (name: string) =>
     `${name} assignment delivery is ambiguous past the reviewer timeout; an errored or unknown terminal or a transport failure can leave it undecided. Run \`tick\` for new evidence, or \`retry-launch\` once non-delivery is established`,
-  degradedReview: (names: string) =>
-    `${names} degraded with its automatic retry spent or unavailable, so their lenses have no independent evidence; tell the user which lenses are missing, then \`retry-launch\` each with an authorizationSource carrying the user's statement, or record the user's exact \`waiver\` of each review-evidence gate with requestedAction \`triage\``,
   spent: (name: string) =>
     `${name} was not delivered after its automatic retry; \`retry-launch\` needs an authorizationSource carrying the user's statement`,
   conflict: (name: string, reports: string[]) =>
@@ -926,8 +759,6 @@ export const gates = {
       : reports.length
         ? `${name} delivery conflict: sessions ${reports.join(" and ")} both reported the worktree head; \`adopt\` the attempt the user names in an authorizationSource`
         : `${name} delivery conflict: no session reported the worktree head; \`retry-launch\` with an authorizationSource relaunches from the observed worktree`,
-  hostedInput:
-    "The hosted gate requires user input; resolve it through Finish or record an exact `waiver` for `finish` of `hosted:awaiting-user` on the current head",
 };
 function adoptionStep(
   name: string,
@@ -1067,42 +898,34 @@ function phaseStep(state: Workflow): Step {
   const reviewed = (phase: Phase, requestedAction: string) => {
     if (!state.decisions[phase]) {
       // A degraded reviewer with a known session gets one automatic fresh retry, then stops for the user unless its evidence gate is waived.
-      const missing = unwaivedDegraded(state, phase);
+      const missing = missingReviewers(state, phase);
       const retry = missing.find((role) => {
         const review = roundOf(state, phase).reviews[role];
-        return review.agentId && !review.attempts?.length;
+        return review?.agentId && !review.attempts?.length;
       });
       if (retry)
         return changed(
           "retry-launch",
           `Relaunch ${phase}:${retry} once in a fresh session; its review degraded`,
         );
-      if (missing.length)
-        return awaiting(
-          gates.degradedReview(
-            missing.map((role) => `${phase}:${role}`).join(", "),
-          ),
-        );
       return changed("triage", `Triage the ${phase} review round`);
     }
     if (openQuestions(state, phase, requestedAction).length)
-      return awaiting(gates.questions(phase));
+      return awaiting(
+        phase === "planning"
+          ? "Planning findings need user input; carry the answer in the handoff brief, then run `handoff`"
+          : gates.questions(phase),
+      );
   };
-  const planningAdmission = roundAdmission(state, "planning");
-  const implementationAdmission = roundAdmission(state, "implementation");
   const repair = (
     phase: "implementation" | "hosted",
     requestedAction: string,
   ) => {
     const current = state.repairs[phase];
     if (!current && pendingFixes(state, phase, requestedAction)) {
-      if (phase === "implementation" && implementationAdmission.exhausted)
-        return awaiting(gates.bound(phase, implementationAdmission));
-      if (phase === "hosted" && hostedBatch(state) > maxHostedBatches)
-        return awaiting(gates.hostedBound);
       return changed(
         "repair",
-        `Dispatch one fresh ${phase} repair with an orchestrator-written brief${phase === "implementation" ? implementationAdmission.extension : ""}`,
+        `Dispatch one fresh ${phase} repair with an orchestrator-written brief`,
       );
     }
     if (current?.session?.status === "failed")
@@ -1116,63 +939,15 @@ function phaseStep(state: Workflow): Step {
         `Record ${phase} repair completion with the reported head and verification`,
       );
   };
-  // Reviews every new implementation head until one round is clean; returns undefined once it is.
-  const implementationLoop = () => {
-    const loop =
-      reviewed("implementation", "publication") ??
-      repair("implementation", "publication");
-    if (loop) return loop;
-    const repaired = state.repairs.implementation;
-    if (repaired?.head === state.rounds.implementation?.head)
-      return awaiting(gates.noNewHead("implementation"));
-    if (repaired?.status === "complete")
-      return implementationAdmission.exhausted
-        ? awaiting(gates.bound("implementation", implementationAdmission))
-        : changed(
-            "review",
-            `Dispatch a fresh implementation round on the repaired head${implementationAdmission.extension}`,
-          );
-  };
-  // Before handoff, a fresh author writes every plan and revision, and each authored plan gets its own round.
-  const authoring = authored(state) && !state.handoff;
-  if (authoring) {
-    const author = state.author;
-    if (!author)
-      return changed(
-        "author",
-        "Dispatch a plan author with an orchestrator-written brief",
-      );
-    if (author.session.status === "failed") return awaiting(gates.authorFailed);
-    const plan = author.session.plan;
-    if (plan?.openQuestions.length) return awaiting(gates.authorQuestions);
-    if (plan && state.rounds.planning?.planSha !== plan.sha256) {
-      if (openQuestions(state, "planning", "handoff").length)
-        return awaiting(gates.questions("planning"));
-      return planningAdmission.exhausted
-        ? awaiting(gates.bound("planning", planningAdmission))
-        : changed(
-            "review",
-            `Dispatch a planning round on the authored plan ${plan.path}${planningAdmission.extension}`,
-          );
-    }
-  }
   if (!state.rounds.planning)
     return changed("review", "Dispatch the planning review round");
   const planning = reviewed("planning", "handoff");
   if (planning) return planning;
-  if (pendingFixes(state, "planning", "handoff"))
-    return planningAdmission.exhausted
-      ? awaiting(gates.bound("planning", planningAdmission))
-      : authoring
-        ? changed(
-            "author",
-            `Dispatch a fresh plan author with a revision brief from the triaged findings${planningAdmission.extension}`,
-          )
-        : changed(
-            "review",
-            `Revise the plan from the triaged findings and dispatch a fresh planning round on the changed plan${planningAdmission.extension}`,
-          );
-  if (!state.handoff) return awaiting(gates.acceptance);
+  if (!state.handoff)
+    return changed(
+      "handoff",
+      "After user acceptance, pass the planning resolutions in the handoff brief",
+    );
   if (state.handoff.status === "failed")
     return (
       adoptionStep("handoff", state.handoff) ??
@@ -1184,7 +959,9 @@ function phaseStep(state: Workflow): Step {
       "Dispatch the implementation review round on the worktree head",
     );
   if (!state.publication) {
-    const implementation = implementationLoop();
+    const implementation =
+      reviewed("implementation", "publication") ??
+      repair("implementation", "publication");
     if (implementation) return implementation;
   }
   if (!state.publication)
@@ -1192,49 +969,26 @@ function phaseStep(state: Workflow): Step {
       "publication",
       "Publish Ready through Finish and record the observed publication",
     );
-  if (
-    state.hosted?.status === "awaiting-user" &&
-    !waiverFor(
-      state,
-      "hosted",
-      "finish",
-      hostedStatusGateId(state.hosted.status),
-    )
-  )
-    return awaiting(gates.hostedInput);
   if (!state.decisions.hosted && reviewGates(state, "hosted").length)
     return changed("triage", "Triage the hosted feedback batch");
   if (openQuestions(state, "hosted", "finish").length)
     return awaiting(gates.questions("hosted"));
-  const hosted = repair("hosted", "finish");
+  const hosted = !state.hostedRepairUsed && repair("hosted", "finish");
   if (hosted) return hosted;
-  if (state.repairs.hosted?.status === "complete") {
-    if (state.repairs.hosted.head === state.publication.head)
-      return awaiting(gates.noNewHead("hosted"));
-    if (
-      (state.rounds.implementation?.cycle ?? 0) !== implementationCycle(state)
-    )
-      return changed(
-        "review",
-        "Dispatch a fresh local implementation round on the hosted repair head",
-      );
-    return (
-      implementationLoop() ??
-      changed(
-        "publication",
-        "Push the reviewed head through Finish and record the republication to re-arm hosted gates",
-      )
+  if (
+    state.repairs.hosted?.status === "complete" &&
+    (state.repairs.hosted.head !== state.publication.head ||
+      (state.repairs.hosted.targetBase &&
+        state.repairs.hosted.targetBase !== state.publication.targetBase))
+  )
+    return changed(
+      "publication",
+      "Push the hosted repair if its head changed and record republication to re-arm hosted gates",
     );
-  }
   return changed(
     "finish",
     "Record the observed final Ready state through Finish; merge needs separate user authority",
   );
-}
-function assignedLenses(state: Workflow, phase: Phase, role: string) {
-  const ids = roundOf(state, phase).lensAssignments[role]?.lensIds;
-  requireThat(ids, `Missing focused lens assignment for ${role}`);
-  return state.lenses[phase].filter((lens) => ids.includes(lens.id));
 }
 export function requireThat(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message);
@@ -1429,16 +1183,46 @@ async function fetchReviewCatalog() {
   }
 }
 
+export async function workflowPlan(cwd: string, path: string | undefined) {
+  requireThat(nonempty(path), "planPath is required");
+  const root = resolve(cwd, ".agents/plans");
+  const target = resolve(cwd, path);
+  const within = (dir: string, file: string) => {
+    const rel = relative(dir, file);
+    return (
+      rel !== "" &&
+      rel !== ".." &&
+      !rel.startsWith(`..${sep}`) &&
+      !isAbsolute(rel)
+    );
+  };
+  requireThat(
+    within(root, target) &&
+      target.endsWith(".md") &&
+      within(
+        resolve(await realpath(cwd), ".agents/plans"),
+        await realpath(target),
+      ),
+    "planPath must be a Markdown file inside the worktree's .agents/plans",
+  );
+  requireThat(
+    nonempty(await readFile(target, "utf8")),
+    "The workflow plan must be nonempty",
+  );
+  return target;
+}
 export async function initialize(
   path: string,
   input: {
     cwd: string;
+    planPath: string;
     routesPath?: string;
     timeoutSeconds?: number;
     additionalLenses?: Partial<Record<Phase, Lens[]>>;
   },
 ) {
   requireThat(nonempty(input.cwd), "cwd is required");
+  const planPath = await workflowPlan(input.cwd, input.planPath);
   const lensesByPhase = await loadReviewCatalog();
   for (const phase of ["planning", "implementation"] as Phase[]) {
     const lenses = [
@@ -1474,7 +1258,8 @@ export async function initialize(
   const state: Workflow = {
     version: 1,
     reviewMode: "focused-v3",
-    orchestration: "planner-v2",
+    orchestration: "light-v1",
+    planPath,
     transport: "herdr-core",
     workflowId: randomBytes(4).toString("hex"),
     launcher: resolve(dirname(routesPath), "launch.ts"),
@@ -1486,7 +1271,6 @@ export async function initialize(
     timeoutSeconds,
     rounds: {},
     decisions: {},
-    assessments: {},
     waivers: [],
     repairs: {},
     batchId: "initial",
@@ -1515,8 +1299,6 @@ function currentTarget(state: Workflow, phase: Phase | "hosted") {
   requireThat(round.head, "Implementation round has no head");
   return round.head;
 }
-type ReviewGate = { id: string; protected: boolean };
-
 const hostedStatusGateId = (status: Hosted["status"] | "missing") =>
   `hosted:${status}`;
 export const reservedHostedGateIds: ReadonlySet<string> = new Set([
@@ -1524,80 +1306,24 @@ export const reservedHostedGateIds: ReadonlySet<string> = new Set([
   ...hostedStatuses.map(hostedStatusGateId),
 ]);
 
-function outcomeGates(
-  role: string,
-  outcomes: Record<string, Outcome>,
-): ReviewGate[] {
-  return Object.entries(outcomes).flatMap(([id, outcome]) => {
-    if (outcome.status === "blocked")
-      return [{ id: `${role}:${id}:blocked`, protected: true }];
-    return outcome.status === "finding"
-      ? outcome.findings.map((finding) => ({
-          id: `${role}:${id}:${finding.id}`,
-          protected: false,
-        }))
-      : [];
-  });
-}
-function validOutcomes(
-  outcomes: Record<string, Outcome> | undefined,
-  lenses: Lens[],
-) {
-  if (!outcomes || Object.keys(outcomes).length !== lenses.length) return false;
-  return lenses.every(
-    (lens) => outcomeProblem(outcomes[lens.id]) === undefined,
-  );
-}
-function classifiedReviewGates(
-  state: Workflow,
-  phase: Phase | "hosted",
-  candidateAssessments = state.assessments[phase as Phase] ?? [],
-): ReviewGate[] {
-  if (phase === "hosted") {
-    const hosted = state.hosted;
-    const status = hosted ? hosted.status : "missing";
-    const statusGate =
-      status === "completed"
-        ? []
-        : [{ id: hostedStatusGateId(status), protected: true }];
-    const findings = hosted
-      ? hosted.findings.map(({ id }) => ({ id, protected: false }))
-      : [];
-    return [...statusGate, ...findings];
-  }
-  const round = state.rounds[phase];
-  requireThat(round, "Review has not run");
+function reviewGates(state: Workflow, phase: Phase | "hosted") {
+  if (phase === "hosted")
+    return state.hosted?.findings.map(({ id }) => id) ?? [];
+  const round = roundOf(state, phase);
   return reviewRoles[phase].flatMap((role) => {
     const review = round.reviews[role];
-    if (review.status === "degraded" || review.status === "failed") {
-      const assessment = candidateAssessments.find(
-        (item) => item.role === role,
-      );
-      requireThat(
-        !assessment ||
-          validOutcomes(
-            assessment.outcomes,
-            assignedLenses(state, phase, role),
-          ),
-        `${role} fallback assessment differs from its focused lens assignment`,
-      );
-      return [
-        { id: `${role}:review-evidence`, protected: false },
-        ...(assessment ? outcomeGates(role, assessment.outcomes) : []),
-      ];
-    }
+    if (!review || review.status === "degraded" || review.status === "failed")
+      return [];
     requireThat(
       review.status === "complete" && review.outcomes,
       `${role} review is incomplete`,
     );
-    return outcomeGates(role, review.outcomes);
+    return Object.entries(review.outcomes).flatMap(([id, outcome]) =>
+      outcome.status === "blocked"
+        ? [`${role}:${id}:blocked`]
+        : outcome.findings.map((finding) => `${role}:${id}:${finding.id}`),
+    );
   });
-}
-function reviewGates(state: Workflow, phase: Phase | "hosted") {
-  return classifiedReviewGates(state, phase).map(({ id }) => id);
-}
-function protectedGateIds(gates: ReviewGate[]) {
-  return new Set(gates.filter((gate) => gate.protected).map(({ id }) => id));
 }
 type WaiverMatch = {
   phase: Phase | "hosted";
@@ -1635,26 +1361,8 @@ export function settled(
   requestedAction: string,
 ) {
   const gates = reviewGates(state, phase);
-  if (phase !== "hosted") {
-    const assessments = state.assessments?.[phase] ?? [];
-    for (const role of reviewRoles[phase]) {
-      const review = roundOf(state, phase).reviews[role];
-      if (review.status !== "degraded" && review.status !== "failed") continue;
-      const gate = `${role}:review-evidence`;
-      requireThat(
-        assessments.some(
-          (item) =>
-            item.role === role &&
-            validOutcomes(item.outcomes, assignedLenses(state, phase, role)),
-        ) ||
-          waiverFor(state, phase, "triage", gate) ||
-          waiverFor(state, phase, requestedAction, gate),
-        `${role} degraded evidence needs an exact scoped waiver of its review-evidence gate`,
-      );
-    }
-  }
   const decisions = state.decisions[phase] ?? [];
-  const actionable = gates.filter((gate) => !gate.endsWith(":review-evidence"));
+  const actionable = gates;
   requireThat(
     decisions.length === actionable.length &&
       new Set(actionable).size === actionable.length &&
@@ -1662,41 +1370,24 @@ export function settled(
     `${phase} findings need explicit triage`,
   );
   requireThat(
-    !openQuestions(state, phase, requestedAction).length,
+    (phase === "planning" && requestedAction === "handoff") ||
+      !openQuestions(state, phase, requestedAction).length,
     `${phase} findings need user input or an exact scoped waiver`,
   );
   return decisions;
 }
-// Before head-keyed orchestration, one completed repair batch stood in for re-review.
+// One verified repair satisfies the original round's applicable fixes.
 function verdict(
   state: Workflow,
   phase: "implementation" | "hosted",
   requestedAction: string,
 ) {
-  if (state.orchestration === "planner-v2") {
-    requireThat(
-      phase !== "implementation" || !state.repairs.implementation,
-      "An implementation repair needs a fresh review on the repaired head before publication",
-    );
-    return clean(state, phase, requestedAction);
-  }
   settled(state, phase, requestedAction);
   requireThat(
     !pendingFixes(state, phase, requestedAction) ||
-      state.repairs[phase]?.status === "complete",
+      state.repairs[phase]?.status === "complete" ||
+      (phase === "hosted" && state.hostedRepairUsed),
     `${phase} repairs require completed verification or an exact scoped waiver`,
-  );
-}
-// A clean verdict: triaged, no open questions, and no unwaived fix left for a later round.
-export function clean(
-  state: Workflow,
-  phase: Phase | "hosted",
-  requestedAction: string,
-) {
-  settled(state, phase, requestedAction);
-  requireThat(
-    !pendingFixes(state, phase, requestedAction),
-    `${phase} fixes need a repair and a fresh review round on the new head, or an exact scoped waiver`,
   );
 }
 export function assertActionGateDisposition(
@@ -1718,8 +1409,6 @@ export function assertActionGateDisposition(
       "Bookkeeping mismatch: live artifact or target base differs from publication",
     );
   if (phase !== "planning") verdict(state, phase, requestedAction);
-  else if (state.orchestration === "planner-v2")
-    clean(state, phase, requestedAction);
   else settled(state, phase, requestedAction);
 }
 function validatedPolicy(policy: DeliveryPolicy | undefined) {
@@ -1799,9 +1488,7 @@ type SlotVerifier = (
 ) => Promise<SlotVerification>;
 
 function archivedPublication(state: Workflow) {
-  return state.orchestration === "planner-v2"
-    ? state.history?.findLast((batch) => batch.publication)
-    : undefined;
+  return state.history?.findLast((batch) => batch.publication);
 }
 
 async function requireContinuationSafe(
@@ -1809,7 +1496,9 @@ async function requireContinuationSafe(
   phases: Input["allowedPhases"],
   verify: SlotVerifier | undefined,
 ) {
-  const inProgress = blockingInFlight(state);
+  const inProgress = inFlightWorkers(state, Date.now())
+    .filter(({ kind }) => kind === "implementer")
+    .map(({ name }) => name);
   requireThat(
     !inProgress.length,
     `Continuation cannot reset while ${inProgress.join(", ")} is in flight; run \`tick\``,
@@ -1917,6 +1606,7 @@ export async function transition(
   action: string,
   input: Input,
   verify?: SlotVerifier,
+  readTree?: (cwd: string) => Promise<WorktreeState>,
 ) {
   return locked(path, async (state) => {
     requireCurrentReviewMode(state);
@@ -1960,13 +1650,7 @@ export async function transition(
           nonempty(input.expectedHead),
         "Continuation requires explicit bounded authorization and expected head",
       );
-      const currentHead =
-        state.orchestration === "planner-v2"
-          ? continuationHead(state)
-          : (state.repairs.hosted?.head ??
-            state.repairs.implementation?.head ??
-            state.publication?.head ??
-            state.rounds.implementation?.head);
+      const currentHead = continuationHead(state);
       const previousPublication =
         state.publication ?? archivedPublication(state)?.publication;
       requireThat(
@@ -1987,12 +1671,8 @@ export async function transition(
           structuredClone(state.currentAuthorization),
         artifactUrl: state.publication?.artifactUrl,
         rounds: structuredClone(state.rounds),
-        ...(state.priorRounds
-          ? { priorRounds: structuredClone(state.priorRounds) }
-          : {}),
         handoff: state.handoff && structuredClone(state.handoff),
         decisions: structuredClone(state.decisions),
-        assessments: structuredClone(state.assessments),
         waivers: structuredClone(state.waivers),
         repairs: structuredClone(state.repairs),
         publication: state.publication && structuredClone(state.publication),
@@ -2010,33 +1690,21 @@ export async function transition(
       const planning = input.allowedPhases.includes("planning");
       const implementation =
         planning || input.allowedPhases.includes("implementation");
+      const pending = inFlight(state);
       if (planning) {
         state.rounds = {};
-        delete state.priorRounds;
         delete state.handoff;
-      } else if (implementation) {
-        delete state.rounds.implementation;
-        delete state.priorRounds?.implementation;
-      } else {
-        // A hosted reset restarts batch numbering without losing the verdict for the published head.
-        if (state.rounds.implementation) state.rounds.implementation.cycle = 0;
-        if (state.priorRounds?.implementation)
-          state.priorRounds.implementation =
-            state.priorRounds.implementation.filter(
-              ({ round }) => !round.cycle,
-            );
-      }
-      delete state.priorRounds?.hosted;
+      } else if (implementation) delete state.rounds.implementation;
+      if (pending.length)
+        (state.notes ??= []).push(
+          `Continuation left read-only work in flight: ${pending.join(", ")}`,
+        );
+      delete state.hostedRepairUsed;
       const reopened = (phase: Phase | "hosted") =>
         phase === "hosted" ||
         (phase === "planning" ? planning : implementation);
       state.decisions = Object.fromEntries(
         Object.entries(state.decisions).filter(
-          ([phase]) => !reopened(phase as Phase),
-        ),
-      );
-      state.assessments = Object.fromEntries(
-        Object.entries(state.assessments).filter(
           ([phase]) => !reopened(phase as Phase),
         ),
       );
@@ -2051,12 +1719,7 @@ export async function transition(
       delete state.finished;
     } else if (action === "order") {
       requireOrchestration(state);
-      const { id, op, constraint, authorizationSource, roundLimit } = input;
-      requireThat(
-        roundLimit === undefined ||
-          (op !== "retire" && (roundLimit === 4 || roundLimit === 5)),
-        "Standing order roundLimit must be 4 or 5 on add or amend, and absent on retire",
-      );
+      const { id, op, constraint, authorizationSource } = input;
       const known = (state.standingOrders ?? []).some(
         (change) => change.id === id,
       );
@@ -2074,18 +1737,11 @@ export async function transition(
         id,
         op,
         ...(constraint ? { constraint } : {}),
-        ...(roundLimit !== undefined && { roundLimit }),
         authorizationSource,
       });
     } else if (action === "triage") {
       const phase = input.phase === "hosted" ? "hosted" : phaseOf(input.phase);
-      // A published round's triage is final; a local round on a hosted repair head is not yet published.
-      const publishedRound =
-        state.orchestration === "planner-v2"
-          ? state.publication !== undefined &&
-            (state.rounds.implementation?.cycle ?? 0) !==
-              implementationCycle(state)
-          : state.publication !== undefined;
+      const publishedRound = state.publication !== undefined;
       requireThat(
         !(phase === "planning"
           ? state.handoff
@@ -2094,52 +1750,39 @@ export async function transition(
             : state.repairs.hosted),
         "Triage is already consumed by the next phase",
       );
+      const ids = reviewGates(state, phase);
+      const statusId =
+        phase === "hosted" && state.hosted?.status !== "completed"
+          ? hostedStatusGateId(state.hosted?.status ?? "missing")
+          : undefined;
+      const supplied = input.decisions;
       requireThat(
-        input.assessments === undefined,
-        "Triage takes no fallback assessments; a degraded reviewer needs `retry-launch` or an exact `waiver` of its review-evidence gate",
+        Array.isArray(supplied) &&
+          supplied.every(
+            (decision) =>
+              decision && nonempty(decision.id) && nonempty(decision.reason),
+          ) &&
+          new Set(supplied.map(({ id }) => id)).size === supplied.length,
+        "Every finding needs one explicit decision and reason",
       );
-      if (phase !== "hosted") {
-        const missing = unwaivedDegraded(state, phase);
-        requireThat(
-          !missing.length,
-          `${missing.join(", ")} degraded; \`retry-launch\` it or record an exact \`waiver\` of its review-evidence gate before triage`,
-        );
-      }
-      const gates = classifiedReviewGates(state, phase, []);
-      const ids = gates
-        .map(({ id }) => id)
-        .filter((id) => !id.endsWith(":review-evidence"));
+      const decisions = supplied.filter(
+        ({ id, action }) => id !== statusId || action !== "dismiss",
+      );
       requireThat(
-        Array.isArray(input.decisions) &&
-          input.decisions.length === ids.length &&
-          new Set(input.decisions.map((decision: Decision) => decision.id))
-            .size === ids.length &&
-          input.decisions.every(
-            (decision: Decision) =>
-              ids.includes(decision.id) &&
-              ["fix", "dismiss", "question"].includes(decision.action) &&
-              nonempty(decision.reason),
+        decisions.length === ids.length &&
+          decisions.every(
+            ({ id, action }) =>
+              ids.includes(id) &&
+              ["fix", "dismiss", "question"].includes(action),
           ),
         "Every finding needs one explicit decision and reason",
       );
-      const protectedIds = protectedGateIds(gates);
-      for (const decision of input.decisions) {
-        const { action, severity, scope } = decision as Decision;
-        requireThat(
-          (severity === undefined && scope === undefined) ||
-            (action === "fix" &&
-              (severity === undefined ||
-                severity === "critical" ||
-                severity === "noncritical") &&
-              (scope === undefined || scope === "in" || scope === "out")),
-          "Only fix decisions can carry severity (critical or noncritical) and scope (in or out)",
+      const dismissal = supplied.find(({ id }) => id === statusId);
+      if (dismissal)
+        (state.notes ??= []).push(
+          `${dismissal.id} dismissed in triage: ${dismissal.reason}`,
         );
-        requireThat(
-          decision.action !== "dismiss" || !protectedIds.has(decision.id),
-          `Cannot dismiss protected gate ${decision.id}; use \`fix\`, \`question\`, or an exact scoped \`waiver\``,
-        );
-      }
-      state.decisions[phase] = input.decisions;
+      state.decisions[phase] = decisions;
     } else if (action === "waiver") {
       const phase = input.phase === "hosted" ? "hosted" : phaseOf(input.phase);
       const target = currentTarget(state, phase);
@@ -2208,6 +1851,12 @@ export async function transition(
             nonempty(input.verification),
           "Repair completion requires a started batch, the exact verified head from the repair report, and named verification",
         );
+        const previous =
+          phase === "implementation"
+            ? state.rounds.implementation?.head
+            : state.publication?.head;
+        if (input.head === previous)
+          (state.notes ??= []).push(`The ${phase} repair reported no new head`);
         Object.assign(state.repairs[phase], {
           status: "complete",
           head: input.head,
@@ -2215,20 +1864,25 @@ export async function transition(
         });
       }
     } else if (action === "publication") {
-      const republication =
-        state.orchestration === "planner-v2" && state.publication !== undefined;
+      const republication = state.publication !== undefined;
+      requireThat(
+        !unresolvedWriters(state).length &&
+          state.repairs.implementation?.status !== "started",
+        "Publication waits for the active implementation repair to complete",
+      );
       verdict(state, "implementation", "publication");
       if (republication)
         requireThat(
           state.repairs.hosted?.status === "complete" &&
-            (state.rounds.implementation?.cycle ?? 0) ===
-              implementationCycle(state),
-          "Republication requires a completed hosted repair and a clean local round on the resulting head",
+            !state.hostedRepairUsed &&
+            (state.repairs.hosted.head !== state.publication?.head ||
+              (state.repairs.hosted.targetBase === input.targetBase &&
+                input.targetBase !== state.publication?.targetBase)),
+          "Republication requires a completed hosted repair and a changed head or target base",
         );
-      else requireThat(!state.publication, "Publication already recorded");
       requireThat(
         nonempty(input.targetBase) &&
-          /^[a-f0-9]{40,64}$/.test(input.targetBase),
+          /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(input.targetBase),
         "Publication requires the exact target-base SHA",
       );
       // A continuation reopens local review, not the identity of the Ready artifact.
@@ -2257,14 +1911,19 @@ export async function transition(
         "Delivery policy source changed since handoff; re-resolve policy before publication",
       );
       const observed = receipt(input, policy);
+      const expectedHead = republication
+        ? state.repairs.hosted?.head
+        : (state.repairs.implementation?.head ??
+          state.rounds.implementation?.head);
       requireThat(
-        observed.head ===
-          (state.orchestration === "planner-v2"
-            ? state.rounds.implementation?.head
-            : (state.repairs.implementation?.head ??
-              state.rounds.implementation?.head)),
-        "Publication head differs from the head with a clean review verdict",
+        observed.head === expectedHead,
+        "Publication head differs from the reviewed or verified repair head",
       );
+      if (isLight(state))
+        requireThat(
+          readTree && (await readTree(state.cwd)).head === observed.head,
+          "Publication head differs from the workflow worktree head",
+        );
       if (previousPublication)
         requireThat(
           observed.artifactUrl === previousPublication.artifactUrl &&
@@ -2272,16 +1931,7 @@ export async function transition(
           "Republication artifact differs from publication",
         );
       if (republication && state.publication) {
-        state.priorRounds ??= {};
-        state.priorRounds.hosted ??= [];
-        state.priorRounds.hosted.push({
-          publication: state.publication,
-          ...(state.hosted ? { hosted: state.hosted } : {}),
-          ...(state.decisions.hosted
-            ? { decisions: state.decisions.hosted }
-            : {}),
-          ...(state.repairs.hosted ? { repair: state.repairs.hosted } : {}),
-        });
+        state.hostedRepairUsed = true;
         delete state.decisions.hosted;
         delete state.repairs.hosted;
         delete state.hosted;
@@ -2347,21 +1997,27 @@ export async function transition(
         !unsettled.length,
         `Finish waits for the current consult to settle: ${unsettled.join(", ")}`,
       );
-      verdict(state, "hosted", "finish");
-      const current = state.orchestration === "planner-v2";
       requireThat(
-        !current || !state.repairs.hosted,
-        "A hosted repair head needs a clean local round and republication before finish",
+        state.hosted?.status !== "waiting" &&
+          !liveProviderProbe(state, Date.now()),
+        "Finish needs the current hosted probe to settle",
+      );
+      verdict(state, "hosted", "finish");
+      requireThat(
+        !state.repairs.hosted ||
+          (state.repairs.hosted.status === "complete" &&
+            state.repairs.hosted.head === state.publication?.head &&
+            !state.repairs.hosted.targetBase),
+        "A changed hosted repair head or base needs republication before finish",
       );
       const final = receipt(input, validatedPolicy(state.deliveryPolicy));
       requireThat(
         final.artifactUrl === state.publication?.artifactUrl &&
-          final.reviewer === state.publication.reviewer,
+          final.reviewer === state.publication.reviewer &&
+          final.targetBase === state.publication.targetBase,
         "Final artifact differs from publication",
       );
-      const expectedHead = current
-        ? state.publication.head
-        : (state.repairs.hosted?.head ?? state.publication.head);
+      const expectedHead = state.publication.head;
       requireThat(
         final.head === expectedHead,
         "Final observed head differs from reviewed or repaired head",

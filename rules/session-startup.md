@@ -48,12 +48,9 @@ the sidebar, with a short summary of about 40 characters or less, such as
 `Sidebar Esc fix`.
 
 - **Managed Pi sessions** (started by the AX Pi launcher with a managed role):
-  the adapter names the space automatically for the `orchestrator` role only,
-  after the first substantive prompt and then every 5 user prompts. No
-  managed role, the orchestrator included, runs the rename itself: the
-  managed policy denies `herdr-app do space.rename` to every role, so only the
-  orchestrator's adapter renames the space, and the `planner` alias,
-  implementers, reviewers, authors, consult planners, and `side` never do.
+  the adapter names the space automatically for the `plan` role only,
+  after the first substantive prompt and then every 5 user prompts. Other
+  managed roles leave the space name to the planner's adapter.
 - **Unmanaged top-level sessions** (plain Pi in a
   Herdr terminal without a `parent`): name the space when a substantive task
   starts and again whenever the work changes direction, using the two steps

@@ -56,7 +56,7 @@
                 "argv": [
                   "sh",
                   "-c",
-                  "exec node \"$HOME/.agents/hooks/pi/launch.ts\" orchestrator"
+                  "exec node \"$HOME/.agents/hooks/pi/launch.ts\" plan"
                 ]
               }
             }
@@ -71,7 +71,7 @@
             "value": [
               "sh",
               "-c",
-              "exec node \"$HOME/.agents/hooks/pi/launch.ts\" orchestrator"
+              "exec node \"$HOME/.agents/hooks/pi/launch.ts\" plan"
             ]
           }
         ]

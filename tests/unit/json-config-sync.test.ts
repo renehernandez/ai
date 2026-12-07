@@ -240,33 +240,34 @@ test("GREEN pi-config: config sync owns only the generated herdr-core ax templat
     ),
   );
   const first = syncManagedConfigs(input).changedPaths;
-  assert.equal(first.length, 4);
+  assert.equal(first.length, 5);
   assert.ok(first.includes(stale));
   assert.equal(inspectManagedConfigs(input).ok, true);
   assert.deepEqual(syncManagedConfigs(input).changedPaths, []);
   assert.deepEqual(readdirSync(directory).sort(), [
     "ax-consult-primary.md",
     "ax-consult-secondary.md",
-    "ax-orchestrator.md",
+    "ax-plan-claude-fable-5-2.md",
+    "ax-plan.md",
     "reviewer.md",
   ]);
-  const orchestrator = join(directory, "ax-orchestrator.md");
+  const orchestrator = join(directory, "ax-plan.md");
   const generated = readFileSync(orchestrator, "utf8");
   assert.equal(
-    generated.includes("--provider claude-bridge --model claude-sonnet-5-5"),
+    generated.includes("--provider claude-bridge --model claude-opus-5-5"),
     true,
   );
   syncManagedConfigs({ ...input, profile: "work" });
   assert.equal(
     readFileSync(orchestrator, "utf8").includes(
-      "--provider fs-gateway --model global.anthropic.claude-sonnet-5-5",
+      "--provider fs-gateway --model global.anthropic.claude-opus-5-5",
     ),
     true,
   );
   syncManagedConfigs(input);
   writeFileSync(orchestrator, "edited\n");
   assert.deepEqual(inspectManagedConfigs(input).findings, [
-    "managed_config_drift: herdrTemplates/ax-orchestrator.md.content is different",
+    "managed_config_drift: herdrTemplates/ax-plan.md.content is different",
   ]);
   assert.deepEqual(syncManagedConfigs(input).changedPaths, [orchestrator]);
   assert.equal(readFileSync(orchestrator, "utf8"), generated);
@@ -279,10 +280,7 @@ test("GREEN pi-config: config sync owns only the generated herdr-core ax templat
 test("RED pi-config: malformed family assignments leave the generated templates intact", (t) => {
   const input = templateOptions(t);
   syncManagedConfigs(input);
-  const path = join(
-    input.home,
-    ".config/herdr-core/templates/ax-orchestrator.md",
-  );
+  const path = join(input.home, ".config/herdr-core/templates/ax-plan.md");
   const before = readFileSync(path, "utf8");
   writeFileSync(
     join(input.sourceRoot, "hooks/pi/routes/roles.json"),
@@ -496,7 +494,7 @@ const repoRoot = join(import.meta.dirname, "../..");
 const ORCHESTRATOR_ARGV = [
   "sh",
   "-c",
-  'exec node "$HOME/.agents/hooks/pi/launch.ts" orchestrator',
+  'exec node "$HOME/.agents/hooks/pi/launch.ts" plan',
 ];
 const NEW_ORCHESTRATOR_SPACE = {
   command: "space.new",

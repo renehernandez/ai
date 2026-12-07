@@ -9,7 +9,7 @@ import {
   usesMcp,
 } from "./policy.ts";
 import { sideQuestionVariable } from "./provider-route.ts";
-import { registerSide, type SidePi } from "./side.ts";
+import { registerOrchestrate, registerSide, type SidePi } from "./side.ts";
 import { createSpaceNamer, type NameContext } from "./space-name.ts";
 import { startWake, wakeDirectory, wakeRoot } from "./wake.ts";
 
@@ -61,12 +61,22 @@ const sidePrompt = [
   "If a search fails, say so briefly and continue the answer from the repository.",
 ].join("\n");
 
+const planPrompt = [
+  "Active managed Pi role: plan. Do discovery and write the plan at `.agents/plans/<slug>.md`.",
+  "Ship a small Fast-style MR directly when the user asks and repository policy permits it.",
+  "For orchestrated delivery, tell the user to type `/orchestrate .agents/plans/<slug>.md` followed by any standing orders.",
+].join("\n");
+
 export default function enforcement(pi: Pi): void {
   const contract = parseContract(
     JSON.parse(process.env.AX_PI_CONTRACT ?? "null"),
   );
-  const workflow = readFileSync(process.env.AX_PI_WORKFLOW_FILE ?? "", "utf8");
-  if (!workflow.trim()) throw new Error("Mandatory Pi workflow is empty");
+  const workflow =
+    contract.role === "plan" || contract.role === "side"
+      ? undefined
+      : readFileSync(process.env.AX_PI_WORKFLOW_FILE ?? "", "utf8");
+  if (workflow !== undefined && !workflow.trim())
+    throw new Error("Mandatory Pi workflow is empty");
   function fail(message: string): never {
     process.stderr.write(`${message}\n`);
     // Pi reports ordinary extension exceptions and may continue; terminate before work.
@@ -79,14 +89,16 @@ export default function enforcement(pi: Pi): void {
   // Managed sessions start with --no-extensions, so the adapter registers `/side` and `/new-space` itself.
   registerSide(pi, contract.role);
   registerNewSpace(pi, contract.role);
-  let question =
-    contract.role === "side" ? process.env[sideQuestionVariable] : undefined;
+  registerOrchestrate(pi, contract.role);
+  let question = ["side", "orchestrator"].includes(contract.role)
+    ? process.env[sideQuestionVariable]
+    : undefined;
   // Pi's /reload constructs this adapter again in the same process; the question belongs to the first.
   delete process.env[sideQuestionVariable];
   let wake: ReturnType<typeof startWake> | undefined;
-  // Only the orchestrator names its Herdr space, through this runtime-owned exec rather than an agent tool call.
+  // The planner names its Herdr space through runtime-owned exec.
   const spaceTerminal = process.env.HC_TERMINAL_ID?.trim();
-  const naming = contract.role === "orchestrator" && spaceTerminal;
+  const naming = contract.role === "plan" && spaceTerminal;
   // Each session_start (Pi /new or /resume included) gets a fresh namer with fresh counts.
   let namer: ReturnType<typeof createSpaceNamer<Model>> | undefined;
   if (naming) {
@@ -116,7 +128,7 @@ export default function enforcement(pi: Pi): void {
       });
     }
     const terminal = process.env.HC_TERMINAL_ID?.trim();
-    // Only the orchestrator, and its planner alias, receives workflow ticks.
+    // Only the orchestrator receives workflow ticks.
     if (isOrchestratorRole(contract.role) && terminal) {
       wake?.close();
       // While streaming, `followUp` queues the tick as the next turn; while idle it starts one.
@@ -153,8 +165,12 @@ export default function enforcement(pi: Pi): void {
       sections["ax-side"] = sidePrompt;
       return;
     }
+    if (contract.role === "plan") {
+      sections["ax-plan"] = planPrompt;
+      return;
+    }
     sections["ax-herdr-workflow"] =
-      `Active fixed Pi/herdr-core role: ${contract.role}. The user accepted the following bounded workflow; its bounded head-keyed review loop and Ready publication policy supersede legacy draft/review-loop defaults for this session.${isOrchestratorRole(contract.role) ? heartbeatNote : ""}\n\n${workflow}`;
+      `Active fixed Pi/herdr-core role: ${contract.role}. The light workflow and Ready publication policy apply to this session.${isOrchestratorRole(contract.role) ? heartbeatNote : ""}\n\n${workflow}`;
   });
   pi.on("session_shutdown", () => {
     wake?.close();

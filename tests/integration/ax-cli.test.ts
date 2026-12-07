@@ -444,7 +444,8 @@ test("top-level sync applies the selected profile's configs and Pi route table",
       assert.deepEqual(readdirSync(templates).sort(), [
         "ax-consult-primary.md",
         "ax-consult-secondary.md",
-        "ax-orchestrator.md",
+        "ax-plan-claude-fable-5-2.md",
+        "ax-plan.md",
         "reviewer.md",
       ]);
       assert.match(
