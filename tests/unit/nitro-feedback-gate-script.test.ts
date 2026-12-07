@@ -224,6 +224,7 @@ function rawGitLabEvidence(
       web_url: "https://git.fullscript.io/group/project/-/merge_requests/1",
       sha: "abc123",
       changes_count: changesCount,
+      head_pipeline: null,
     },
     note_pages: [
       {
@@ -572,7 +573,7 @@ test("normalize-feedback does not synthesize hosted Nitro evidence", () => {
   assert.match(result.stderr, /completion\.evidence is required/);
 });
 
-test("GREEN nitro-raw-evidence: derives an exact-head completion receipt", () => {
+test("GREEN nitro-raw-evidence: derives an exact-head completion receipt without a pipeline", () => {
   const page = parseIncludedJsonPage<{ body: string }>(
     'HTTP/2 200 OK\r\nX-Page: 1\r\nX-Next-Page: \r\n\r\n[{"body":"Review complete. No findings."}]',
   );
@@ -629,7 +630,7 @@ test("validate-gitlab-evidence binds the request to the current MR head transiti
   );
 });
 
-test("RED nitro-raw-evidence: blocks receipts with unresolved Nitro discussions", () => {
+test("RED nitro-raw-evidence: unresolved Nitro discussions block even without a pipeline", () => {
   const page = parseIncludedJsonPage<{ body: string }>(
     'HTTP/2 200 OK\r\nX-Page: 1\r\nX-Next-Page: \r\n\r\n[{"body":"Review complete. No findings."}]',
   );

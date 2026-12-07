@@ -35,8 +35,9 @@ commits, PR/MR titles or descriptions, issue bodies, or historical messages.
 ## Publish and Follow Through
 
 Resolve CI and reviewer policy by direct instruction, project policy, profile,
-then remote inference. Never request or poll a not-required reviewer; verify
-Ready artifact identity.
+then remote inference. For Nitro without CI, record evidence-backed `ci: none`;
+use `--ci-policy none` to monitor only exact-head Nitro. Never request or poll a
+not-required reviewer; verify Ready artifact identity.
 
 After a Standard hook-clean commit:
 
@@ -47,9 +48,9 @@ After a Standard hook-clean commit:
    hosted head concurrently. The pre-commit hook owns the full local suite;
    Review does not rerun it.
 4. Monitor the newest effective pipeline graph and every configured reviewer.
-   Diagnose failures and return one in-scope repair batch to the
-   current Execute owner. After repair, refresh source-head review and affected
-   closure. Continue until draft technical readiness or a genuine blocker.
+   Diagnose failures and return one in-scope repair batch to the Execute owner.
+   Refresh source-head review and affected closure after repair.
+   Continue until draft technical readiness or blocked.
 
 Under explicit Fast delivery, replace that sequence with:
 
@@ -57,10 +58,9 @@ Under explicit Fast delivery, replace that sequence with:
    GitLab MR as Ready on the first published head.
 2. Do not dispatch completed-code local Review or reviewer subagents.
 3. Explicitly request Nitro after initial publication and every repair push.
-4. Monitor the newest required pipeline graph and the complete exact-head Nitro
-   response and unresolved discussions. Return actionable findings to Execute,
-   publish each native-hook-clean repair, and repeat until both gates pass on
-   the current Ready head.
+4. Monitor any required pipeline graph, the complete exact-head Nitro response,
+   and unresolved discussions. Route actionable findings to Execute and publish
+   native-hook-clean repairs until required gates pass on the current Ready head.
 
 Missing Nitro evidence blocks Fast completion. Ready publication never grants
 merge, deployment, cleanup, artifact disposal, or force-push authority.
@@ -136,9 +136,8 @@ required tracker mapping. Every MR remains draft until marked ready; only the
 exact-user rule in `rules/git-and-review.md` may reverse that state. Current HEAD
 gates and merge authority still apply.
 
-For Fast, report current-head Ready delivery only after required CI and the
-complete Nitro feedback surface are clean. The report never implies merge
-authorization.
+For Fast, report Ready delivery only after exact-head Nitro closure and passing
+any required CI. This grants no merge authority.
 
 ## Terminal Actions
 

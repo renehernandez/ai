@@ -1199,6 +1199,30 @@ test("GREEN skill-rule-evals: managed review fallback and waivers remain exact a
   assert.deepEqual(currentManagedSkillCoverageGaps(managedSkills), []);
 });
 
+test("GREEN skill-rule-evals: no-CI Nitro monitoring requires explicit policy evidence", () => {
+  const workflow = read("skills/herdr-orchestration/references/workflow.md");
+  const nitro = read("rules/fullscript/nitro-review.md");
+
+  assert.match(
+    workflow,
+    /`--ci-policy`\s*\(`required`, `not-required`, or `none`\)/,
+  );
+  assert.match(
+    workflow,
+    /reviewer kind \(`none` when no reviewer is required\)/,
+  );
+  assert.match(
+    workflow,
+    /Record `ci: none` only through `policy` with evidence; never infer it/,
+  );
+  assert.match(workflow, /CI `none` is only for GitLab with required Nitro/);
+  assert.match(
+    nitro,
+    /With `ci: none`, hosted closure is\s+exact-head Nitro on the latest source head/,
+  );
+  assert.match(nitro, /If the project gains CI, return\s+to `ci: required`/);
+});
+
 test("RED skill-rule-evals: a degraded reviewer stops for the user after one automatic retry instead of an inline fallback assessment", () => {
   const skill = read("skills/herdr-orchestration/SKILL.md");
   const workflow = read("skills/herdr-orchestration/references/workflow.md");

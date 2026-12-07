@@ -61,9 +61,14 @@ or command selection.
   the latest head is clean or a material decision requires human follow-up.
   That decision blocks only the affected MR while unrelated authorized work may
   continue.
-- Under Standard delivery, Nitro does not replace local Review, CI, approvals,
-  or user acceptance of a mandatory OpenSpec POC. Explicit Fast delivery is the
-  only profile that omits completed-code local Review; it still requires native
-  hooks, required CI, and this rule's complete exact-head Nitro closure.
+- For projects with no CI, record `ci: none` explicitly with evidence; never
+  infer it from a missing pipeline. With `ci: none`, hosted closure is
+  exact-head Nitro on the latest source head. If the project gains CI, return
+  to `ci: required`.
+- Under Standard delivery, Nitro does not replace local Review, required CI,
+  approvals, or user acceptance of a mandatory OpenSpec POC. Explicit Fast
+  delivery is the only profile that omits completed-code local Review; it still
+  requires native hooks and complete exact-head Nitro closure, plus required
+  CI where configured.
 - Do not apply Nitro policy to GitHub, generic GitLab, personal projects, or a
   Fullscript project whose active policy does not select Nitro.
