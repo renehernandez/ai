@@ -191,6 +191,27 @@ test("GREEN skill-rule-evals: delivery exercises execution and publication with 
   );
 });
 
+test("managed workflow requires implementation triage for hosted user feedback", () => {
+  const workflow = read("skills/herdr-orchestration/references/workflow.md");
+  assert.match(
+    workflow,
+    /\| `repair` \|.*`userFeedback`.*`hosted` after publication with settled hosted evidence and recorded implementation triage/,
+  );
+});
+
+test("managed workflow keeps phase-neutral feedback guidance outside the hosted repair paragraph", () => {
+  const workflow = read("skills/herdr-orchestration/references/workflow.md");
+  const hostedRepairs = workflow
+    .split("\n\n")
+    .find((paragraph) =>
+      paragraph.startsWith(
+        "The orchestrator triages each hosted findings batch.",
+      ),
+    );
+  assert.ok(hostedRepairs);
+  assert.doesNotMatch(hostedRepairs, /reviewer finding/);
+});
+
 test("RED skill-rule-evals: Finish cannot read through a hosted probe claim or unrecorded cooldown", () => {
   assert.deepEqual(simulatedCoverageGap("hosted-recovery-without-owner"), [
     "hosted-recovery-without-owner",
