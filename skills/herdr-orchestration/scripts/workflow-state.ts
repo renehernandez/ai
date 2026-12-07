@@ -241,6 +241,7 @@ export type Repair = {
   verification?: string;
   // A hosted repair that reconciles a moved target base records the new base.
   targetBase?: string;
+  userFeedback?: { statement: string; authorizationSource: string };
   session?: Review & { brief: Snapshot };
 };
 // A superseded round keeps its triage and repair; a new head or plan needs its own round.
@@ -1545,8 +1546,13 @@ function verdict(
   phase: "implementation" | "hosted",
   requestedAction: string,
 ) {
-  if (state.orchestration === "planner-v2")
+  if (state.orchestration === "planner-v2") {
+    requireThat(
+      phase !== "implementation" || !state.repairs.implementation,
+      "An implementation repair needs a fresh review on the repaired head before publication",
+    );
     return clean(state, phase, requestedAction);
+  }
   settled(state, phase, requestedAction);
   requireThat(
     !pendingFixes(state, phase, requestedAction) ||

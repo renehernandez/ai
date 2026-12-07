@@ -4160,7 +4160,7 @@ test("implementation questions block publication and applicable fixes need a rep
   );
   await assert.rejects(
     transition(f.path, "publication", { ...receipt, head: heads.repaired }),
-    /fixes need a repair and a fresh review round/,
+    /implementation repair.*fresh review/,
   );
   await f.review("implementation");
   await assert.rejects(
@@ -5296,6 +5296,318 @@ const finishRepair = (
     head,
     verification: "Focused regression passes.",
   });
+const userFeedback = {
+  statement:
+    "  Please keep the old label, ‘Preview’.\nAlso keep its spacing!  ",
+  authorizationSource: "  User message 42  ",
+};
+const feedbackInput = (f: Flow, phase: "implementation" | "hosted") => ({
+  ...repairInput(f, phase),
+  userFeedback,
+});
+async function feedbackFixture() {
+  const f = await fixture();
+  await f.review("planning");
+  await f.accept();
+  await dispatchFixtureReview(
+    f.path,
+    { phase: "implementation", artifactPath: f.artifactPath },
+    f.transport,
+  );
+  await f.step();
+  return f;
+}
+async function refuseFeedback(
+  f: Flow,
+  input: ReturnType<typeof repairInput> & {
+    userFeedback: unknown;
+    targetBase?: string;
+  },
+  reason: RegExp,
+) {
+  const { repairs } = await f.read();
+  const launches = f.sessions.size;
+  await assert.rejects(dispatchRepair(f.path, input, f.transport), reason);
+  assert.deepEqual((await f.read()).repairs, repairs);
+  assert.equal(f.sessions.size, launches);
+}
+
+async function verifyFeedbackRepair(phase: "implementation" | "hosted") {
+  const f = await feedbackFixture();
+  await transition(f.path, "triage", {
+    phase: "implementation",
+    decisions: [],
+  });
+  if (phase === "hosted") {
+    await transition(f.path, "publication", hostedReceipt);
+    await f.step(f.transport, hostedProbe(heads.first));
+  }
+  const before = await f.read();
+  const launches = f.sessions.size;
+  const input = feedbackInput(f, phase);
+  const supplied = {
+    ...input,
+    userFeedback: { ...userFeedback, extra: "not saved" },
+  };
+  await dispatchRepair(f.path, supplied, f.transport);
+  assert.equal(f.sessions.size, launches + 1);
+  const started = await f.read();
+  assert.deepEqual(started.decisions, before.decisions);
+  assert.deepEqual(started.rounds, before.rounds);
+  assert.deepEqual(started.hosted, before.hosted);
+  const repair = started.repairs[phase];
+  assert.deepEqual(repair?.userFeedback, userFeedback);
+  assert.ok(
+    repair?.session?.assignment &&
+      repair.session.brief &&
+      repair.session.agentId,
+  );
+  assert.equal(
+    f.sessions.get(repair.session.agentId)?.labels["ax.role"],
+    "implementer",
+  );
+  const assignment = await readFile(repair.session.assignment.path, "utf8");
+  assert.ok(
+    assignment.includes(
+      `User feedback (verbatim):\n${userFeedback.statement}\n`,
+    ),
+  );
+  assert.ok(
+    assignment.includes(
+      `Repair brief snapshot: ${JSON.stringify(repair.session.brief)}`,
+    ),
+  );
+  await refuseFeedback(f, input, /One repair per review round or hosted batch/);
+  if (phase === "implementation")
+    await assert.rejects(
+      transition(f.path, "publication", hostedReceipt),
+      /implementation repair.*fresh review/,
+    );
+
+  f.reportHead(heads.second);
+  await f.step();
+  await finishRepair(f, phase, heads.second);
+  assert.equal(await nextAction(f), "review");
+  if (phase === "hosted")
+    await assert.rejects(
+      transition(f.path, "finish", hostedReceipt),
+      /republication before finish/,
+    );
+  else
+    await assert.rejects(
+      transition(f.path, "publication", hostedReceipt),
+      /implementation repair.*fresh review/,
+    );
+  const repairedReceipt = { ...hostedReceipt, head: heads.second };
+  await assert.rejects(
+    transition(f.path, "publication", repairedReceipt),
+    phase === "implementation"
+      ? /implementation repair.*fresh review/
+      : /clean local round/,
+  );
+  const beforeReview = f.sessions.size;
+  await dispatchFixtureReview(
+    f.path,
+    { phase: "implementation", artifactPath: f.artifactPath },
+    f.transport,
+  );
+  assert.equal(f.sessions.size, beforeReview + 5);
+  assert.equal((await f.read()).rounds.implementation?.head, heads.second);
+  await assert.rejects(
+    transition(f.path, "publication", repairedReceipt),
+    /review is incomplete/,
+  );
+  await f.step();
+  await transition(f.path, "triage", {
+    phase: "implementation",
+    decisions: [],
+  });
+  await assert.rejects(
+    transition(f.path, "publication", hostedReceipt),
+    /clean review verdict/,
+  );
+  await transition(f.path, "publication", repairedReceipt);
+  const published = await f.read();
+  assert.equal(published.publication?.head, heads.second);
+  assert.equal(published.publication?.artifactUrl, hostedReceipt.artifactUrl);
+  assert.equal(published.publication?.targetBase, hostedReceipt.targetBase);
+  assert.equal(published.publication?.ready, true);
+  assert.equal(published.repairs[phase], undefined);
+  const archived =
+    phase === "implementation"
+      ? published.priorRounds?.implementation?.at(-1)?.repair
+      : published.priorRounds?.hosted?.at(-1)?.repair;
+  assert.deepEqual(archived?.userFeedback, userFeedback);
+}
+
+for (const phase of ["implementation", "hosted"] as const) {
+  test(`user feedback starts an ordinary ${phase} repair with no reviewer finding`, () =>
+    verifyFeedbackRepair(phase));
+}
+
+test("publication requires a fresh review even if a started implementation fix is waived", async () => {
+  const f = await fixture();
+  await f.review("planning");
+  await f.accept();
+  await findingRound(f);
+  await dispatchRepair(f.path, repairInput(f, "implementation"), f.transport);
+  await transition(f.path, "waiver", {
+    phase: "implementation",
+    target: heads.first,
+    requestedAction: "publication",
+    failedGates: [fixRegression.decisions[0].id],
+    reason: "User waived the finding, not review of the repair.",
+  });
+  await assert.rejects(
+    transition(f.path, "publication", hostedReceipt),
+    /implementation repair.*fresh review/,
+  );
+});
+
+test("user feedback refuses malformed input or any supplied target base without reserving a repair", async () => {
+  const f = await feedbackFixture();
+  await transition(f.path, "triage", {
+    phase: "implementation",
+    decisions: [],
+  });
+  const input = feedbackInput(f, "implementation");
+  for (const malformed of [
+    null,
+    [],
+    "feedback",
+    {},
+    ...Object.keys(userFeedback).flatMap((key) =>
+      [undefined, "  \n", 42].map((value) => ({
+        ...userFeedback,
+        [key]: value,
+      })),
+    ),
+  ])
+    await refuseFeedback(
+      f,
+      { ...input, userFeedback: malformed },
+      /userFeedback must contain/,
+    );
+  await refuseFeedback(
+    f,
+    { ...input, targetBase: hex(8) },
+    /userFeedback.*targetBase/,
+  );
+});
+
+test("user feedback requires the correct publication phase and settled triage", async () => {
+  const f = await feedbackFixture();
+  const local = feedbackInput(f, "implementation");
+  const hosted = feedbackInput(f, "hosted");
+  await refuseFeedback(f, hosted, /userFeedback.*after publication/);
+  await refuseFeedback(f, local, /requires recorded implementation triage/);
+  await transition(f.path, "triage", {
+    phase: "implementation",
+    decisions: [],
+  });
+  await transition(f.path, "publication", hostedReceipt);
+  await refuseFeedback(f, local, /userFeedback.*before publication/);
+  await refuseFeedback(f, hosted, /hosted findings need explicit triage/);
+  await f.step(
+    f.transport,
+    hostedProbe(heads.first, [
+      { id: "unresolved", evidence: "Needs a decision." },
+    ]),
+  );
+  await transition(f.path, "triage", {
+    phase: "hosted",
+    decisions: [
+      { id: "unresolved", action: "question", reason: "Ask the user." },
+    ],
+  });
+  await refuseFeedback(f, hosted, /hosted findings need user input/);
+});
+
+test("hosted user feedback requires recorded implementation triage", async () => {
+  const f = await feedbackFixture();
+  assert.equal((await f.read()).decisions.implementation, undefined);
+  await transition(f.path, "publication", hostedReceipt);
+  await f.step(f.transport, hostedProbe(heads.first));
+  await refuseFeedback(
+    f,
+    feedbackInput(f, "hosted"),
+    /requires recorded implementation triage/,
+  );
+});
+
+for (const phase of ["implementation", "hosted"] as const) {
+  test(`user feedback does not bypass the ${phase} repair budget`, async () => {
+    const f = await feedbackFixture();
+    await transition(f.path, "triage", {
+      phase: "implementation",
+      decisions: [],
+    });
+    if (phase === "hosted")
+      await transition(f.path, "publication", hostedReceipt);
+    const input = feedbackInput(f, phase);
+    const allowed =
+      phase === "implementation"
+        ? [heads.second, heads.repaired]
+        : [heads.second, heads.repaired, heads.headA];
+    for (const head of allowed) {
+      if (phase === "hosted")
+        await f.step(
+          f.transport,
+          hostedProbe((await f.read()).publication?.head ?? ""),
+        );
+      await dispatchRepair(f.path, input, f.transport);
+      f.reportHead(head);
+      await f.step();
+      await finishRepair(f, phase, head);
+      await f.review("implementation");
+      if (phase === "hosted")
+        await transition(f.path, "publication", { ...hostedReceipt, head });
+    }
+    if (phase === "hosted") await f.step(f.transport, hostedProbe(heads.headA));
+    await refuseFeedback(f, input, /review bound of 3 reached/);
+  });
+}
+
+test("user feedback and the brief survive a fresh repair launch after non-delivery", async () => {
+  const f = await feedbackFixture();
+  await transition(f.path, "triage", {
+    phase: "implementation",
+    decisions: [],
+  });
+  await dispatchRepair(
+    f.path,
+    feedbackInput(f, "implementation"),
+    failingSend(f, false),
+  );
+  const original = (await f.read()).repairs.implementation?.session;
+  assert.ok(original?.agentId && original.brief);
+  await writeFile(f.repairBrief, "Not the reserved repair brief.");
+  await f.step(f.transport, undefined, later(61_000));
+  await retryLaunch(
+    f.path,
+    { worker: "implementation-repair", agentId: original.agentId },
+    f.transport,
+    worktrees.get(f.path),
+    later(61_000),
+  );
+  const repair = (await f.read()).repairs.implementation;
+  assert.deepEqual(repair?.userFeedback, userFeedback);
+  const replacement = repair?.session;
+  assert.ok(replacement?.assignment && replacement.agentId);
+  assert.notEqual(replacement.agentId, original.agentId);
+  const assignment = await readFile(replacement.assignment.path, "utf8");
+  assert.ok(
+    assignment.includes(
+      `User feedback (verbatim):\n${userFeedback.statement}\n`,
+    ),
+  );
+  assert.ok(
+    assignment.includes(
+      `Repair brief snapshot: ${JSON.stringify(original.brief)}`,
+    ),
+  );
+});
+
 async function queueHostedFix(f: Flow, head: string) {
   await f.step(
     f.transport,

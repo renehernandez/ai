@@ -507,10 +507,13 @@ or record a 429 on the orchestrator's own command; stop provider calls and tell
 the user if that occurs. A GitHub rate limit reported as HTTP 403 stops at
 `awaiting-user`.
 
+In-scope corrections authorized by the user can start a repair without a
+reviewer finding, either before or after publication.
+
 The orchestrator triages each hosted findings batch. Applicable fixes go to one
 fresh implementer repair session. A moved target base is reconciled the same
-way: a hosted repair started with the new `targetBase` and no findings. The
-repaired head then receives fresh local rounds, which count against that hosted
+way: a hosted repair started with the new `targetBase` and no findings.
+The repaired head then receives fresh local rounds, which count against that hosted
 batch rather than the implementation rounds. After a clean local verdict,
 Finish pushes the head through native hooks, keeps the artifact Ready, and
 records the republication, which re-arms the hosted probe for the next batch.
@@ -660,7 +663,7 @@ is the only full-state read.
 | `adopt` | `worker` (`handoff`, `implementation-repair`, or `hosted-repair`), its recorded `agentId` (the terminal address), expected `branch` and full `head`, and an `authorizationSource` when both conflicted sessions reported the head. Records a verified report from a failed, ambiguous, undelivered, or conflicted attempt. |
 | `retry-launch` | `worker` (a name from `status`, such as `handoff` or `planning:review-contract`), its recorded `agentId`, and an `authorizationSource` once the automatic retry is spent or for a conflict with no matching report. Relaunches established non-delivery, or a degraded or failed reviewer before triage, in one fresh session. A degraded reviewer whose launch returned no identity omits `agentId` and needs an `authorizationSource`. |
 | `retry-handoff` | Exact `previousAgentId`, immutable authorization source, target `branch` and `head`, exact porcelain `dirtyStatus`, and `noWritesEvidence`. Recovers only an inactive known wrong-cwd implementation handoff with unused implementation/review phases. |
-| `repair` | `phase` (implementation/hosted) and `stage`. `start` needs `briefPath` and launches one fresh implementer for the current round or hosted batch; a hosted `start` with a new `targetBase` reconciles a moved base. `complete` needs the exact verified `head` from the tick-recorded repair report and named `verification`. |
+| `repair` | `phase` (implementation/hosted) and `stage`. `start` needs `briefPath` and launches one fresh implementer for the current round or hosted batch; a hosted `start` with a new `targetBase` reconciles a moved base. Instead of `targetBase`, `start` can take `userFeedback` with two nonblank strings: `statement` (the user's verbatim feedback) and `authorizationSource` (the user's authorization reference). Use feedback in `implementation` before publication with recorded triage, or in `hosted` after publication with settled hosted evidence and recorded implementation triage. `complete` needs the exact verified `head` from the tick-recorded repair report and named `verification`. |
 | `publication` | Observed `artifactUrl`, `head`, exact `targetBase` SHA, optional policy-required `reviewer`, `ready: true`, `evidence`, and the unchanged policy-source fingerprint. When a hosted gate is required, also the Finish `probeCommand` argv and optional `deadlineMs`. After a hosted repair's clean local round, the same action records the republication of that head. |
 | `finish` | Current observed publication fields and final evidence; does not merge. |
 | `continuation` | Explicit `batchId`, authorization source, purpose, `allowedPhases` (reset scope), `expectedHead`, and `artifactUrl` if published. Archives prior evidence and opens one bounded batch after the recovery checks below. |

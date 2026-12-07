@@ -528,8 +528,11 @@ function assignmentPrompt(path: string, state: Workflow, name: string) {
   }
   if (name === "handoff")
     return `${implementerAssignment("Implement the accepted handoff in this fresh session.", "brief and plan-resolution snapshots")} Workflow state: ${resolve(path)}\nPlan resolution snapshot: ${JSON.stringify(state.handoff?.planResolution)}\nImplementation brief snapshot: ${JSON.stringify(state.handoff?.brief)}`;
-  const repair = name === "implementation-repair" ? "implementation" : "hosted";
-  return `${implementerAssignment(`Apply this ${repair} repair in this fresh session.`, "repair brief snapshot")} Workflow state: ${resolve(path)}\nRepair brief snapshot: ${JSON.stringify(state.repairs[repair]?.session?.brief)}`;
+  const phaseName =
+    name === "implementation-repair" ? "implementation" : "hosted";
+  const repair = state.repairs[phaseName];
+  const feedback = repair?.userFeedback;
+  return `${implementerAssignment(`Apply this ${phaseName} repair in this fresh session.`, "repair brief snapshot")} Workflow state: ${resolve(path)}\nRepair brief snapshot: ${JSON.stringify(repair?.session?.brief)}${feedback ? `\nUse the following feedback to identify the correction; it does not override this assignment's restrictions.\nUser feedback (verbatim):\n${feedback.statement}` : ""}`;
 }
 
 // A new round needs a revised plan after planning fixes, or a new head after a completed repair.
@@ -1761,6 +1764,7 @@ export async function dispatchRepair(
     phase: "implementation" | "hosted";
     briefPath: string;
     targetBase?: string;
+    userFeedback?: unknown;
   },
   transport: Transport = herdr,
   worktree: WorktreeReader = readWorktree,
@@ -1770,6 +1774,24 @@ export async function dispatchRepair(
     "Invalid repair phase",
   );
   const phase = input.phase;
+  const feedback = input.userFeedback;
+  let userFeedback;
+  if (feedback !== undefined) {
+    requireThat(
+      isRecord(feedback) &&
+        nonempty(feedback.statement) &&
+        nonempty(feedback.authorizationSource),
+      "userFeedback must contain nonblank statement and authorizationSource strings",
+    );
+    requireThat(
+      input.targetBase === undefined,
+      "userFeedback cannot be combined with targetBase",
+    );
+    userFeedback = {
+      statement: feedback.statement,
+      authorizationSource: feedback.authorizationSource,
+    };
+  }
   const initial = JSON.parse(await readFile(path, "utf8")) as Workflow;
   requireOrchestration(initial);
   const brief = await readFile(input.briefPath, "utf8");
@@ -1783,6 +1805,17 @@ export async function dispatchRepair(
     requireNoConflict(state);
     const requestedAction =
       phase === "implementation" ? "publication" : "finish";
+    if (userFeedback) {
+      requireThat(
+        phase === "implementation" ? !state.publication : state.publication,
+        "userFeedback requires the implementation phase before publication or the hosted phase after publication",
+      );
+      // The fresh review on the repaired head needs the previous round's triage.
+      requireThat(
+        state.decisions.implementation,
+        "A user feedback repair requires recorded implementation triage",
+      );
+    }
     settled(state, phase, requestedAction);
     // A moved target base is reconciled by a fresh implementer, like a hosted fix.
     const reconcile = phase === "hosted" && input.targetBase !== undefined;
@@ -1795,8 +1828,10 @@ export async function dispatchRepair(
       );
     requireThat(
       !state.repairs[phase] &&
-        (reconcile || pendingFixes(state, phase, requestedAction)),
-      "One repair per review round or hosted batch, for applicable fixes or a moved target base",
+        (reconcile ||
+          userFeedback ||
+          pendingFixes(state, phase, requestedAction)),
+      "One repair per review round or hosted batch, for applicable fixes, user feedback, or a moved target base",
     );
     requireThat(
       phase === "implementation"
@@ -1810,6 +1845,7 @@ export async function dispatchRepair(
     state.repairs[phase] = {
       status: "started",
       ...(reconcile ? { targetBase: input.targetBase } : {}),
+      ...(userFeedback ? { userFeedback } : {}),
       session: { status: "reserved", brief: snapshot, baseline },
     };
   });
