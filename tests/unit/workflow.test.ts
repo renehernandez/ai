@@ -88,6 +88,7 @@ import {
   nextStep,
   outcomeContract,
   outcomeProblem,
+  roundAdmission,
   roundCount,
   settled,
 } from "../../skills/herdr-orchestration/scripts/workflow-state.ts";
@@ -1593,7 +1594,7 @@ test("RED pi-workflow: an ambiguous send is decided only by delivery evidence an
   session.status = "paused";
   const unknown = await g.step(g.transport, undefined, later(601_000));
   assert.equal((await g.read()).handoff?.status, "ambiguous");
-  assert.match(gateOf(unknown), /`tick`.*`adopt`.*`retry-launch`/);
+  assert.match(gateOf(unknown), /`tick`.*`retry-launch`/);
   assert.equal(workerStops(g, lost), 0);
   // A closed session counts as quiet: past the window it is undelivered and stopped.
   session.status = "closed";
@@ -1734,12 +1735,128 @@ test("RED pi-workflow: an ended implementer that received its assignment but wro
   assert.equal(ended.result, "awaiting-user");
   assert.match(
     ended.result === "awaiting-user" ? ended.gate : "",
-    /handoff failed; `adopt`/,
+    /handoff failed;.*`tick`.*`adopt`/,
   );
   const again = await f.step(f.transport, undefined, later(601_000));
   assert.deepEqual(again.recorded, []);
   assert.equal((await f.read()).handoff?.status, "failed");
 });
+
+async function proveAbsentDelivery(
+  mode: "undelivered" | "implementer" | "reviewer" | "errored",
+) {
+  const f = await fixture();
+  const delivered = mode === "implementer" || mode === "reviewer";
+  const via = failingSend(f, delivered);
+  if (mode === "reviewer") {
+    await dispatchFixtureReview(
+      f.path,
+      { phase: "planning", artifactPath: f.artifactPath },
+      via,
+    );
+    for (const terminal of f.sessions.values()) terminal.removed = true;
+    const step = await f.step(f.transport, undefined, later(61_000));
+    assert.deepEqual(statuses(await f.read()), Array(5).fill("degraded"));
+    assert.equal(actionOf(step), "retry-launch");
+    return;
+  }
+  await f.review("planning");
+  await startFixtureHandoff(f, via);
+  const agentId = (await f.read()).handoff?.agentId ?? "";
+  const terminal = f.sessions.get(agentId);
+  assert.ok(terminal);
+  if (mode === "errored") terminal.status = "error";
+  else terminal.removed = true;
+  const step = await f.step(
+    f.transport,
+    undefined,
+    later(mode === "errored" ? 601_000 : 61_000),
+  );
+  const slot = (await f.read()).handoff;
+  if (mode === "errored") {
+    assert.equal(slot?.status, "ambiguous");
+    assert.match(
+      gateOf(step),
+      /errored or unknown terminal.*`tick`.*`retry-launch`/,
+    );
+  } else if (delivered) {
+    assert.equal(slot?.status, "failed");
+    assert.deepEqual(step.recorded, ["handoff: failed"]);
+  } else {
+    assert.equal(slot?.status, "undelivered");
+    assert.deepEqual(step.recorded, ["handoff: undelivered"]);
+    assert.equal(actionOf(step), "retry-launch");
+    await retryLaunch(
+      f.path,
+      { worker: "handoff", agentId },
+      f.transport,
+      worktrees.get(f.path),
+      later(61_000),
+    );
+    assert.equal((await f.read()).handoff?.status, "running");
+  }
+  assert.equal(workerStops(f, agentId), 0);
+}
+
+for (const mode of [
+  "undelivered",
+  "implementer",
+  "reviewer",
+  "errored",
+] as const)
+  test(`pi-workflow: ambiguous delivery evaluates a ${mode} terminal`, () =>
+    proveAbsentDelivery(mode));
+
+async function proveAmbiguousReport(recoverBy: "adopt" | "retry-launch") {
+  const f = await fixture();
+  await f.review("planning");
+  await startFixtureHandoff(f, failingSend(f, false));
+  const agentId = (await f.read()).handoff?.agentId ?? "";
+  const terminal = f.sessions.get(agentId);
+  assert.ok(terminal);
+  const via: Transport = (args, timeout, env) =>
+    args[0] === sessionCommand && args[1] === terminal.session
+      ? Promise.resolve(
+          sessionLine(
+            "assistant",
+            reportEnvelope(implementerReport(heads.first)),
+          ),
+        )
+      : f.transport(args, timeout, env);
+  const step = await f.step(via);
+  assert.equal((await f.read()).handoff?.status, "ambiguous");
+  assert.equal(step.result, "changed");
+  assert.equal(step.next.action, "adopt");
+  assert.deepEqual(step.recorded, [`handoff: adoptable at ${heads.first}`]);
+  assert.ok(step.next.input);
+  if (recoverBy === "adopt") {
+    assert.equal(
+      (await adopt(f.path, step.next.input, via, worktrees.get(f.path))).handoff
+        ?.status,
+      "complete",
+    );
+  } else {
+    assert.deepEqual((await f.read()).handoff?.adoptable, {
+      agentId,
+      branch: "feature",
+      head: heads.first,
+    });
+    const relaunched = await retryLaunch(
+      f.path,
+      { worker: "handoff", agentId },
+      f.transport,
+      worktrees.get(f.path),
+      later(61_000),
+    );
+    assert.equal(relaunched.handoff?.status, "running");
+    assert.equal(relaunched.handoff?.adoptable, undefined);
+    assert.equal(relaunched.handoff?.attempts?.at(-1)?.adoptable, undefined);
+  }
+}
+
+for (const recoverBy of ["adopt", "retry-launch"] as const)
+  test(`pi-workflow: a verified still-ambiguous report can be resolved with ${recoverBy}`, () =>
+    proveAmbiguousReport(recoverBy));
 
 test("RED pi-workflow: retry-launch needs established non-delivery and an unchanged worktree, and a spent retry needs user authorization", async () => {
   const f = await fixture();
@@ -1793,7 +1910,7 @@ test("RED pi-workflow: retry-launch needs established non-delivery and an unchan
 });
 
 // Strands a handoff whose first session receives its assignment after the replacement completed.
-async function conflictFixture() {
+async function conflictFixture(withLatePeer = false) {
   const f = await fixture();
   await f.review("planning");
   await handoff(
@@ -1802,18 +1919,31 @@ async function conflictFixture() {
     failingSend(f, false),
   );
   await f.step(f.transport, undefined, later(61_000));
+  const first = (await f.read()).handoff?.agentId ?? "";
+  const retry = (agentId: string, via: Transport) =>
+    retryLaunch(
+      f.path,
+      {
+        worker: "handoff",
+        agentId,
+        authorizationSource: "User authorized one fresh attempt.",
+      },
+      via,
+      worktrees.get(f.path),
+      later(61_000),
+    );
+  if (withLatePeer) {
+    await retry(first, failingSend(f, false));
+    await f.step(f.transport, undefined, later(61_000));
+  }
   const old = (await f.read()).handoff?.agentId ?? "";
-  await retryLaunch(
-    f.path,
-    { worker: "handoff", agentId: old },
-    f.transport,
-    worktrees.get(f.path),
-    later(61_000),
-  );
+  await retry(old, f.transport);
   const replacement = (await f.read()).handoff?.agentId ?? "";
   assert.equal(actionOf(await f.step()), "review");
   const session = f.sessions.get(old);
-  const assignment = (await f.read()).handoff?.attempts?.[0].assignment?.path;
+  const assignment = (await f.read()).handoff?.attempts?.find(
+    (attempt) => attempt.agentId === old,
+  )?.assignment?.path;
   assert.ok(session && assignment);
   session.prompt = await readFile(assignment, "utf8");
   session.status = "running";
@@ -1834,7 +1964,7 @@ async function conflictFixture() {
     ),
   );
   session.status = "idle";
-  return { f, old, replacement };
+  return { f, old, replacement, first };
 }
 const withoutReport = (f: { replies: Map<string, string> }, ids: string[]) => {
   for (const id of ids) f.replies.set(id, "Stopped without a report.");
@@ -1871,17 +2001,19 @@ test("RED pi-workflow: a superseded attempt that receives its assignment conflic
 
   const one = await conflictFixture();
   withoutReport(one.f, [one.old]);
-  const oneGate = gateOf(await one.f.step());
-  assert.match(oneGate, /`adopt`/);
-  assert.ok(oneGate.includes(one.replacement) && !oneGate.includes(one.old));
+  const oneStep = await one.f.step();
+  assert.equal(oneStep.result, "changed");
+  assert.equal(oneStep.next.action, "adopt");
+  assert.deepEqual(oneStep.next.input, {
+    worker: "handoff",
+    agentId: one.replacement,
+    branch: "feature",
+    head: heads.first,
+  });
+  assert.ok(oneStep.next.input);
   await adopt(
     one.f.path,
-    {
-      worker: "handoff",
-      agentId: one.replacement,
-      branch: "feature",
-      head: heads.first,
-    },
+    oneStep.next.input,
     one.f.transport,
     worktrees.get(one.f.path),
   );
@@ -1905,12 +2037,30 @@ test("RED pi-workflow: a superseded attempt that receives its assignment conflic
     ),
   );
   none.f.tree.uncommitted = ["M partial.ts"];
-  await retryLaunch(
-    none.f.path,
-    restart,
-    none.f.transport,
-    worktrees.get(none.f.path),
+  await refusesUnchanged(
+    none.f,
+    () =>
+      retryLaunch(
+        none.f.path,
+        restart,
+        none.f.transport,
+        worktrees.get(none.f.path),
+      ),
+    /`tick`/,
   );
+  await none.f.step();
+  const tree = (await none.f.read()).handoff?.conflict?.tree;
+  let reads = 0;
+  await retryLaunch(none.f.path, restart, none.f.transport, async () => {
+    reads++;
+    return {
+      branch: "feature",
+      head: heads.first,
+      uncommitted: ["M partial.ts"],
+    };
+  });
+  assert.equal(reads, 1);
+  assert.deepEqual((await none.f.read()).handoff?.baseline, tree);
   const restarted = await none.f.read();
   assert.equal(restarted.handoff?.status, "running");
   // The fresh attempt receives the original brief plus the observed worktree.
@@ -1921,7 +2071,11 @@ test("RED pi-workflow: a superseded attempt that receives its assignment conflic
     "utf8",
   );
   assert.match(prompt, /Implementation brief snapshot/);
-  assert.match(prompt, /partial\.ts/);
+  assert.ok(
+    prompt.includes(
+      `Observed worktree at relaunch, after an unresolved delivery conflict: ${JSON.stringify(tree)}`,
+    ),
+  );
 
   // An adjudicated report is not a new conflict when a failed replacement leaves its head.
   const failed = restarted.handoff?.agentId ?? "";
@@ -1965,7 +2119,7 @@ test("RED pi-workflow: conflict recovery records reports when the killed origina
   const gate = gateOf(await ended.f.step());
   assert.match(gate, /`adopt`.*authorizationSource/);
   assert.deepEqual(
-    [...((await ended.f.read()).handoff?.conflictReports ?? [])].sort(),
+    [...((await ended.f.read()).handoff?.conflict?.reports ?? [])].sort(),
     [ended.old, ended.replacement].sort(),
   );
   const ids = [ended.old, ended.replacement];
@@ -2015,8 +2169,14 @@ test("pi-workflow: conflict adoption leaves active and delivery-ambiguous supers
       assert.equal((await f.read()).handoff?.launchStatus, "released");
       terminal.prompt = inertPrompt;
     }
-    assert.match(gateOf(await f.step()), /`adopt`/);
-    if (status === "active") terminal.status = "running";
+    const observed = await f.step();
+    if (status === "active") assert.match(gateOf(observed), /`adopt`/);
+    else assert.equal(actionOf(observed), "adopt");
+    const via: Transport = (args, timeout, env) => {
+      if (status === "active" && args[0] === "kill" && args.at(-1) === old)
+        terminal.status = "running";
+      return f.transport(args, timeout, env);
+    };
     const before = workerStops(f, replacement);
     const adopted = await adopt(
       f.path,
@@ -2027,13 +2187,230 @@ test("pi-workflow: conflict adoption leaves active and delivery-ambiguous supers
         head: heads.first,
         authorizationSource: "User: adopt the original.",
       },
-      f.transport,
+      via,
       worktrees.get(f.path),
     );
     assert.equal(adopted.handoff?.report?.head, heads.first);
     assert.equal(adopted.handoff?.attempts?.[0]?.status, "superseded");
     assert.equal(workerStops(f, replacement), before, status);
   }
+});
+
+type ConflictAction = "adopt" | "retry-launch";
+
+function recoverConflict(
+  f: Flow,
+  action: ConflictAction,
+  agentId: string,
+  via = f.transport,
+) {
+  const input = { worker: "handoff", agentId };
+  const worktree = worktrees.get(f.path);
+  return action === "adopt"
+    ? adopt(
+        f.path,
+        { ...input, branch: "feature", head: heads.first },
+        via,
+        worktree,
+      )
+    : retryLaunch(
+        f.path,
+        { ...input, authorizationSource: "User approved relaunch." },
+        via,
+        worktree,
+      );
+}
+
+async function proveConflictAdmission(action: ConflictAction) {
+  const { f, old, replacement } = await conflictFixture();
+  withoutReport(f, action === "adopt" ? [old] : [old, replacement]);
+  await f.step();
+  const recover = (via?: Transport) =>
+    recoverConflict(f, action, replacement, via);
+  const terminal = f.sessions.get(old);
+  assert.ok(terminal);
+  await locked(f.path, (state) => {
+    const slot = state.handoff;
+    if (!slot?.conflict) throw new Error("Missing conflict evidence fixture");
+    slot.conflictReports = slot.conflict.reports;
+    delete slot.conflict;
+    delete slot.adoptable;
+  });
+  assert.deepEqual(nextStep(await f.read()), {
+    result: "unchanged",
+    inFlight: ["handoff"],
+  });
+  await refusesUnchanged(f, recover, /`tick`/);
+  const refreshed = await f.step();
+  if (action === "adopt") assert.equal(actionOf(refreshed), "adopt");
+  else assert.match(gateOf(refreshed), /`retry-launch`/);
+  assert.equal((await f.read()).handoff?.conflictReports, undefined);
+
+  if (action === "adopt") {
+    f.replies.delete(old);
+    await refusesUnchanged(f, recover, /`tick`/);
+    withoutReport(f, [old]);
+  } else {
+    await refusesUnchanged(
+      f,
+      () =>
+        recover((args, timeout, env) => {
+          if (args[0] === sessionCommand && args[1] === terminal.session)
+            throw new Error("EACCES reading conflict session");
+          return f.transport(args, timeout, env);
+        }),
+      /`tick`/,
+    );
+  }
+  await locked(f.path, (state) => {
+    if (!state.handoff) throw new Error("Missing conflict fixture");
+    state.handoff.conflictReports = [];
+  });
+  terminal.status = "running";
+  await refusesUnchanged(f, recover, /`tick`/);
+  const cleared = await f.step();
+  assert.deepEqual(cleared.recorded, ["handoff: conflict evidence cleared"]);
+  assert.equal(cleared.result, "unchanged");
+  assert.deepEqual(cleared.inFlight, ["handoff"]);
+  const slot = (await f.read()).handoff;
+  assert.equal(slot?.conflict, undefined);
+  assert.equal(slot?.adoptable, undefined);
+  assert.equal(slot?.conflictReports, undefined);
+
+  if (action === "adopt") {
+    terminal.status = "idle";
+    assert.equal(actionOf(await f.step()), "adopt");
+    await locked(f.path, (state) => {
+      if (!state.handoff) throw new Error("Missing conflict fixture");
+      state.handoff.conflictReports = [replacement];
+    });
+    await recover();
+    const adopted = (await f.read()).handoff;
+    assert.equal(adopted?.status, "complete");
+    assert.equal(adopted?.conflictReports, undefined);
+  }
+}
+
+async function proveConflictCommit(
+  action: ConflictAction,
+  change: "active" | "head" | "late-peer",
+) {
+  const { f, old, replacement, first } = await conflictFixture(
+    change === "late-peer",
+  );
+  withoutReport(f, action === "adopt" ? [old] : [old, replacement]);
+  await f.step();
+  const original = (await f.read()).handoff;
+  const oldTerminal = f.sessions.get(old);
+  const lastRead = f.sessions.get(
+    action === "adopt" ? replacement : old,
+  )?.session;
+  assert.ok(original?.conflict && oldTerminal && lastRead);
+  const launches = runs(f);
+  let recorded: string | undefined;
+  let reads = 0;
+  const via: Transport = async (args, timeout, env) => {
+    const captured = await f.transport(args, timeout, env);
+    if (
+      args[0] === sessionCommand &&
+      args[1] === lastRead &&
+      ++reads === (action === "adopt" ? 2 : 1)
+    ) {
+      if (change === "active") oldTerminal.status = "running";
+      if (change === "head") {
+        f.tree.head = heads.other;
+        if (action === "adopt")
+          f.replies.set(
+            replacement,
+            reportEnvelope(implementerReport(heads.other)),
+          );
+      }
+      if (change === "late-peer") {
+        const peer = f.sessions.get(first);
+        const assignment = original.attempts?.find(
+          (attempt) => attempt.agentId === first,
+        )?.assignment;
+        assert.ok(peer && assignment);
+        peer.prompt = await readFile(assignment.path, "utf8");
+        withoutReport(f, [first]);
+        const changed = await f.step();
+        assert.match(
+          changed.recorded.join("\n"),
+          /conflict: superseded session/,
+        );
+        assert.equal((await f.read()).handoff?.conflict, undefined);
+      }
+      await f.step();
+      const current = (await f.read()).handoff;
+      assert.equal(current?.status, original.status);
+      assert.equal(current?.agentId, original.agentId);
+      if (change !== "active")
+        assert.deepEqual(
+          current?.conflict?.reports,
+          original.conflict?.reports,
+        );
+      if (change === "late-peer") {
+        assert.deepEqual(current?.conflict?.tree, original.conflict?.tree);
+        assert.ok(current?.conflict?.roster.includes(first));
+      }
+      recorded = await readFile(f.path, "utf8");
+    }
+    return captured;
+  };
+  await assert.rejects(recoverConflict(f, action, replacement, via), /`tick`/);
+  assert.ok(recorded);
+  assert.equal(await readFile(f.path, "utf8"), recorded);
+  assert.equal(runs(f), launches);
+}
+
+for (const action of ["adopt", "retry-launch"] as const) {
+  test(`pi-workflow: ${action} refuses stale conflict admission and tick clears it`, () =>
+    proveConflictAdmission(action));
+  for (const change of ["active", "head", "late-peer"] as const)
+    test(`pi-workflow: ${action} refuses a concurrent conflict update (${change})`, () =>
+      proveConflictCommit(action, change));
+}
+
+test("pi-workflow: one conflict observation verifies every attempt against one worktree snapshot", async () => {
+  const { f, old, replacement } = await conflictFixture();
+  f.replies.set(old, reportEnvelope(implementerReport(heads.second)));
+  let reads = 0;
+  const before = f.calls.length;
+  await tick(
+    f.path,
+    orchestrator,
+    f.transport,
+    undefined,
+    Date.now,
+    async () => ({
+      branch: "feature",
+      head: ++reads === 1 ? heads.first : heads.second,
+      uncommitted: [],
+    }),
+  );
+  const slot = (await f.read()).handoff;
+  assert.equal(reads, 1);
+  assert.equal(slot?.conflict?.tree.head, heads.first);
+  assert.deepEqual(slot?.conflict?.reports, [replacement]);
+  // The watcher subsequently lists and inspects live rows to stop its own terminal.
+  const calls = f.calls.slice(before);
+  assert.deepEqual(
+    calls
+      .slice(
+        0,
+        calls.findIndex(([verb]) => verb === "ls"),
+      )
+      .filter(
+        ([verb, , id]) => verb === "get" && [old, replacement].includes(id),
+      )
+      .map((args) => args.at(-1))
+      .sort(),
+    [old, replacement].sort(),
+  );
+  const terminal = f.sessions.get(replacement);
+  assert.ok(terminal);
+  terminal.argv = ["wrong-route"];
+  assert.match(gateOf(await f.step()), /no session reported/);
 });
 
 test("GREEN pi-workflow: adopt records a falsely failed handoff once and refuses mismatched evidence", async () => {
@@ -2251,16 +2628,23 @@ test("RED pi-workflow: a reviewer still at its startup reply keeps its round in 
   ]);
 });
 
-test("GREEN pi-workflow: every awaiting-user gate names the supported action that clears it", () => {
+test("GREEN pi-workflow: every awaiting-user gate names the supported action that clears it", async () => {
   const actions =
     /`(tick|adopt|retry-launch|retry-handoff|continuation|triage|waiver|handoff|author)`|Finish/;
-  const texts = Object.values(gates).flatMap((gate) =>
-    typeof gate === "string"
-      ? [gate]
-      : [[], ["agent-a"], ["agent-a", "agent-b"], true, false].map((arg) =>
-          (gate as (name: string, arg: unknown) => string)("handoff", arg),
-        ),
-  );
+  const { bound, ...otherGates } = gates;
+  const admission = roundAdmission(await (await fixture()).read(), "planning");
+  const boundText = bound("planning", admission);
+  assert.match(boundText, /bound of 3.*limit 3.*default.*`continuation`/);
+  const texts = [
+    boundText,
+    ...Object.values(otherGates).flatMap((gate) =>
+      typeof gate === "string"
+        ? [gate]
+        : [[], ["agent-a"], ["agent-a", "agent-b"], true, false].map((arg) =>
+            (gate as (name: string, arg: unknown) => string)("handoff", arg),
+          ),
+    ),
+  ];
   // Phase questions, bounds, no-new-head repairs, acceptance, failed, ambiguous, spent, conflict, and hosted input.
   assert.ok(texts.length >= 9);
   for (const text of texts) assert.match(text, actions);
@@ -4541,7 +4925,7 @@ test("pi-workflow: a handoff that fails in tick stays live for a corrected repor
   assert.ok(agentId);
   f.replies.set(agentId, "AX_REPORT_BEGIN{}AX_REPORT_END");
 
-  assert.match(gateOf(await f.step()), /handoff failed; `adopt`/);
+  assert.match(gateOf(await f.step()), /handoff failed;.*`tick`.*`adopt`/);
   assert.equal((await f.read()).handoff?.status, "failed");
   assert.equal(workerStops(f, agentId), 0);
   assert.equal(f.sessions.get(agentId)?.status, "idle");
@@ -5364,6 +5748,32 @@ const nextAction = async (f: Flow) => {
   const step = await f.step();
   return step.result === "changed" ? step.next.action : step.result;
 };
+const criticalFix = { severity: "critical", scope: "in" } as const;
+const roundOrder = (f: Flow, input: Record<string, unknown> = {}) =>
+  transition(f.path, "order", {
+    id: "critical-rounds",
+    op: "add",
+    constraint: "Extend only for critical in-scope fixes.",
+    authorizationSource: "User approved bounded critical repairs.",
+    roundLimit: 5,
+    ...input,
+  });
+const classifyRegression = (f: Flow, classification: Record<string, unknown>) =>
+  transition(f.path, "triage", {
+    ...fixRegression,
+    decisions: [{ ...fixRegression.decisions[0], ...classification }],
+  });
+async function refusesUnchanged(
+  f: Flow,
+  action: () => Promise<unknown>,
+  reason: RegExp,
+) {
+  const before = await readFile(f.path, "utf8");
+  const launches = f.calls.filter(([cmd]) => cmd === "run").length;
+  await assert.rejects(action, reason);
+  assert.equal(await readFile(f.path, "utf8"), before);
+  assert.equal(f.calls.filter(([cmd]) => cmd === "run").length, launches);
+}
 async function findingRound(f: Flow) {
   await dispatchFixtureReview(
     f.path,
@@ -5775,6 +6185,8 @@ async function proveFailedSlotReset(
       ?.agentId ?? "";
   const terminal = f.sessions.get(agentId);
   assert.ok(terminal);
+  const slot = (state: Workflow) =>
+    phase === "planning" ? state.handoff : state.repairs[phase]?.session;
   const input = await continuationInput(f, phase);
   // Running work wins even over invalid caller input.
   await refuseContinuation(
@@ -5783,13 +6195,9 @@ async function proveFailedSlotReset(
     new RegExp(`${worker}.*in flight.*tick`),
   );
   withoutReport(f, [agentId]);
-  await f.step();
+  assert.deepEqual((await f.step()).recorded, [`${worker}: failed`]);
   const failed = await f.read();
-  assert.equal(
-    (phase === "planning" ? failed.handoff : failed.repairs[phase]?.session)
-      ?.status,
-    "failed",
-  );
+  assert.equal(slot(failed)?.status, "failed");
   const fromSession =
     (read: () => string | Promise<string>): Transport =>
     (args, timeout, env) =>
@@ -5952,14 +6360,42 @@ async function proveFailedSlotReset(
     fresh,
   );
   f.replies.set(agentId, reportEnvelope(implementerReport(reportHead)));
-  if (phase === "planning") await refuseContinuation(f, input, /`adopt`/);
-  await adopt(
-    f.path,
-    { worker, agentId, branch: "feature", head: reportHead },
-    f.transport,
-    worktrees.get(f.path),
-  );
+  const record = { worker, agentId, branch: "feature", head: reportHead };
+  const recovered = await f.step();
+  assert.deepEqual(recovered.recorded, [
+    `${worker}: adoptable at ${reportHead}`,
+  ]);
+  assert.equal(recovered.result, "changed");
+  assert.equal(recovered.next.action, "adopt");
+  assert.deepEqual(recovered.next.input, record);
+  assert.deepEqual((await f.step()).recorded, []);
+  await refuseContinuation(f, input, /`adopt`/);
+  if (phase === "planning") {
+    assert.deepEqual((await f.step(transient)).recorded, []);
+    assert.equal(actionOf(await f.step(transient)), "adopt");
+    for (const stale of ["head", "active", "absent"]) {
+      if (stale === "head") f.tree.head = heads.other;
+      if (stale === "active") terminal.status = "running";
+      if (stale === "absent") terminal.removed = true;
+      const cleared = await f.step();
+      assert.deepEqual(cleared.recorded, [
+        `${worker}: adoptable evidence cleared`,
+      ]);
+      assert.match(gateOf(cleared), /handoff failed/);
+      f.tree.head = reportHead;
+      terminal.status = "idle";
+      terminal.removed = false;
+      assert.equal(actionOf(await f.step()), "adopt");
+    }
+  }
+  assert.ok(recovered.next.input);
+  await adopt(f.path, recovered.next.input, f.transport, worktrees.get(f.path));
   const adopted = await f.read();
+  assert.equal(slot(adopted)?.adoptable, undefined);
+  assert.equal(
+    adopted.history?.at(-1)?.adoption?.prior.adoptable?.head,
+    reportHead,
+  );
   if (phase === "planning")
     assert.equal(adopted.handoff?.report?.head, reportHead);
   else {
@@ -6145,6 +6581,64 @@ async function proveConsumedRepairPreservesAttempt(adjudicated: boolean) {
   assert.equal((await f.read()).repairs.implementation, undefined);
 }
 
+async function proveRemovedRepairPeer(phase: "implementation" | "hosted") {
+  const f = await fixture();
+  await f.review("planning");
+  await f.accept();
+  if (phase === "implementation") await findingRound(f);
+  else {
+    await f.review("implementation");
+    await transition(f.path, "publication", hostedReceipt);
+    await queueHostedFix(f, heads.first);
+  }
+  await dispatchRepair(f.path, repairInput(f, phase), failingSend(f, false));
+  const worker = `${phase}-repair`;
+  const original = (await f.read()).repairs[phase]?.session;
+  assert.ok(original?.agentId && original.assignment);
+  await f.step(f.transport, undefined, later(61_000));
+  await retryLaunch(
+    f.path,
+    { worker, agentId: original.agentId },
+    f.transport,
+    worktrees.get(f.path),
+    later(61_000),
+  );
+  const old = f.sessions.get(original.agentId);
+  assert.ok(old);
+  old.prompt = await readFile(original.assignment.path, "utf8");
+  old.removed = true;
+  const current = (await f.read()).repairs[phase]?.session;
+  assert.ok(current?.agentId);
+  await f.step();
+  const observed = await f.step();
+  assert.match(
+    gateOf(observed),
+    /no session reported.*`retry-launch`.*authorizationSource/,
+  );
+  const conflict = (await f.read()).repairs[phase]?.session;
+  assert.deepEqual(conflict?.conflict?.reports, []);
+  assert.equal(conflict?.conflict?.tree.head, heads.first);
+  const input = { worker, agentId: current.agentId };
+  const retry = (authorizationSource?: string) =>
+    retryLaunch(
+      f.path,
+      { ...input, authorizationSource },
+      f.transport,
+      worktrees.get(f.path),
+    );
+  await refusesUnchanged(f, () => retry(), /authorizationSource/);
+  await retry("User authorized restarting the conflicted repair.");
+  const restarted = (await f.read()).repairs[phase]?.session;
+  assert.equal(restarted?.status, "running");
+  assert.notEqual(restarted?.agentId, current.agentId);
+  assert.deepEqual(restarted?.baseline, conflict?.conflict?.tree);
+  assert.deepEqual(restarted?.attempts?.at(-1)?.conflict, conflict?.conflict);
+}
+
+for (const phase of ["implementation", "hosted"] as const)
+  test(`pi-workflow: a removed ${phase} repair peer and unchanged reviewed head allow only authorized relaunch`, () =>
+    proveRemovedRepairPeer(phase));
+
 test("pi-workflow: continuation cannot discard late delivery after consuming a replacement repair report", () =>
   proveConsumedRepairPreservesAttempt(false));
 
@@ -6196,15 +6690,16 @@ test("pi-workflow: continuation blocks active review and delivery gates, but not
   await refuseContinuation(
     f,
     pending,
-    /ambiguous past the reviewer timeout.*`tick`.*`adopt`.*`retry-launch`/,
+    /ambiguous past the reviewer timeout.*`tick`.*`retry-launch`/,
   );
   const cases = [[], ["one"], ["one", "two"]];
-  for (const conflictReports of cases) {
+  for (const reports of cases) {
     await locked(f.path, (state) => {
       if (!state.handoff) throw new Error("Missing handoff fixture");
-      Object.assign(state.handoff, { status: "conflict", conflictReports });
+      state.handoff.status = "conflict";
+      state.handoff.conflict = { reports, tree: f.tree, roster: reports };
     });
-    const reason = gates.conflict("handoff", conflictReports);
+    const reason = gates.conflict("handoff", reports);
     await refuseContinuation(f, pending, new RegExp(RegExp.escape(reason)));
   }
   await locked(f.path, (state) => {
@@ -6432,6 +6927,7 @@ async function proveHostedBatchRestart(exhausted: boolean) {
   });
   let published = heads.second;
   if (exhausted) {
+    await roundOrder(f);
     for (const head of [heads.repaired, heads.other]) {
       await queueHostedFix(f, published);
       await f.repair("hosted", head);
@@ -6441,8 +6937,14 @@ async function proveHostedBatchRestart(exhausted: boolean) {
     }
   }
   await queueHostedFix(f, published);
-  if (exhausted) assert.match(gateOf(await f.step()), /hosted review bound/);
-  else {
+  if (exhausted) {
+    assert.match(gateOf(await f.step()), /fixed cap of 3 batches/);
+    await refusesUnchanged(
+      f,
+      () => dispatchRepair(f.path, repairInput(f, "hosted"), f.transport),
+      /fixed cap of 3 batches/,
+    );
+  } else {
     await f.repair("hosted", published);
     assert.match(gateOf(await f.step()), /reported no new head/);
   }
@@ -6584,6 +7086,194 @@ test("RED pi-workflow: a third implementation round with fixes stops for the use
   assert.equal(await nextAction(f), "review");
   await findingRound(f);
   assert.equal(await nextAction(f), "repair");
+});
+
+async function proveImplementationRoundLimit(hosted: boolean) {
+  const f = hosted ? await hostedContinuationFixture() : await fixture();
+  if (!hosted) {
+    await f.review("planning");
+    await f.accept();
+  }
+  await roundOrder(f);
+  await roundOrder(f, { id: "lower", roundLimit: 4 });
+  const repair = () =>
+    dispatchRepair(f.path, repairInput(f, "implementation"), f.transport);
+  for (let round = 1; round <= 5; round++) {
+    if (round > 1)
+      await f.repair("implementation", (round + 5).toString(16).repeat(40));
+    await findingRound(f);
+    await classifyRegression(f, criticalFix);
+    assert.equal(roundCount(await f.read(), "implementation"), round);
+    if (round === 3) {
+      for (const classification of [
+        {},
+        { ...criticalFix, severity: "noncritical" },
+        { ...criticalFix, scope: "out" },
+      ]) {
+        await classifyRegression(f, classification);
+        assert.match(
+          gateOf(await f.step()),
+          /round 4, limit 3, order critical-rounds, not-critical/,
+        );
+        await refusesUnchanged(f, repair, /not-critical.*open fixes/);
+      }
+      await classifyRegression(f, criticalFix);
+      assert.equal(roundAdmission(await f.read(), "implementation").limit, 5);
+      await roundOrder(f, {
+        op: "retire",
+        constraint: undefined,
+        roundLimit: undefined,
+      });
+      assert.equal(roundAdmission(await f.read(), "implementation").limit, 4);
+      await roundOrder(f, {
+        id: "lower",
+        op: "retire",
+        constraint: undefined,
+        roundLimit: undefined,
+      });
+      await refusesUnchanged(f, repair, /limit 3, order none, default/);
+      await roundOrder(f, { id: "replacement" });
+      await roundOrder(f, {
+        id: "replacement",
+        op: "amend",
+        roundLimit: undefined,
+      });
+      await refusesUnchanged(f, repair, /limit 3, order none, default/);
+      await roundOrder(f, { id: "replacement", op: "amend" });
+    }
+    if (round === 3 || round === 4) {
+      const step = await f.step();
+      assert.equal(actionOf(step), "repair");
+      assert.match(
+        step.result === "changed" ? step.next.detail : "",
+        new RegExp(
+          `round ${round + 1}, limit 5, order replacement.*critical/in`,
+        ),
+      );
+    }
+    if (round === 4) {
+      await roundOrder(f, { id: "replacement", op: "amend", roundLimit: 4 });
+      await refusesUnchanged(f, repair, /round 5, limit 4.*ceiling/);
+      await roundOrder(f, { id: "replacement", op: "amend" });
+    }
+  }
+  await refusesUnchanged(f, repair, /round 6, limit 5.*ceiling/);
+}
+
+for (const hosted of [false, true])
+  test(`GREEN pi-workflow: ${hosted ? "hosted-cycle" : "initial"} implementation admits rounds 4 and 5 only for qualifying fixes`, () =>
+    proveImplementationRoundLimit(hosted));
+
+test("RED pi-workflow: malformed order limits and fix classifications do not change state", async () => {
+  const f = await fixture();
+  for (const value of [3, 6, "5"])
+    await refusesUnchanged(
+      f,
+      () => roundOrder(f, { roundLimit: value }),
+      /roundLimit/,
+    );
+  await roundOrder(f);
+  await refusesUnchanged(
+    f,
+    () => roundOrder(f, { op: "retire", constraint: undefined }),
+    /roundLimit/,
+  );
+  await f.review("planning");
+  await f.accept();
+  await findingRound(f);
+  for (const classification of [
+    { scope: "unknown" },
+    { severity: "high" },
+    { action: "dismiss", ...criticalFix },
+    { action: "question", scope: "in" },
+  ])
+    await refusesUnchanged(
+      f,
+      () => classifyRegression(f, classification),
+      /Only fix decisions/,
+    );
+});
+
+test("GREEN pi-workflow: retiring the order after an implementation repair blocks its fresh review", async () => {
+  const f = await fixture();
+  await f.review("planning");
+  await f.accept();
+  await roundOrder(f);
+  for (const head of [heads.second, heads.repaired, heads.other]) {
+    await findingRound(f);
+    await classifyRegression(f, criticalFix);
+    await f.repair("implementation", head);
+  }
+  assert.equal(actionOf(await f.step()), "review");
+  await roundOrder(f, {
+    op: "retire",
+    constraint: undefined,
+    roundLimit: undefined,
+  });
+  assert.match(gateOf(await f.step()), /round 4, limit 3, order none/);
+  await refusesUnchanged(
+    f,
+    () =>
+      dispatchFixtureReview(
+        f.path,
+        { phase: "implementation", artifactPath: f.artifactPath },
+        f.transport,
+      ),
+    /round 4, limit 3/,
+  );
+});
+
+test("RED pi-workflow: a repaired head cannot start round four with an open question", async () => {
+  const f = await fixture();
+  await f.review("planning");
+  await f.accept();
+  await roundOrder(f);
+  const review = () =>
+    dispatchFixtureReview(
+      f.path,
+      {
+        phase: "implementation",
+        artifactPath: f.artifactPath,
+      },
+      f.transport,
+    );
+  for (const head of [heads.second, heads.repaired, heads.other]) {
+    await review();
+    await f.step(
+      withReviewOutcome(f.transport, "diff-review", {
+        ...regression,
+        findings: [
+          ...regression.findings,
+          { id: "contract", evidence: "Confirm the contract." },
+        ],
+      }),
+    );
+    await transition(f.path, "triage", {
+      phase: "implementation",
+      decisions: [
+        { ...fixRegression.decisions[0], ...criticalFix },
+        {
+          id: "review-correctness:diff-review:contract",
+          action: "dismiss",
+          reason: "Not a blocker yet.",
+        },
+      ],
+    });
+    await f.repair("implementation", head);
+  }
+  await transition(f.path, "triage", {
+    phase: "implementation",
+    decisions: [
+      { ...fixRegression.decisions[0], ...criticalFix },
+      {
+        id: "review-correctness:diff-review:contract",
+        action: "question",
+        reason: "Needs an answer.",
+      },
+    ],
+  });
+  assert.match(gateOf(await f.step()), /findings need user input/);
+  await refusesUnchanged(f, review, /findings need user input/);
 });
 
 test("GREEN pi-workflow: planning fixes need a revised plan and a fresh planning round before handoff", async () => {
@@ -8926,6 +9616,128 @@ const reviewAuthoredPlan = (f: Flow) =>
     f.transport,
     worktrees.get(f.path),
   );
+
+async function provePlanningRoundLimit(
+  scenario: "during" | "after" | "amend" | "never" | "question",
+) {
+  const f = await fixture();
+  await roundOrder(f);
+  const retireOrder = () =>
+    roundOrder(f, {
+      op: "retire",
+      constraint: undefined,
+      roundLimit: undefined,
+    });
+  await authorPlan(f);
+  for (let round = 1; round <= (scenario === "never" ? 5 : 3); round++) {
+    await reviewAuthoredPlan(f);
+    await f.step(
+      withReviewOutcome(f.transport, "implementation-readiness", {
+        status: "finding",
+        evidence: "Owner is missing.",
+        findings: [
+          { id: "owner", evidence: "Name the owner." },
+          { id: "wording", evidence: "Polish wording." },
+        ],
+      }),
+    );
+    const other = "review-correctness:implementation-readiness:wording";
+    const ask = round === 3 && scenario === "question";
+    const owner = {
+      id: "review-correctness:implementation-readiness:owner",
+      action: "fix",
+      reason: "Required.",
+      ...criticalFix,
+    };
+    await transition(f.path, "triage", {
+      phase: "planning",
+      decisions: [
+        owner,
+        ask
+          ? { id: other, action: "dismiss", reason: "Not material yet." }
+          : {
+              id: other,
+              action: "fix",
+              reason: "Optional.",
+              severity: "noncritical",
+              scope: "in",
+            },
+      ],
+    });
+    if (!ask) {
+      if (round >= 3)
+        assert.match(gateOf(await f.step()), /not-critical.*noncritical/);
+      await transition(f.path, "waiver", {
+        phase: "planning",
+        target: (await f.read()).rounds.planning?.fingerprint,
+        requestedAction: "handoff",
+        failedGates: [other],
+        reason: "User waived wording.",
+      });
+    }
+    if (round === 5) break;
+    assert.equal(actionOf(await f.step()), "author");
+    if (round === 3 && (scenario === "during" || ask)) {
+      await dispatchAuthor(
+        f.path,
+        { briefPath: await authorBrief(f) },
+        f.transport,
+      );
+      if (ask) {
+        await transition(f.path, "triage", {
+          phase: "planning",
+          decisions: [
+            owner,
+            { id: other, action: "question", reason: "Needs user input." },
+          ],
+        });
+      } else {
+        await retireOrder();
+      }
+      const state = await f.read();
+      await writeFile(planPath(f), `Plan revision ${round}.`);
+      f.replies.set(
+        authorAgent(state),
+        planEnvelope(state.author?.fingerprint ?? ""),
+      );
+      const step = await f.step();
+      if (ask) {
+        assert.deepEqual(step.recorded, ["author: complete"]);
+        assert.match(gateOf(step), /planning findings need user input/);
+        await refusesUnchanged(
+          f,
+          () => reviewAuthoredPlan(f),
+          /planning findings need user input/,
+        );
+        return;
+      }
+    } else {
+      await authorPlan(f, {}, `Plan revision ${round}.`);
+      if (round === 3 && scenario === "after") await retireOrder();
+      if (round === 3 && scenario === "amend")
+        await roundOrder(f, { op: "amend", roundLimit: undefined });
+    }
+  }
+  if (scenario !== "never") {
+    assert.match(gateOf(await f.step()), /round 4, limit 3, order none/);
+    await refusesUnchanged(f, () => reviewAuthoredPlan(f), /round 4, limit 3/);
+  } else {
+    assert.match(gateOf(await f.step()), /round 6, limit 5.*ceiling/);
+    await authorPlan(f, {}, "A sixth revision cannot be reviewed.");
+    await refusesUnchanged(
+      f,
+      () => reviewAuthoredPlan(f),
+      /round 6, limit 5.*ceiling/,
+    );
+  }
+}
+
+for (const retire of ["during", "after", "amend", "never"] as const)
+  test(`pi-workflow: authored planning rounds respect order retirement ${retire}`, () =>
+    provePlanningRoundLimit(retire));
+
+test("pi-workflow: a question re-triaged during authorship blocks planning round four", () =>
+  provePlanningRoundLimit("question"));
 
 test("GREEN pi-workflow: author selects deep on request or risk flags, records why, and tick binds the plan digest", async () => {
   const f = await fixture();

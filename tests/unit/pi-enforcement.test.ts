@@ -39,6 +39,16 @@ import {
   providerPackage,
 } from "../../hooks/pi/provider-route.ts";
 import { resolvePiRoutes } from "../../scripts/ax/pi-routes.ts";
+import { main as workflowCli } from "../../skills/herdr-orchestration/scripts/workflow.ts";
+
+test("workers cannot run the tick or recovery actions named in a workflow result", async () => {
+  const contract = JSON.stringify({ role: "implementer" });
+  for (const action of ["tick", "adopt", "retry-launch"])
+    await assert.rejects(
+      workflowCli(["unused-state.json", action], { AX_PI_CONTRACT: contract }),
+      /workers may only read status/,
+    );
+});
 
 // Source holds one route table per profile; sync installs the selected one as routes.json.
 const table = resolvePiRoutes("personal");

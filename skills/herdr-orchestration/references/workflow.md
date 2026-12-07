@@ -2,7 +2,7 @@
 
 This contract applies to AX-managed Pi sessions in herdr-core terminals. It is the
 explicitly accepted Pi workflow: a fresh review round for every new head or
-revised plan, bounded at three rounds per phase and three hosted repair
+revised plan, three local rounds by default, a fixed cap of three hosted repair
 batches, and Ready publication. It takes precedence over older generic
 draft-until-merge and review-loop guidance in these sessions. Explore, Plan,
 Execute, Review and Finish retain their authority. Merge requires separate
@@ -53,8 +53,8 @@ through `git rev-parse`. It records the parsed report with the worktree's
 uncommitted files as evidence; uncommitted files do not fail the report. A
 missing, duplicate, or malformed envelope, or a branch or head that differs from
 the worktree, marks the session failed, and the next step becomes
-`awaiting-user` naming `adopt`. The runner never guesses a head and never
-retries a malformed report.
+`awaiting-user` until a later `tick` records a corrected report for `adopt`.
+The runner never guesses a head and never retries a malformed report.
 
 ## Work without model selection
 
@@ -205,16 +205,22 @@ evidence:
   the terminal is active, or its `turn` advanced past the startup turn. The
   worker returns to monitoring. An ended terminal that received its assignment
   but wrote no reply never answers, so it records `failed` for an implementer
-  or repair and `degraded` for a reviewer or planner.
-- undelivered: the 60-second queue window has passed since the send, and the
-  terminal is live and quiet, without the digest, with `turn` unchanged. The
-  runner kills the terminal and records `undelivered`.
+  or repair and `degraded` for a reviewer or planner. A structured `not_found`
+  row is ended with no turn advance: if the digest was received, record
+  `failed` for an implementer or author, or `degraded` for a reviewer or consult
+  planner, rather than returning to monitoring.
+- undelivered: the 60-second queue window has passed since the send, there is
+  no digest or turn advance, and the terminal is quiet, ended, or confirmed
+  absent. The runner stops a terminal that still has a row and records
+  `undelivered`, or degrades a reviewer or consult planner after its retry.
 - otherwise, nothing is decided.
 
 Each tick evaluates ambiguous workers, and released workers whose `turn` has
-not advanced past the startup turn by the reviewer timeout. An ambiguous worker stays in flight
-until the reviewer timeout; afterwards its gate names `tick`, `adopt`, or
-`retry-launch`. No worker is ever sent its assignment twice.
+not advanced past the startup turn by the reviewer timeout. An ambiguous worker
+without a verified report stays in flight until the reviewer timeout. If an
+errored or unknown lifecycle or a transport error leaves it undecided, the gate
+names `tick`, or `retry-launch` once non-delivery is established. No worker is
+ever sent its assignment twice.
 
 A retry needs established non-delivery. A reviewer whose launch fails after
 its identity is known, but before send, retries once inside the same dispatch.
@@ -245,12 +251,23 @@ superseded implementer sessions' timelines. If one received its assignment,
 both attempts become `conflict` and new dispatch stops. They stay in flight
 until each terminal is quiet, ended, or confirmed absent by `hc get` returning
 structured `not_found`. Absent terminals do not count toward adoption, even
-if their session logs remain. The gate then depends on which eligible sessions
-reported the worktree head: one names `adopt` of that attempt; both name
-`adopt` of the attempt the user chooses, with an `authorizationSource`;
-neither names `retry-launch` with an `authorizationSource`. That relaunch
-records the observed worktree as the new baseline, and the fresh attempt gets
-the original brief plus that observed state.
+if their session logs remain. Each `tick` checks the conflicted attempts against
+one worktree snapshot. A report counts only if `adopt` could accept it; a repair
+report naming the unchanged reviewed head does not count. One report yields
+`changed: adopt` with exact input. Two or more need `adopt` with an
+`authorizationSource` naming the user's choice. Zero need `retry-launch` with
+an `authorizationSource`. The relaunch uses the observed worktree as its new
+baseline and includes it alongside the original brief.
+
+The runner stores the attempt roster, matching report addresses, and worktree
+snapshot together in one `conflict` record. A late-receiving peer or incomplete
+observation clears it. Before `adopt` or `retry-launch`, the runner reobserves
+the evidence and compares it again when saving. If it differs or is missing,
+the runner refuses without recording or launching anything and names `tick`
+to refresh it. An older slot with only `conflictReports` stays in flight
+until a complete observation. A tick discards legacy `conflictReports` even
+when observation is incomplete, so an earlier runner can reobserve after
+rollback.
 
 `adopt` records a completion for a handoff, implementation repair, or hosted
 repair whose exact session produced a valid report after the runner lost track
@@ -270,23 +287,28 @@ quiet, live adopted terminal. It also checks each newly superseded attempt and
 stops it only if its identity is verified, delivery is known, and it is still
 quiet and live. The runner never stops the caller or orchestrator. A failed
 stop does not change the recorded adoption, and the terminal row and session
-log are retained. Outside the both-reports conflict, adoption needs no user
-authorization. It grants no review round, repair, or terminal authority.
+log are retained. Outside a conflict with multiple eligible reports, adoption
+needs no user authorization. It grants no review round, repair, or terminal
+authority.
 
 ## Advance with ticks
 
-For orchestrated workflows, `tick` is the only way to record worker completions
-and advance. It inspects every in-flight worker and any pending hosted gate
+For orchestrated workflows, `tick` is the only way to record ordinary worker
+completions; `adopt` alone records recovered completions. A tick inspects in-flight workers
+and any pending hosted gate
 without blocking, records each completion once, and never dispatches. After a
 worker outcome is saved, the winning recorder makes one best-effort `hc kill`
 for a verified terminal observed quiet or errored if the worker completed,
 a reviewer or consult planner degraded, or an author failed. A failed
 implementer is left alive so a person can request a corrected report and then
-use `adopt`. The terminal row and session JSONL are retained. A failed stop
+run `tick` to obtain the exact `adopt` input. The same routing applies to a
+still-ambiguous implementer with a verified report. Tick records or clears the
+adoptable evidence only on change; a transient read failure keeps it. A failed
+slot does not keep the watcher running, so request a later tick after the
+correction. The terminal row and session JSONL are retained. A failed stop
 does not change the outcome or get retried by later ticks. The runner also
 records reviewer and consult degradation before attempting their existing
-timeout or inspection-failure stops. Delivery recovery and explicit cleanup
-are unchanged. The tick returns one compact result:
+timeout or inspection-failure stops. The tick returns one compact result:
 
 - `unchanged`: work is still in flight and nothing needs you;
 - `changed`: nothing is in flight and the result names the next ready step;
@@ -404,14 +426,19 @@ reports no new head stops at `awaiting-user`. A clean round
 has no open question and no unwaived fix; publication needs a clean verdict for
 the published head.
 
-Planning and implementation each allow three rounds before publication. When
-the third round still keeps a `fix` or an open question, the runner stops at
-`awaiting-user` with the open findings, reviewed heads, and repairs. It never
-repairs past the bound, starts a fourth round, or downgrades findings to pass.
-Only a user-authorized `continuation` opens another bounded batch. Its
-scope selects what is reset, not which phase may run next. Recorded workflow
-state determines phase order. Identify the reviewed, degraded, waived, and
-repaired heads accurately.
+Planning and each implementation cycle default to three rounds. Additional
+local rounds beyond three require an effective `roundLimit` order (4 or 5)
+and at least one unwaived `fix`, with every such fix classified `critical`
+and `in`. A fix is `critical` if it addresses a defect in the accepted change,
+correctness, security, or required proof; `in` means within the accepted scope.
+The runner reads the typed order field, never constraint prose, and uses the
+highest effective limit. It checks again before dispatching a repair or a
+fresh round. An open question, a repair reporting no new head, or the fixed cap
+of three hosted repair batches is not cleared by an order. At the bound the
+runner stops at `awaiting-user` with the open findings. It never repairs past
+the bound, starts another round, or downgrades findings to pass. Report the
+findings, reviewed heads, and repairs. Only a user-authorized `continuation`
+opens a new batch. Its scope selects what is reset, not which phase may run next.
 
 ## Consult planners
 
@@ -655,16 +682,16 @@ is the only full-state read.
 | --- | --- |
 | `init` | `cwd`; optional `configPath`, `timeoutSeconds`, and `additionalLenses` keyed by planning/implementation. Put STATE in a new temporary folder dedicated to this workflow; `init` records that folder as its scratch folder. |
 | `policy` | `deliveryPolicy` with provider/repository identity, CI status (`required`, `not-required`, `none`, or `unknown`), independent reviewer status, source, and source fingerprint. CI `none` is only for GitLab with required Nitro. Unknown policy blocks handoff. |
-| `order` | `op` (add/amend/retire), stable `id`, `constraint` except on retire, and `authorizationSource`. |
+| `order` | `op` (add/amend/retire), stable `id`, `constraint` except on retire, and `authorizationSource`. Add or amend may include integer `roundLimit` (4 or 5). Amend replaces the order, including its limit; retire removes it. |
 | `review` | `phase` and `artifactPath`; optional implementation `head`, which must equal the worktree head the runner reads. The artifact includes the exact diff/base or complete plan and original evidence references. Dispatches one round and returns; a later round needs a revised plan or a repaired head. |
 | `author` | `briefPath`; optional `author` (`default` or `deep`) and `riskFlags` (distinct values from `migration`, `cross-component-contract`, `rehearsal`). Launches one fresh plan author and returns; `tick` records its plan report. Refuses on a finished workflow, a state without author routes, after handoff, while an author or implementer is in flight, or before the current planning round is triaged. |
 | `consult` | `briefPath` and optional `planners` (`consult-primary`, `consult-secondary`; default both, distinct, nonempty). Launches one fresh planner per name and returns; advice is recorded by `tick` and never gates. Refuses on a finished workflow, a state without planner routes, or a current consult with a planner not yet `complete` or `degraded`. |
-| `tick` | No input. Records completions and at most one hosted probe, manages the watcher, and returns the compact result with hosted probe errors and any active cooldown or live claim. |
-| `triage` | `phase`, `decisions` containing each finding's `id`, `action` (fix/dismiss/question) and `reason`. Refuses `dismiss` for hosted status and blocked-lens gates. Refuses `assessments`, and refuses while a degraded or failed reviewer has no waiver of its `<role>:review-evidence` gate. |
+| `tick` | No input. Records completions, verifies adoption and conflict evidence without adopting or dispatching, records at most one hosted probe, and manages the watcher. Its compact result includes any exact adoption input, hosted probe errors, cooldown or live claim. |
+| `triage` | `phase`, `decisions` containing each finding's `id`, `action` (fix/dismiss/question) and `reason`. Only `fix` accepts optional `severity` (`critical` or `noncritical`) and `scope` (`in` or `out`). Refuses `dismiss` for hosted status and blocked-lens gates. Refuses `assessments`, and refuses while a degraded or failed reviewer has no waiver of its `<role>:review-evidence` gate. |
 | `waiver` | `phase`, exact current `target`, exact `requestedAction`, nonempty `failedGates`, and `reason`. Records failed evidence without granting the action itself. |
 | `handoff` | `briefPath`, `planResolution`; launches the fresh implementer and returns. |
-| `adopt` | `worker` (`handoff`, `implementation-repair`, or `hosted-repair`), its recorded `agentId` (the terminal address), expected `branch` and full `head`, and an `authorizationSource` when both conflicted sessions reported the head. Records a verified report from a failed, ambiguous, undelivered, or conflicted attempt. |
-| `retry-launch` | `worker` (a name from `status`, such as `handoff` or `planning:review-contract`), its recorded `agentId`, and an `authorizationSource` once the automatic retry is spent or for a conflict with no matching report. Relaunches established non-delivery, or a degraded or failed reviewer before triage, in one fresh session. A degraded reviewer whose launch returned no identity omits `agentId` and needs an `authorizationSource`. |
+| `adopt` | `worker` (`handoff`, `implementation-repair`, or `hosted-repair`), its recorded `agentId` (the terminal address), expected `branch` and full `head`, and an `authorizationSource` when multiple conflicted sessions reported the head. Use the exact `next.input` from `changed: adopt` when supplied. Records a verified report from a failed, ambiguous, undelivered, or conflicted attempt. |
+| `retry-launch` | `worker` (a name from `status`, such as `handoff` or `planning:review-contract`), its recorded `agentId`, and an `authorizationSource` once the automatic retry is spent or for a conflict with no matching report. A conflict relaunch requires unchanged recorded roster, report, and worktree evidence from `tick`. Relaunches established non-delivery, a conflict with no matching report, or a degraded or failed reviewer before triage in one fresh session. A degraded reviewer whose launch returned no identity omits `agentId` and needs an `authorizationSource`. |
 | `retry-handoff` | Exact `previousAgentId`, immutable authorization source, target `branch` and `head`, exact porcelain `dirtyStatus`, and `noWritesEvidence`. Recovers only an inactive known wrong-cwd implementation handoff with unused implementation/review phases. |
 | `repair` | `phase` (implementation/hosted) and `stage`. `start` needs `briefPath` and launches one fresh implementer for the current round or hosted batch; a hosted `start` with a new `targetBase` reconciles a moved base. Instead of `targetBase`, `start` can take `userFeedback` with two nonblank strings: `statement` (the user's verbatim feedback) and `authorizationSource` (the user's authorization reference). Use feedback in `implementation` before publication with recorded triage, or in `hosted` after publication with settled hosted evidence and recorded implementation triage. `complete` needs the exact verified `head` from the tick-recorded repair report and named `verification`. |
 | `publication` | Observed `artifactUrl`, `head`, exact `targetBase` SHA, optional policy-required `reviewer`, `ready: true`, `evidence`, and the unchanged policy-source fingerprint. When a hosted gate is required, also the Finish `probeCommand` argv and optional `deadlineMs`. After a hosted repair's clean local round, the same action records the republication of that head. |
