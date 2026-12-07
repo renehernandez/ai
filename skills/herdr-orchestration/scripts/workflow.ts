@@ -30,6 +30,7 @@ import {
   authored,
   capabilities,
   clean,
+  type ConflictEvidence,
   createSnapshots,
   degradedLine,
   deliveryVerdict,
@@ -43,7 +44,7 @@ import {
   type Lens,
   liveProviderProbe,
   locked,
-  maxReviewRounds,
+  maxHostedBatches,
   nextStep,
   nonempty,
   type Outcome,
@@ -56,7 +57,6 @@ import {
   phaseOf,
   plannerRoles,
   probeStatuses,
-  receipt,
   type Receipt,
   type Review,
   type RiskFlag,
@@ -66,11 +66,11 @@ import {
   requireNoConflict,
   requireOrchestration,
   requireOutcome,
+  requireRoundAdmission,
   requireThat,
   reservedHostedGateIds,
   reviewRoles,
   riskFlags,
-  roundCount,
   roundOf,
   settled,
   type Transport,
@@ -449,10 +449,7 @@ export async function dispatchReview(
         freshTarget(state, phase, current, fingerprint, head),
         `${phase} review already dispatched for this target; a fresh round needs a repaired head or a revised plan`,
       );
-      requireThat(
-        roundCount(state, phase) < maxReviewRounds,
-        `${phase} review bound of ${maxReviewRounds} rounds reached`,
-      );
+      requireRoundAdmission(state, phase);
       archiveRound(state, phase);
     }
     const assignments = assignReviewLenses(phase, state.lenses[phase]);
@@ -557,7 +554,9 @@ function freshTarget(
     state.repairs.implementation?.status === "complete" ||
     (state.repairs.hosted?.status === "complete" &&
       (current.cycle ?? 0) !== implementationCycle(state));
-  return repaired && head !== current.head;
+  if (!repaired || head === current.head) return false;
+  settled(state, phase, "publication");
+  return true;
 }
 
 // Launches one fresh plan author on an orchestrator brief; a named author wins, then any risk flag selects deep.
@@ -1399,9 +1398,13 @@ async function verifyImplementerAttempt(
   worktree: WorktreeReader,
   expected?: { branch: string; head: string },
 ): Promise<SlotVerification> {
-  const unobservable = (error: unknown): SlotVerification => ({
+  const unobservable = (
+    error: unknown,
+    cause?: "not-quiet" | "no-report",
+  ): SlotVerification => ({
     kind: "unobservable",
     reason: error instanceof Error ? error.message : String(error),
+    ...(cause && { cause }),
   });
   let actual: Inspection | undefined;
   try {
@@ -1423,20 +1426,30 @@ async function verifyImplementerAttempt(
     return unobservable(error);
   }
   if (!actual) return { kind: "none" };
-  if (!expected && !["live", "finished", "exited"].includes(actual.state))
+  if (!["live", "finished", "exited"].includes(actual.state))
     return unobservable(`Unrecognized terminal state: ${actual.state}`);
   const activity = lifecycle(actual);
   if (!expected && attempt.status === "superseded" && activity === "ended")
     return { kind: "none" };
+  if (activity !== "quiet" && activity !== "ended")
+    return unobservable(
+      "The session is not quiet; adopt waits for it",
+      activity === "unknown" ? undefined : "not-quiet",
+    );
+  const readTree = memoizedWorktree(worktree);
   let launchError: unknown;
   try {
     requireTerminal(state, "implementer", attempt, actual);
-    requireThat(
-      activity === "quiet" || activity === "ended",
-      "The session is not quiet; adopt waits for it",
-    );
   } catch (error) {
-    if (expected || activity !== "ended") return unobservable(error);
+    if (expected) return unobservable(error);
+    if (activity === "quiet") {
+      try {
+        await readTree(state.cwd);
+      } catch (readError) {
+        return unobservable(readError);
+      }
+      return unobservable(error, "no-report");
+    }
     launchError = error;
   }
   let reply: Awaited<ReturnType<typeof readReply>>;
@@ -1445,8 +1458,6 @@ async function verifyImplementerAttempt(
   } catch (error) {
     return unobservable(error);
   }
-  let observation: Promise<WorktreeState> | undefined;
-  const readTree: WorktreeReader = (cwd) => (observation ??= worktree(cwd));
   try {
     if (launchError) throw launchError;
     if (reply.providerError) throw new Error(reply.providerError);
@@ -1470,14 +1481,12 @@ async function verifyImplementerAttempt(
     return { kind: "adoptable", agentId, report, quiet: activity === "quiet" };
   } catch (error) {
     if (expected) return unobservable(error);
-    if (activity === "ended") {
-      try {
-        await readTree(state.cwd);
-      } catch (readError) {
-        return unobservable(readError);
-      }
-      return { kind: "none" };
+    try {
+      await readTree(state.cwd);
+    } catch (readError) {
+      return unobservable(readError);
     }
+    if (activity === "ended") return { kind: "none" };
     const marker = envelopeContracts.report.marker;
     const partial =
       reply.droppedTail ||
@@ -1486,6 +1495,7 @@ async function verifyImplementerAttempt(
         reply.text.lastIndexOf(`${marker}_END`);
     return unobservable(
       `${error instanceof Error ? error.message : String(error)}; reply ${partial ? "incomplete or pending" : "complete"}, but the terminal must end before the slot can clear`,
+      "no-report",
     );
   }
 }
@@ -1560,7 +1570,16 @@ export async function adopt(
     slot.report.head === input.head
   )
     return state;
-  const conflict = slot.status === "conflict";
+  const conflict =
+    slot.status === "conflict"
+      ? await requireConflictEvidence(
+          state,
+          input.worker,
+          slot,
+          transport,
+          worktree,
+        )
+      : undefined;
   const attempt =
     slot.agentId === input.agentId
       ? slot
@@ -1572,11 +1591,11 @@ export async function adopt(
       ["failed", "ambiguous", "undelivered", "conflict"].includes(
         slot.status,
       ) &&
-      (!conflict || slot.conflictReports?.includes(input.agentId)),
+      (!conflict || conflict.evidence.reports.includes(input.agentId)),
     "Only the recorded failed, ambiguous, undelivered, or conflicted attempt is adoptable; a conflict needs both sessions quiet and this session's report at the worktree head",
   );
   requireThat(
-    (slot.conflictReports?.length ?? 0) < 2 ||
+    (conflict?.evidence.reports.length ?? 0) < 2 ||
       nonempty(input.authorizationSource),
     "Both conflicted sessions reported the worktree head; adopt needs an authorizationSource naming the user's choice",
   );
@@ -1586,22 +1605,28 @@ export async function adopt(
     attempt,
     input.agentId,
     transport,
-    worktree,
+    conflict?.readTree ?? worktree,
     input,
   );
   requireThat(
     verified.kind === "adoptable",
-    verified.kind === "unobservable"
-      ? verified.reason
-      : "The session has no adoptable report",
+    conflict
+      ? staleConflict
+      : verified.kind === "unobservable"
+        ? verified.reason
+        : "The session has no adoptable report",
   );
   const { report } = verified;
   const { adoptedState, superseded } = await locked(path, (current) => {
     const target = locate(current);
     requireThat(
       target.status === slot.status && target.agentId === slot.agentId,
-      "Worker changed during adoption; nothing was recorded",
+      conflict
+        ? staleConflict
+        : "Worker changed during adoption; nothing was recorded",
     );
+    if (conflict)
+      requireThat(sameConflict(target, conflict.evidence), staleConflict);
     current.history ??= [];
     current.history.push({
       batchId: `${current.batchId ?? "legacy-initial"}-adopt-${input.agentId.slice(0, 8)}`,
@@ -1633,7 +1658,7 @@ export async function adopt(
     );
     for (const item of superseded) item.status = "superseded";
     delete target.error;
-    delete target.conflictReports;
+    clearConflict(target);
     Object.assign(target, { status: "complete", report });
     return { adoptedState: current, superseded };
   });
@@ -1650,6 +1675,7 @@ export async function adopt(
         transport,
         Date.now(),
       );
+      if (!actual) continue;
       requireTerminal(adoptedState, "implementer", attempt, actual);
       if (lifecycle(actual) === "quiet" && verdict === "delivered")
         await stopQuietly(agentId, transport);
@@ -1693,7 +1719,7 @@ export async function retryLaunch(
       (ended ||
         worker.status === "ambiguous" ||
         worker.status === "undelivered" ||
-        (conflict && worker.conflictReports?.length === 0)),
+        conflict),
     "retry-launch needs the recorded ambiguous, undelivered, or degraded review attempt, or a quiet conflict with no report at the worktree head",
   );
   const untriaged = (current: Workflow) =>
@@ -1701,6 +1727,21 @@ export async function retryLaunch(
   const triaged =
     "The review round is already triaged; a degraded reviewer is retried only before triage";
   requireThat(untriaged(state), triaged);
+  const conflictEvidence = conflict
+    ? (
+        await requireConflictEvidence(
+          state,
+          input.worker,
+          worker,
+          transport,
+          worktree,
+        )
+      ).evidence
+    : undefined;
+  requireThat(
+    !conflictEvidence?.reports.length,
+    "retry-launch needs a quiet conflict with no report at the worktree head",
+  );
   requireThat(
     !(conflict || worker.attempts?.length) ||
       nonempty(input.authorizationSource),
@@ -1715,9 +1756,9 @@ export async function retryLaunch(
       `Non-delivery of ${input.worker} is not established (${settled.status}); tick keeps monitoring it`,
     );
   }
-  const observed = capabilities[kind].baseline
-    ? await worktree(state.cwd)
-    : undefined;
+  const observed =
+    conflictEvidence?.tree ??
+    (capabilities[kind].baseline ? await worktree(state.cwd) : undefined);
   requireThat(
     !observed || conflict || sameTree(worker.baseline, observed),
     "Worktree branch, head, or uncommitted files differ from the original reservation baseline",
@@ -1733,8 +1774,12 @@ export async function retryLaunch(
           (item) =>
             item.name !== input.worker && item.worker.status === "conflict",
         ),
-      "Worker or conflict state changed before the relaunch reservation",
+      conflict
+        ? staleConflict
+        : "Worker or conflict state changed before the relaunch reservation",
     );
+    if (conflictEvidence)
+      requireThat(sameConflict(target, conflictEvidence), staleConflict);
     requireThat(untriaged(current), triaged);
     for (const item of target.attempts ?? [])
       if (item.status === "conflict") item.status = "superseded";
@@ -1833,12 +1878,11 @@ export async function dispatchRepair(
           pendingFixes(state, phase, requestedAction)),
       "One repair per review round or hosted batch, for applicable fixes, user feedback, or a moved target base",
     );
-    requireThat(
-      phase === "implementation"
-        ? roundCount(state, phase) < maxReviewRounds
-        : hostedBatch(state) <= maxReviewRounds,
-      `${phase} review bound of ${maxReviewRounds} reached; open fixes need user direction`,
-    );
+    if (phase === "implementation") {
+      requireRoundAdmission(state, phase);
+    } else {
+      requireThat(hostedBatch(state) <= maxHostedBatches, gates.hostedBound);
+    }
     const snapshot = (await createSnapshots(path, { "brief.md": brief }))[
       "brief.md"
     ];
@@ -2177,18 +2221,38 @@ export async function tick(
       const can = capabilities[kind];
       if (can.conflictWatch && !state.finished) {
         const line = await watchSuperseded(path, name, worker, transport);
-        if (line) recorded.push(line);
+        if (line) {
+          recorded.push(line);
+          return;
+        }
       }
       if (worker.status === "ambiguous") {
         const line = await settleDelivery(path, state, name, transport, now());
-        if (line) recorded.push(line);
-        return;
+        if (line) {
+          recorded.push(line);
+          if (locate(await readState(path)).status !== "ambiguous") return;
+        }
       }
-      if (worker.status === "conflict") {
-        const line = await observeConflict(
+      if (
+        can.adoptable &&
+        (worker.status === "failed" || worker.status === "ambiguous")
+      ) {
+        const line = await refreshAdoptable(
           path,
           state,
           name,
+          worker,
+          transport,
+          worktree,
+        );
+        if (line) recorded.push(line);
+      }
+      if (worker.status === "conflict") {
+        const line = await refreshConflict(
+          path,
+          state,
+          name,
+          worker,
           transport,
           worktree,
         );
@@ -2334,14 +2398,21 @@ async function evaluateDelivery(
       worker.assignmentDigest,
       transport,
     ));
-  const actual = await inspectTerminal(worker.agentId, transport);
+  let actual: Inspection | undefined;
+  try {
+    actual = await inspectTerminal(worker.agentId, transport);
+  } catch (error) {
+    if (!terminalNotFound(error)) throw error;
+  }
   return {
     actual,
     verdict: deliveryVerdict(
       {
-        lifecycle: lifecycle(actual),
+        lifecycle: actual ? lifecycle(actual) : "ended",
         received,
-        turnAdvanced: actual.turn > (worker.startupTurn ?? actual.turn),
+        turnAdvanced:
+          actual !== undefined &&
+          actual.turn > (worker.startupTurn ?? actual.turn),
       },
       worker.sentAt ?? worker.releasedAt,
       state.timeoutSeconds,
@@ -2363,9 +2434,15 @@ async function settleDelivery(
   const { worker, kind } = entry;
   const can = capabilities[kind];
   let verdict: "delivered" | "undelivered" | undefined;
+  let actual: Inspection | undefined;
   let undecided: string | undefined;
   try {
-    ({ verdict } = await evaluateDelivery(state, worker, transport, now));
+    ({ verdict, actual } = await evaluateDelivery(
+      state,
+      worker,
+      transport,
+      now,
+    ));
   } catch (error) {
     undecided = `${name}: delivery undecided: ${String(error)}`;
   }
@@ -2381,6 +2458,7 @@ async function settleDelivery(
       const target = locate(current);
       if (target.agentId !== worker.agentId || target.status !== "ambiguous")
         return undefined;
+      delete target.adoptable;
       Object.assign(target, {
         status: "degraded",
         error: `Assignment delivery stayed ambiguous past the ${state.timeoutSeconds}s timeout; the session was stopped`,
@@ -2390,13 +2468,21 @@ async function settleDelivery(
   }
   if (undecided) return undecided;
   if (!verdict) return undefined;
-  if (verdict === "undelivered") await stopQuietly(worker.agentId, transport);
+  if (verdict === "undelivered" && actual)
+    await stopQuietly(worker.agentId, transport);
   return locked(path, (current) => {
     const target = locate(current);
     if (target.agentId !== worker.agentId || target.status !== worker.status)
       return undefined;
     if (verdict === "delivered") {
+      if (!actual) {
+        delete target.adoptable;
+        target.status = can.degrades ? "degraded" : "failed";
+        target.error = "Terminal row is absent after receiving the assignment";
+        return `${name}: ${can.degrades ? degradedLine(kind) : "failed"}`;
+      }
       if (target.status === "running") return undefined;
+      delete target.adoptable;
       delete target.error;
       Object.assign(target, {
         status: "running",
@@ -2407,10 +2493,10 @@ async function settleDelivery(
     }
     // A reviewer or planner whose automatic retry was also undelivered is degraded evidence.
     const degraded = can.degradesAfterRetry && Boolean(target.attempts?.length);
+    delete target.adoptable;
     Object.assign(target, {
       status: degraded ? "degraded" : "undelivered",
-      error:
-        "Assignment was not delivered: the terminal stayed idle at its startup turn past the queue window",
+      error: `Assignment was not delivered: ${actual ? "the terminal stayed idle at its startup turn" : "the terminal row is absent"} past the queue window`,
     });
     return `${name}: ${degraded ? degradedLine(kind) : "undelivered"}`;
   });
@@ -2449,57 +2535,202 @@ async function watchSuperseded(
       if (old?.status !== "undelivered") return undefined;
       old.status = "conflict";
       target.status = "conflict";
+      clearConflict(target);
       return `${name}: conflict: superseded session ${attempt.agentId} received its assignment`;
     });
   }
 }
-// Once both conflicted sessions are quiet or ended, records which of them reported the worktree head.
-async function observeConflict(
+const memoizedWorktree = (worktree: WorktreeReader): WorktreeReader => {
+  let read: Promise<WorktreeState> | undefined;
+  return (cwd) => (read ??= Promise.resolve().then(() => worktree(cwd)));
+};
+const sameList = (a: string[] | undefined, b: string[]) =>
+  a?.length === b.length && a.every((item, i) => item === b[i]);
+const conflictAttempts = (worker: Review) => [
+  worker,
+  ...(worker.attempts ?? []).filter((attempt) => attempt.status === "conflict"),
+];
+const conflictRoster = (worker: Review) =>
+  conflictAttempts(worker)
+    .flatMap(({ agentId }) => (agentId ? [agentId] : []))
+    .sort();
+function sameConflict(worker: Review, evidence: ConflictEvidence) {
+  const stored = worker.conflict;
+  return (
+    stored !== undefined &&
+    sameList(stored.reports, evidence.reports) &&
+    sameList(stored.roster, evidence.roster) &&
+    sameTree(stored.tree, evidence.tree) &&
+    sameList(conflictRoster(worker), evidence.roster)
+  );
+}
+const staleConflict =
+  "Conflict evidence changed or is incomplete; run `tick` before recovery. Nothing was recorded";
+
+function clearConflict(worker: Review) {
+  delete worker.adoptable;
+  delete worker.conflict;
+  delete worker.conflictReports;
+}
+
+const adoptionRecord = ({
+  agentId,
+  report: { branch, head },
+}: Extract<SlotVerification, { kind: "adoptable" }>) => ({
+  agentId,
+  branch,
+  head,
+});
+function updateAdoptable(worker: Review, record?: Review["adoptable"]) {
+  const previous = worker.adoptable;
+  if (
+    previous?.agentId === record?.agentId &&
+    previous?.branch === record?.branch &&
+    previous?.head === record?.head
+  )
+    return false;
+  if (record) worker.adoptable = record;
+  else delete worker.adoptable;
+  return true;
+}
+
+async function refreshAdoptable(
   path: string,
   state: Workflow,
   name: string,
+  worker: Review,
   transport: Transport,
   worktree: WorktreeReader,
 ) {
-  const worker = locator(name)(state);
-  if (worker.conflictReports) return undefined;
-  const sessions = [
+  if (!worker.agentId) return;
+  const result = await verifyImplementerAttempt(
+    state,
+    name,
     worker,
-    ...(worker.attempts ?? []).filter(
-      (attempt) => attempt.status === "conflict",
-    ),
-  ];
-  const observable: { agentId: string; session?: string }[] = [];
-  for (const { agentId, session } of sessions) {
-    if (!nonempty(agentId)) continue;
-    try {
-      const actual = await inspectTerminal(agentId, transport);
-      if (!["quiet", "ended"].includes(lifecycle(actual))) return undefined;
-      observable.push({ agentId, session });
-    } catch (error) {
-      // A missing row cannot keep running or supply an adoptable report.
-      if (!terminalNotFound(error))
-        return `${name}: conflict inspect failed: ${String(error)}`;
-    }
-  }
-  const reports: string[] = [];
-  for (const { agentId, session } of observable)
-    try {
-      await verifiedReport(
-        await lastReply(session, transport),
-        state.cwd,
-        worktree,
-      );
-      reports.push(agentId);
-    } catch {
-      /* A missing or mismatched report does not count toward the gate. */
-    }
+    worker.agentId,
+    transport,
+    worktree,
+  );
+  if (result.kind === "unobservable" && !result.cause) return;
+  const record =
+    result.kind === "adoptable" ? adoptionRecord(result) : undefined;
   return locked(path, (current) => {
     const target = locator(name)(current);
-    if (target.status !== "conflict" || target.conflictReports)
-      return undefined;
-    target.conflictReports = reports;
-    return `${name}: conflict quiet with ${reports.length} report(s) at the worktree head`;
+    if (
+      target.status !== worker.status ||
+      target.agentId !== worker.agentId ||
+      !updateAdoptable(target, record)
+    )
+      return;
+    return `${name}: ${record ? `adoptable at ${record.head}` : "adoptable evidence cleared"}`;
+  });
+}
+
+// Read every attempt against the same worktree; only verified reports count.
+async function observeConflict(
+  state: Workflow,
+  name: string,
+  slot: Review,
+  transport: Transport,
+  worktree: WorktreeReader,
+) {
+  const readTree = memoizedWorktree(worktree);
+  try {
+    const tree = await readTree(state.cwd);
+    const reports: NonNullable<Review["adoptable"]>[] = [];
+    let waiting = false;
+    let reason: string | undefined;
+    for (const attempt of conflictAttempts(slot)) {
+      if (!attempt.agentId) continue;
+      const result = await verifyImplementerAttempt(
+        state,
+        name,
+        attempt,
+        attempt.agentId,
+        transport,
+        readTree,
+      );
+      if (result.kind === "adoptable") reports.push(adoptionRecord(result));
+      if (result.kind === "unobservable" && result.cause !== "no-report") {
+        waiting = true;
+        if (!result.cause) reason ??= result.reason;
+      }
+    }
+    if (waiting) return { reason };
+    return {
+      evidence: {
+        tree,
+        reports: reports.map(({ agentId }) => agentId).sort(),
+        roster: conflictRoster(slot),
+      },
+      readTree,
+      adoptable: reports.length === 1 ? reports[0] : undefined,
+    };
+  } catch (error) {
+    return { reason: String(error) };
+  }
+}
+
+async function requireConflictEvidence(
+  state: Workflow,
+  name: string,
+  slot: Review,
+  transport: Transport,
+  worktree: WorktreeReader,
+) {
+  const observation = await observeConflict(
+    state,
+    name,
+    slot,
+    transport,
+    worktree,
+  );
+  requireThat(
+    observation.evidence && sameConflict(slot, observation.evidence),
+    staleConflict,
+  );
+  return { evidence: observation.evidence, readTree: observation.readTree };
+}
+
+async function refreshConflict(
+  path: string,
+  state: Workflow,
+  name: string,
+  slot: Review,
+  transport: Transport,
+  worktree: WorktreeReader,
+) {
+  const roster = conflictRoster(slot);
+  const { evidence, adoptable, reason } = await observeConflict(
+    state,
+    name,
+    slot,
+    transport,
+    worktree,
+  );
+  return locked(path, (current) => {
+    const target = locator(name)(current);
+    if (
+      target.status !== "conflict" ||
+      target.agentId !== slot.agentId ||
+      !sameList(conflictRoster(target), roster)
+    )
+      return;
+    if (!evidence) {
+      const cleared =
+        target.conflict || target.adoptable || target.conflictReports;
+      clearConflict(target);
+      return reason
+        ? `${name}: conflict inspect failed: ${reason}${cleared ? "; evidence cleared" : ""}`
+        : cleared
+          ? `${name}: conflict evidence cleared`
+          : undefined;
+    }
+    delete target.conflictReports;
+    const recordChanged = updateAdoptable(target, adoptable);
+    if (sameConflict(target, evidence) && !recordChanged) return;
+    target.conflict = evidence;
+    return `${name}: conflict quiet with ${evidence.reports.length} report(s) at the worktree head`;
   });
 }
 

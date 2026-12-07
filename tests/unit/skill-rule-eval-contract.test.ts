@@ -58,7 +58,7 @@ import {
 import {
   assignReviewLenses,
   effectiveOrders,
-  maxReviewRounds,
+  maxHostedBatches,
   reportsHead,
   requireCurrentReviewMode,
   requireOrchestration,
@@ -372,8 +372,26 @@ function assertConflictAdoptionStopContract(workflow: string) {
 function assertFailedImplementerRecoveryContract(workflow: string) {
   assert.match(
     workflow.replace(/\s+/g, " "),
-    /A failed implementer is left alive so a person can request a corrected report and then use `adopt`/,
+    /A failed implementer is left alive so a person can request a corrected report and then run `tick` to obtain the exact `adopt` input/,
     "Failed implementers must stay live for report correction and adoption",
+  );
+}
+
+function assertConflictEvidenceContract(workflow: string) {
+  const prose = workflow.replace(/\s+/g, " ");
+  assert.match(
+    prose,
+    /attempt roster, matching report addresses, and worktree snapshot together in one `conflict` record/,
+    "Conflict evidence must be stored together",
+  );
+  assert.match(
+    prose,
+    /If it differs or is missing, the runner refuses without recording or launching anything and names `tick` to refresh it/,
+  );
+  assert.match(
+    prose,
+    /A tick discards legacy `conflictReports` even when observation is incomplete/,
+    "An incomplete tick must not leave legacy conflict evidence for rollback",
   );
 }
 
@@ -405,6 +423,21 @@ test("RED skill-rule-evals: unconditional or adopted-only stops miss recovery re
       ),
     /must stay live for report correction and adoption/,
   );
+  assert.throws(
+    () =>
+      assertConflictEvidenceContract("The runner stores `conflictReports`."),
+    /Conflict evidence must be stored together/,
+  );
+  assert.throws(
+    () =>
+      assertConflictEvidenceContract(
+        read("skills/herdr-orchestration/references/workflow.md").replace(
+          /even\s+when observation is incomplete/,
+          "only after a complete observation",
+        ),
+      ),
+    /must not leave legacy conflict evidence/,
+  );
 });
 
 test("GREEN skill-rule-evals: Herdr documents failed implementer recovery and safe superseded-worker stops", () => {
@@ -415,6 +448,13 @@ test("GREEN skill-rule-evals: Herdr documents failed implementer recovery and sa
   const workflow = read("skills/herdr-orchestration/references/workflow.md");
   assertConflictAdoptionStopContract(workflow);
   assertFailedImplementerRecoveryContract(workflow);
+  const prose = workflow.replace(/\s+/g, " ");
+  assert.match(prose, /One report yields `changed: adopt` with exact input/);
+  assertConflictEvidenceContract(workflow);
+  assert.match(
+    prose,
+    /verifies adoption and conflict evidence without adopting or dispatching/,
+  );
 });
 
 test("RED skill-rule-evals: the Herdr projects sidebar is a config target, not a skill", () => {
@@ -586,7 +626,13 @@ test("GREEN skill-rule-evals: Pi reuses the managed handoff and review skills", 
     read("skills/herdr-orchestration/references/workflow.md"),
     /orchestrator is the session the user talks to/,
   );
-  assert.equal(maxReviewRounds, 3);
+  assert.equal(maxHostedBatches, 3);
+  const workflow = read("skills/herdr-orchestration/references/workflow.md");
+  assert.match(
+    workflow,
+    /local rounds beyond three require an effective `roundLimit`/,
+  );
+  assert.match(workflow, /An open question,[^.]+is not cleared by an order/);
   assert.match(
     read("skills/herdr-orchestration/references/workflow.md"),
     /## Review every head/,
@@ -2108,7 +2154,7 @@ test("skill-rule-evals: continuation instructions preserve evidence and phase au
   const contract = read("skills/herdr-orchestration/references/workflow.md");
   assert.match(
     contract,
-    /scope selects what is reset, not which phase may run next/,
+    /scope selects what is reset,\s+not which phase may run next/,
   );
   const ordered = [
     /Blocking work.*`tick`/,
