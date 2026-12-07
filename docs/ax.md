@@ -197,10 +197,10 @@ compare contents, so use `pnpm ax configs status` and
 `pnpm ax configs validate` to detect drift in these leaves.
 
 `runtime.configs.herdrTemplates` owns the `ax-*.md` files in
-`~/.config/herdr-core/templates`: one orchestrator template per orchestrator
-route (`ax-orchestrator` on the default route) and one per consult planner.
+`~/.config/herdr-core/templates`: one planner template per planner
+route (`ax-plan` on the default route) and one per consult planner.
 AX generates each from the selected profile's route table, so a person can start
-`hc run ax-orchestrator "task"` on exactly a tracked route. Each template has
+`hc run ax-plan "task"` on exactly a tracked route. Each template has
 an empty body, because herdr-core sends a nonempty body as a first prompt.
 An `ax-*.md` file that the selected table no longer generates is stale:
 status reports it, and sync deletes it unless it changed during the run.
@@ -223,15 +223,15 @@ in this repository at the same path below `~/.config/herdr-app`:
   never deletes its worktree. `cmd-k cmd-s` opens the New space chooser:
   press `1`–`9`, or move with the up and down arrows and press Enter, to
   pick the project. Every space these mods create starts the managed
-  orchestrator in its shell, as `hc run ax-orchestrator` does, on the default
-  orchestrator route of the selected profile. The tab menu's Terminal row
-  still opens a plain shell, and its Pi row starts the managed orchestrator
+  planner in its shell, as `hc run ax-plan` does, on the default
+  planner route of the selected profile. The tab menu's Terminal row
+  still opens a plain shell, and its Pi row starts the managed planner
   through `herdrPrograms`.
 - `layouts/projects.json`: a copy of Herdr's `main` layout with the `spaces`
   block showing the `projects` mod instead.
 
 Where the sidebar is out of reach, such as the Herdr mobile app, type
-`/new-space <project>` in a managed Pi orchestrator session for the
+`/new-space <project>` in a managed Pi planner session for the
 `cmd-k cmd-s` result. The command runs the `herdr-new-space` skill's script,
 which reuses `projects-edit`'s `newProjectSpace`; `/new-space` alone lists the
 projects, and the skill only lists them and points at the command. It needs the
@@ -253,9 +253,9 @@ doesn't ship. Sync refuses anything else.
 - `global."cmd-k cmd-s"` = `"projects.new_space"`: opens the New space
   chooser. Herdr delivers the command to the shown `projects` sidebar, so the
   key works only while the `projects` layout shows.
-- `global."cmd-n"` = `{"command": "space.new", "args": {"argv": ["sh", "-c", "exec node \"$HOME/.agents/hooks/pi/launch.ts\" orchestrator"]}}`:
+- `global."cmd-n"` = `{"command": "space.new", "args": {"argv": ["sh", "-c", "exec node \"$HOME/.agents/hooks/pi/launch.ts\" plan"]}}`:
   a plain new space, in the focused terminal's folder, that starts the
-  managed orchestrator. `sh` expands `$HOME` because Herdr passes argv
+  managed planner. `sh` expands `$HOME` because Herdr passes argv
   unexpanded, and the launcher picks the route from the installed route
   table.
 
@@ -270,7 +270,7 @@ Herdr's whole default key table, so start Herdr once to create it, then sync.
 `~/.config/herdr-app/programs.json`: `programs.pi.run` = the same `sh -c`
 launcher argv as `cmd-n`. Herdr's agent menus, its own and the tab menu's,
 start Pi with that argv, so every Pi started from Herdr is the managed
-orchestrator. Herdr merges `programs.json` into its built-in program table
+planner. Herdr merges `programs.json` into its built-in program table
 entry by entry and field by field, so every other program and every other Pi
 field stays Herdr's. Sync creates the file when it is missing. The override
 also applies to Pi started on another Herdr machine, which then needs AX
@@ -354,9 +354,7 @@ Use `work` instead of `personal` for work instructions. Shared role assignments
 in [`hooks/pi/routes/roles.json`](../hooks/pi/routes/roles.json) reference model families. Each profile map
 at `hooks/pi/routes/<profile>.json` resolves families to exact provider and model
 IDs. Editing a family mapping upgrades every role that uses it in that profile.
-That role table sets each role's model and effort: the orchestrator, both plan
-authors, the implementer, the five focused reviewers, both consult planners,
-and side.
+That role table sets the model choices and effort for each role.
 Personal uses the Claude subscription bridge. Work uses the `fs-gateway`
 Bedrock provider. Both use `openai-codex` for OpenAI models.
 Reviewers are read-only and receive no MCP. Route
@@ -365,13 +363,14 @@ configuration.
 If a saved workflow still points to a previous route, initialize a new workflow
 before launching more workers.
 
-A new Herdr space starts the orchestrator. From a terminal,
-`hc run ax-orchestrator "task"` does the same. Both open the orchestrator on
-its single route. In the
-[Pi workflow](../skills/herdr-orchestration/references/workflow.md),
-the orchestrator you talk to runs the work: it hands the accepted brief to a
-fresh implementer, runs the five reviews, publishes, and follows hosted
-feedback. Workers are hidden sub-agents under the orchestrator's Herdr tab. To
+A new Herdr space starts `plan` on its default route, as does
+`hc run ax-plan "task"`. Use `/model` to switch to the other listed route.
+The planner writes the plan in `.agents/plans/` and can ship a small change
+when asked and allowed by repository policy. Type `/orchestrate` followed by
+the plan path and any standing orders to launch the
+[light workflow](../skills/herdr-orchestration/references/workflow.md) in a
+new tab in the same space. The orchestrator runs one review per phase, then
+publishes Ready and follows required hosted feedback. Workers are hidden sub-agents under the orchestrator's Herdr tab. To
 see one, use the `agents` mod, `terminal.peek`, or Cmd-click its address. To
 give it a pane, use `terminal.keep`. To hide a kept one, including workers
 launched before this change, use `terminal.park`. A workflow watcher wakes the
@@ -397,19 +396,10 @@ Two deep consult planners, named by role so a model swap only edits the route
 table, give advice: `consult-primary` and `consult-secondary`. Ask the
 orchestrator to "ask the primary consult", "get both planners' take", or name a
 model such as "ask Fable"; it runs the runner's `consult` action and passes the
-advice to a plan author. Consults never block progress.
-
-The orchestrator never writes plans. A fresh plan author writes every plan and
-revision under `.agents/plans/`: `author-default` by default, or
-`author-deep` when you ask for the deep author or the work carries
-migration, cross-component contract, or rehearsal risk. Authors have no shell
-and write nowhere else; each authored plan gets its own five-reviewer round. You can also
-start either planner as a standalone consultant with
-`hc run ax-consult-primary "question"` or
-`hc run ax-consult-secondary "question"`.
-Planners read files and have no shell, edit, or write tools, and launch no
-workers. MCP servers from your own MCP configuration stay available;
-research-only use is an instruction, not an enforced read-only boundary.
+advice to the user. Consults never block review or handoff. Start an advisory
+session directly with `hc run ax-consult-primary "question"` or
+`hc run ax-consult-secondary "question"`. These sessions can read files and
+use MCP for research; they have no shell or write tools and launch no workers.
 
 Managed launches require Node 26, Pi on PATH, and the synchronized mandatory
 adapter. Nonreview roles explicitly load the pinned MCP adapter, and Claude-model

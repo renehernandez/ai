@@ -39,7 +39,7 @@ test("GREEN authority: explicitly invoking a Pi OpenSpec prompt selects the matc
 test("GREEN authority: managed Pi workflow keeps Ready publication separate from merge", () => {
   const workflow = read("skills/herdr-orchestration/references/workflow.md");
   assert.match(workflow, /Merge requires separate\s+user authority/);
-  assert.match(workflow, /three hosted repair\s+batches/);
+  assert.match(workflow, /at most one hosted repair/);
   assert.match(
     read("rules/git-and-review.md"),
     /Missing, failed, or stale required evidence\s+does not pass\./,
@@ -52,7 +52,7 @@ test("GREEN authority: managed Pi workflow keeps Ready publication separate from
   assert.match(workflow, /source fingerprint/);
   assert.match(
     workflow,
-    /empty required-check response remains\s+failed evidence/,
+    /empty\s+required-check response remains failed evidence/,
   );
   assert.match(
     read("rules/git-and-review.md"),
@@ -74,17 +74,20 @@ test("RED authority: hosted deadline and rate limits never grant a passing verdi
     /Never fan out recovery probes or treat a 429 as clean,\s+failed, or terminal feedback/,
   );
   const workflow = read("skills/herdr-orchestration/references/workflow.md");
-  assert.match(workflow, /a late result cannot complete the gate/);
+  assert.match(workflow, /a late result cannot complete the gate/i);
   assert.match(
     workflow,
-    /GitHub rate limit reported as HTTP 403 stops at\s+`awaiting-user`/,
+    /GitHub rate-limit 403 is an `awaiting-user` probe result/,
   );
 });
 
 test("RED authority: the general size rule does not adopt this repository's limits", () => {
   const policy = read("rules/git-and-review.md");
   assert.doesNotMatch(policy, /3,000 changed lines/);
-  assert.doesNotMatch(policy, /1,500 changed lines/);
+  assert.doesNotMatch(
+    policy.split("## AI repository delivery")[0],
+    /1,500.changed.lines/,
+  );
 });
 
 test("GREEN authority: the general size rule keeps its own cap outside this repository", () => {
@@ -121,27 +124,19 @@ test("GREEN authority: the managed orchestrator works through runner ticks and w
   const workflow = read("skills/herdr-orchestration/references/workflow.md");
   assert.match(
     workflow,
-    /orchestrator\s+is\s+the\s+session\s+the\s+user\s+talks\s+to/i,
+    /Only the orchestrator\s+receives workflow ticks or runs mutating runner actions/,
   );
   assert.match(
     workflow,
-    /`planner`\s+is\s+the\s+orchestrator's\s+earlier\s+role\s+name[\s\S]*identical\s+policy/,
+    /verifies, commits through native hooks, reports, then\s+stops/,
   );
-  assert.match(
-    workflow,
-    /implementer\s+assignment\s+ends\s+at\s+its\s+report/i,
-  );
-  assert.match(workflow, /fresh\s+implementer\s+session/i);
   assert.match(workflow, /`tick`\s+is\s+the\s+only\s+way\s+to\s+record/i);
   assert.match(workflow, /`unchanged`[\s\S]*no\s+user-visible\s+message/);
   assert.match(workflow, /effective\s+standing\s+orders/i);
-  assert.match(workflow, /`hc` and `herdr-app` are default-deny allow-lists/);
   assert.match(
     workflow,
-    /including `hc run`, `send`,\s+`kill`, `rm`, and `label`/,
+    /Implementer agent calls still use the read-only Herdr allow-list/,
   );
-  assert.match(workflow, /refuse[\s\S]*not\s+`orchestrator`\s+or\s+`planner`/);
-  assert.match(workflow, /no\s+new\s+autonomy\s+and\s+no\s+new\s+gates/i);
 });
 
 test("RED authority: the managed implementer no longer owns review, publication, or hosted repair", () => {
@@ -155,9 +150,9 @@ test("RED authority: the managed implementer no longer owns review, publication,
     read("skills/herdr-orchestration/scripts/workflow.ts"),
     /Ready publication through Finish, one hosted feedback repair batch/,
   );
-  assert.doesNotMatch(
+  assert.match(
     workflow,
-    /do not automatically rerun\s+reviewers|Do not start a second review round/i,
+    /do not automatically rerun\s+reviewers|Do not start a second\s+review round/i,
   );
 });
 
@@ -166,16 +161,16 @@ test("GREEN authority: managed Pi workflow degrades reviewer outages and scopes 
   const implementation = read("rules/investigation-and-implementation.md");
   const finish = read("skills/finish/SKILL.md");
 
-  assert.match(workflow, /reviewer.*records degraded\s+evidence/is);
-  assert.match(workflow, /every required lens/i);
-  assert.match(workflow, /Incomplete lens coverage\s+is rejected/i);
-  assert.match(workflow, /exact scoped user waiver/i);
+  assert.match(workflow, /Missing evidence is a note, not a pass or waiver/);
   assert.match(
     workflow,
-    /failed, timed-out,[\s\S]*missing hosted gates remain explicit failed evidence/i,
+    /Review outcomes cover each assigned lens exactly once/,
   );
-  assert.match(workflow, /does not grant.*terminal action/is);
-  assert.match(workflow, /Ready-publication contract takes precedence/i);
+  assert.match(
+    workflow,
+    /generic draft and local re-review defaults do not apply/,
+  );
+  assert.match(workflow, /never merges it/);
   assert.match(
     implementation,
     /failed or degraded non-absolute quality evidence/i,
@@ -221,7 +216,7 @@ test("RED authority: absent CI does not create a publication policy", () => {
   assert.doesNotMatch(workflow, /an empty check list establishes/i);
   assert.match(
     workflow,
-    /empty required-check response remains\s+failed evidence/,
+    /empty\s+required-check response remains failed evidence/,
   );
   assert.match(
     read("skills/finish/scripts/github-feedback.ts"),

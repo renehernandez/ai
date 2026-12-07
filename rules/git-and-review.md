@@ -339,6 +339,11 @@ review feedback. `codex-review-feedback` remains retired.
 
 ## AI repository delivery
 
+- Ship one coherent final MR for ordinary work. The AI repository's 15-file
+  and 1,500-changed-line targets are advisory. The managed Pi light workflow
+  uses one review per phase, one local repair, and Ready publication; the
+  [workflow contract](../skills/herdr-orchestration/references/workflow.md) owns its gates.
+
 - For this repository, the selected `personal` profile uses GitHub `origin` with neither required hosted CI nor an automated hosted reviewer.
 - The selected `work` profile uses GitLab `origin` with Nitro on Fullscript GitLab.
   These routes describe this repository on each machine, not every repository

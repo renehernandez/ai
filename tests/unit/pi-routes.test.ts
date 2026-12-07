@@ -26,16 +26,12 @@ test("work Claude roles use the gateway without the bridge and keep AWS tool set
     "npm:pi-copy-message@4.0.16",
   ]);
   for (const [role, entry] of Object.entries(routes)) {
-    const spec = entry.routes[0];
-    if (!spec.startsWith("claude-bridge/")) {
-      assert.deepEqual(work[role], entry);
-      continue;
-    }
-    const expected = spec.replace(
-      "claude-bridge/",
-      "fs-gateway/global.anthropic.",
+    assert.deepEqual(
+      work[role].routes,
+      entry.routes.map((spec) =>
+        spec.replace("claude-bridge/", "fs-gateway/global.anthropic."),
+      ),
     );
-    assert.deepEqual(work[role].routes, [expected]);
   }
   const launch = launchArguments(["orchestrator"], work);
   assert.equal(launch.contract.model, "global.anthropic.claude-sonnet-5-5");
@@ -131,7 +127,7 @@ test("both profiles append the /side extension to Pi settings without removing o
   }
 });
 
-test("roles.json assigns each role one family route and labels name that family", () => {
+test("only plan has multiple family routes and worker labels name their family", () => {
   const roles: Record<string, { label: string; routes: string[] }> = JSON.parse(
     readFileSync("hooks/pi/routes/roles.json", "utf8"),
   );
@@ -140,12 +136,11 @@ test("roles.json assigns each role one family route and labels name that family"
       Object.entries(roles).map(([role, entry]) => [role, entry.routes]),
     ),
     {
-      orchestrator: ["sonnet:medium"],
-      implementer: ["sol:medium"],
-      "author-default": ["sol:medium"],
-      "author-deep": ["fable:medium"],
+      plan: ["opus:medium", "fable:medium"],
+      orchestrator: ["sonnet:high"],
+      implementer: ["sol:high"],
       "review-correctness": ["opus:medium"],
-      "review-quality": ["terra:high"],
+      "review-quality": ["sol:medium"],
       "review-architecture": ["sol:medium"],
       "review-simplification": ["terra:high"],
       "review-contract": ["sonnet:high"],
@@ -155,7 +150,7 @@ test("roles.json assigns each role one family route and labels name that family"
     },
   );
   for (const [role, entry] of Object.entries(roles)) {
-    if (role === "orchestrator") continue;
+    if (role === "plan" || role === "orchestrator") continue;
     const family = entry.routes[0].split(":")[0];
     assert.equal(
       entry.label.split(" · ")[0],
@@ -207,7 +202,9 @@ test("Opus is the subscription-backed default and Claude bridge settings disable
   // The orchestrator takes a route spec rather than a tuple, so pick a worker role.
   const bridgeEntry = Object.entries(routes).find(
     ([role, route]) =>
-      role !== "orchestrator" && route.routes[0].startsWith("claude-bridge/"),
+      role !== "plan" &&
+      role !== "orchestrator" &&
+      route.routes[0].startsWith("claude-bridge/"),
   );
   assert.ok(bridgeEntry);
   const [bridgeRole, bridgeRoute] = bridgeEntry;
@@ -244,40 +241,6 @@ test("primary and secondary consult planners have purpose names and one fixed ro
       parseRoute(profile[role].routes[0]);
     }
   }
-});
-
-test("the Orchestrator follows the route table and worker roles keep one fixed model", () => {
-  const [first, ...workers] = Object.entries(routes);
-  assert.equal(first[0], "orchestrator");
-  assert.equal(first[1].label, "Orchestrator");
-  assert.ok(first[1].routes.length > 0);
-  const orchestrator = ["orchestrator", ...first[1].routes];
-  const template = launchArguments(orchestrator, routes);
-  assert.equal(
-    `${template.contract.provider}/${template.contract.model}:${template.contract.thinking}`,
-    first[1].routes[0],
-  );
-  // Herdr spaces launch a bare `orchestrator`; it matches the template apart from the nonce.
-  const space = launchArguments(["orchestrator"], routes);
-  assert.deepEqual(space.args, template.args);
-  assert.deepEqual(
-    { ...space.contract, nonce: "" },
-    { ...template.contract, nonce: "" },
-  );
-  assert.throws(
-    () => launchArguments([...orchestrator, "--model=gpt-6-astra"], routes),
-    /Model override rejected/,
-  );
-  assert.equal(workers.length, 11);
-  for (const spec of Object.values(routes).flatMap((route) => route.routes)) {
-    assert.match(spec, /^(?:claude-bridge|openai-codex)\//u);
-  }
-  for (const [, route] of workers) {
-    assert.equal(route.routes.length, 1);
-    assert.match(route.routes[0], /^[^/]+\/.+:(?:medium|high)$/u);
-  }
-  assert.ok(config.runtime.skillSymlinkTargets.includes("~/.pi/agent/skills"));
-  assert.equal(config.runtime.instructionSymlinkTargets.pi, "~/.pi/agent");
 });
 
 test("AX manages no Paseo config target or relay identity", () => {

@@ -23,10 +23,10 @@ import {
   encodeSideQuestion,
   launchArguments,
   projectTrusted,
+  validateRoutes,
 } from "../../hooks/pi/launch.ts";
 import {
   allowedTools,
-  findDependencyChange,
   parseContract,
   roles,
   runtimeDenial,
@@ -54,17 +54,17 @@ test("workers cannot run the tick or recovery actions named in a workflow result
 const table = resolvePiRoutes("personal");
 const launch = (argv: string[], routes = table) =>
   launchArguments(argv, routes, false);
-const orchestratorRoles = ["orchestrator", "planner"];
-const writeRoles = [...orchestratorRoles, "implementer"];
+const writeRoles = ["plan", "orchestrator", "implementer"];
 const routeArgv = (role: string, routes = table) => {
-  const entry = role === "planner" ? routes.orchestrator : routes[role];
+  if (role === "plan") return [role];
+  const entry = routes[role];
   assert.ok(entry, role);
   const { provider, model, thinking } = parseRoute(entry.routes[0]);
   return [role, provider, model, thinking];
 };
 const baseArgs = routeArgv("review-architecture");
 const contract = parseContract({
-  role: "review-astra",
+  role: "review-architecture",
   provider: "openai-codex",
   model: "gpt-6-astra",
   thinking: "low",
@@ -131,16 +131,9 @@ test("managed arguments preserve caller extensions and enforce the fixed route",
   );
 });
 
-test("only the orchestrator, its planner alias, and side load the pinned copy commands, once and before the adapter", () => {
+test("only the orchestrator, plan, and side load the pinned copy commands, once and before the adapter", () => {
   const copyMessage = "npm:pi-copy-message@4.0.16";
-  // review-astra has no tracked route, so it borrows one for this check.
-  const routes = {
-    ...table,
-    "review-astra": {
-      label: "Astra",
-      routes: ["openai-codex/gpt-6-astra:low"],
-    },
-  };
+  const routes = table;
   const argvFor = (role: string) => {
     // A bare orchestrator uses its table route.
     if (role === "orchestrator") return [role];
@@ -158,7 +151,7 @@ test("only the orchestrator, its planner alias, and side load the pinned copy co
     const count = extensions.filter((arg) => arg === copyMessage).length;
     assert.equal(
       count,
-      ["orchestrator", "planner", "side"].includes(role) ? 1 : 0,
+      ["orchestrator", "plan", "side"].includes(role) ? 1 : 0,
       role,
     );
   }
@@ -192,11 +185,11 @@ test("only the orchestrator, its planner alias, and side load the pinned copy co
   }
   // Every other role refuses a caller's copy-message spec.
   for (const role of roles.filter(
-    (role) => !["orchestrator", "planner", "side"].includes(role),
+    (role) => !["orchestrator", "plan", "side"].includes(role),
   ))
     assert.throws(
       () => launch([...argvFor(role), "-e", copyMessage], routes),
-      /pi-copy-message loads only in orchestrator, planner, and side sessions/,
+      /pi-copy-message loads only in orchestrator, plan, and side sessions/,
       role,
     );
   // A matching value under another flag leaves the pin in place.
@@ -211,150 +204,12 @@ test("only the orchestrator, its planner alias, and side load the pinned copy co
   }
 });
 
-// The tracked tables list one orchestrator route; the launcher still lets a table offer several.
-const orchestratorRoutes = [
-  "orchestrator",
-  "claude-bridge/claude-opus-5-5:medium",
-  "openai-codex/gpt-6-astra:medium",
-];
-const choose = (argv: string[]) =>
-  launch(argv, {
-    ...table,
-    orchestrator: {
-      label: "Orchestrator",
-      routes: orchestratorRoutes.slice(1),
-    },
-  });
 const route = ({ contract }: ReturnType<typeof launchArguments>) => [
   contract.role,
   contract.provider,
   contract.model,
   contract.thinking,
 ];
-
-test("the orchestrator launches on the listed route the caller selects, Opus by default, and refuses others, with or without the table's routes in argv", () => {
-  const opus = ["orchestrator", "claude-bridge", "claude-opus-5-5", "medium"];
-  const astra = ["orchestrator", "openai-codex", "gpt-6-astra", "medium"];
-  for (const [tail, expected] of [
-    [[], opus],
-    [["--thinking", "medium"], opus],
-    [["--model", "claude-bridge/claude-opus-5-5"], opus],
-    [["--model", "openai-codex/gpt-6-astra", "--thinking", "medium"], astra],
-    [["--model=gpt-6-astra"], astra],
-    [["--provider", "openai-codex"], astra],
-  ] as const) {
-    const result = choose([...orchestratorRoutes, ...tail]);
-    assert.deepEqual(route(result), expected, tail.join(" "));
-    const bare = choose(["orchestrator", ...tail]);
-    assert.deepEqual(bare.args, result.args, `bare ${tail.join(" ")}`);
-    const at = result.args.indexOf("--model");
-    assert.deepEqual(result.args.slice(at - 2, at + 4), [
-      "--provider",
-      expected[1],
-      "--model",
-      expected[2],
-      "--thinking",
-      "medium",
-    ]);
-    assert.equal(
-      result.args.includes("npm:pi-claude-bridge@0.13.0"),
-      expected[1] === "claude-bridge",
-    );
-    assert.ok(result.args.includes("npm:pi-mcp-adapter@7.0.0"));
-    assert.equal(result.args.at(-1), "read,grep,find,ls,bash,edit,write,mcp");
-  }
-  for (const [tail, message] of [
-    [["--model", "openai-codex/gpt-6.1-sol"], /Model override/],
-    [["--model", "gpt-6-astra", "--thinking", "high"], /Thinking override/],
-    [["--thinking", "low"], /Thinking override/],
-    [["--provider", "anthropic"], /Provider override/],
-    [["--model", "claude-opus-5-5", "--provider", "openai-codex"], /Provider/],
-    [["--model", "claude-opus-5-5", "--model", "gpt-6-astra"], /Model/],
-  ] as const)
-    for (const head of [orchestratorRoutes, ["orchestrator"]])
-      assert.throws(
-        () => choose([...head, ...tail]),
-        message,
-        [...head, ...tail].join(" "),
-      );
-  const { orchestrator: _orchestrator, ...withoutOrchestrator } = table;
-  assert.throws(
-    () => launch(["orchestrator"], withoutOrchestrator),
-    /differ from routes.json/,
-  );
-  for (const argv of [
-    ["orchestrator", "claude-bridge", "claude-opus-5-5", "medium"],
-    ["orchestrator", "claude-bridge/claude-opus-5-5"],
-    ["orchestrator", "claude-bridge/claude-opus-5-5:fast"],
-    [...orchestratorRoutes, "a prompt"],
-  ])
-    assert.throws(() => choose(argv), argv.join(" "));
-
-  const chosen = choose([
-    ...orchestratorRoutes,
-    "--model",
-    "openai-codex/gpt-6-astra",
-  ]).contract;
-  assert.ok(
-    runtimeDenial(
-      chosen,
-      { provider: "claude-bridge", id: "claude-opus-5-5" },
-      "medium",
-    ),
-  );
-  assert.equal(
-    runtimeDenial(
-      chosen,
-      { provider: "openai-codex", id: "gpt-6-astra" },
-      "medium",
-    ),
-    undefined,
-  );
-});
-
-test("implementer, reviewer, and planner alias routes stay single and fixed", () => {
-  for (const fixed of [
-    "implementer",
-    "planner",
-    "review-correctness",
-    "review-quality",
-    "review-architecture",
-    "review-simplification",
-    "review-contract",
-  ].map((role) => routeArgv(role))) {
-    assert.deepEqual(route(launch([...fixed])), fixed);
-    for (const tail of [
-      ["--model", "openai-codex/gpt-6-astra"],
-      ["--thinking", "low"],
-      ["--provider", "anthropic"],
-    ])
-      assert.throws(() => launch([...fixed, ...tail]), /override rejected/);
-    assert.throws(() =>
-      launch([
-        fixed[0],
-        "claude-bridge/claude-opus-5-5:medium",
-        "openai-codex/gpt-6-astra:medium",
-      ]),
-    );
-  }
-  for (const role of ["review-deepseek", "review-glm"]) {
-    assert.throws(
-      () => launch([role, "cloudflare-ai-gateway", "model", "medium"]),
-      /Invalid mandatory Pi role contract/,
-    );
-    assert.throws(
-      () =>
-        parseContract({
-          role,
-          provider: "cloudflare-ai-gateway",
-          model: "model",
-          thinking: "medium",
-          nonce: "n",
-        }),
-      /Invalid mandatory Pi role contract/,
-    );
-  }
-});
 
 test("each focused reviewer is read-only without MCP and only Claude reviewers load the Claude bridge", () => {
   for (const [role, provider, model, thinking] of [
@@ -403,51 +258,6 @@ test("each focused reviewer is read-only without MCP and only Claude reviewers l
     toolDenial("review-quality", "read", { path: "README.md" }, process.cwd()),
     undefined,
   );
-});
-
-test("RED charter-gate: plan authors read, use MCP, and write only inside .agents/plans, with no shell, fixed to one route", () => {
-  const cwd = process.cwd();
-  for (const fixed of ["author-default", "author-deep"].map((name) =>
-    routeArgv(name),
-  )) {
-    const role = fixed[0];
-    const { contract, args } = launch([...fixed]);
-    assert.deepEqual(route({ contract, args }), fixed);
-    assert.equal(args.at(-1), "read,grep,find,ls,mcp,edit,write", role);
-    assert.ok(args.includes("npm:pi-mcp-adapter@7.0.0"), role);
-    assert.equal(
-      args.includes("npm:pi-claude-bridge@0.13.0"),
-      fixed[1] === "claude-bridge",
-      role,
-    );
-    assert.throws(
-      () => launch([...fixed, "--thinking", "high"]),
-      /override rejected/,
-    );
-    assert.match(
-      toolDenial(role, "bash", { command: "git commit -m plan" }, cwd) ?? "",
-      new RegExp(`unavailable for fixed role ${role}`),
-    );
-    for (const name of ["edit", "write"]) {
-      for (const path of [
-        ".agents/plans/next-change.md",
-        join(cwd, ".agents/plans/nested/next-change.md"),
-      ])
-        assert.equal(toolDenial(role, name, { path }, cwd), undefined, path);
-      for (const path of [
-        "hooks/pi/policy.ts",
-        ".agents/plans",
-        ".agents/plans/../../hooks/pi/policy.ts",
-        join(tmpdir(), "brief.md"),
-      ])
-        assert.match(
-          toolDenial(role, name, { path }, cwd) ?? "",
-          /^Author policy: .* outside \.agents\/plans/u,
-          path,
-        );
-      assert.match(toolDenial(role, name, {}, cwd) ?? "", /explicit path/u);
-    }
-  }
 });
 
 test("consult planners have read tools plus MCP and no shell, fixed to one route, and only Fable loads the Claude bridge", () => {
@@ -514,15 +324,13 @@ test("consult planners have read tools plus MCP and no shell, fixed to one route
       /Invalid mandatory Pi role contract/,
     );
   // Orchestrator and implementer MCP behavior is unchanged.
-  for (const role of ["planner", "implementer"])
+  for (const role of ["plan", "implementer"])
     assert.equal(
       toolDenial(role, "mcp", { tool: "agents_list_agents" }, process.cwd()),
       undefined,
     );
   assert.equal(
-    launch(["planner", "claude-bridge", "claude-sonnet-5-5", "medium"]).args.at(
-      -1,
-    ),
+    launch(["plan"]).args.at(-1),
     "read,grep,find,ls,bash,edit,write,mcp",
   );
   const env = launchEnvironment("claude-bridge", {
@@ -687,463 +495,6 @@ test("managed roles keep runner and quoted commands available", () => {
       );
 });
 
-test("herdr-core and the Herdr app are default-deny allow-lists for every managed role", () => {
-  const cwd = process.cwd();
-  const allowed = [
-    "hc ls --json",
-    "hc ls --all --label ax.workflow=w1",
-    "hc get --json t1",
-    "hc read --lines 40 t1",
-    "hc wait t1 --timeout 10",
-    "hc events",
-    "hc templates",
-    "hc schema",
-    "hc machine ls",
-    "hc file read t1 notes.md",
-    "hc server status",
-    "hc --help",
-    "hc --skill",
-    "hc -V",
-    "herdr-core get --json t1",
-    "~/.local/bin/hc ls",
-    '"$HOME/.local/bin/hc" get t1',
-    "env HC_SESSION=x hc ls",
-    "sh -c 'hc ls --json'",
-    "herdr-app ls",
-    "herdr-app status",
-    "herdr-app commands",
-    "herdr-app shot /tmp/frame.png",
-    "herdr-app --help",
-    "herdr-app --skill",
-    "herdr-app --version",
-    '"$EDITOR" notes.md',
-    '"$EDITOR" --wait notes.md',
-    "$H --session x ls",
-  ];
-  const denied = [
-    "hc",
-    "hc run --bg -- pi",
-    "hc send t1 hello",
-    "hc keys t1 Enter",
-    "hc interrupt t1",
-    "hc kill t1",
-    "hc rm t1",
-    "hc label t1 a=b",
-    "hc keep t1",
-    "hc put t1 x",
-    "hc exec t1 ls",
-    "hc attach t1",
-    "hc file write t1 notes.md",
-    "hc file edit t1 notes.md",
-    "hc server stop",
-    "hc server restart",
-    "hc update",
-    "hc machine add box",
-    "hc frobnicate",
-    "hc --session x ls",
-    "hc --help run",
-    "hc $SUB t1",
-    "herdr-core run -- pi",
-    "/Users/me/.local/bin/hc send t1 x",
-    '"$H" interrupt t1',
-    "$H kill t1",
-    "$H",
-    "$H --session x run --bg -- pi",
-    "$H --session=x run --bg -- pi",
-    "$H --session x --verbose -q send t1 hi",
-    '"$H" -q kill t1',
-    "$H --session x $SUB t1",
-    "env -S 'hc kill t1'",
-    "sh -c 'hc run -- pi'",
-    'sh -c "$PAYLOAD"',
-    "herdr-app",
-    "herdr-app do new-tab",
-    "herdr-app check mods/x",
-    "herdr-app feedback text",
-    "herdr-app --frob ls",
-    "herdr-app open",
-  ];
-  for (const role of writeRoles) {
-    for (const command of allowed)
-      assert.equal(
-        toolDenial(role, "bash", { command }, cwd, "user"),
-        undefined,
-        `${role}: ${command}`,
-      );
-    for (const command of denied)
-      assert.match(
-        toolDenial(role, "bash", { command }, cwd, "user") ?? "",
-        /^herdr-core policy: .*the workflow runner is the only dispatcher/u,
-        `${role}: ${command}`,
-      );
-  }
-});
-
-test("no managed role, the orchestrator included, may rename the Herdr space through a tool call", () => {
-  const cwd = process.cwd();
-  const message =
-    "is not on the managed allow-list; the workflow runner is the only dispatcher. Allowed: hc ls, get, read, wait, events, templates, schema, machine ls, file read, server status, --help, --skill, -V; herdr-app ls, status, commands, shot, --help, --skill, --version";
-  const commands = [
-    "herdr-app do space.rename --id s1 --name x",
-    "sh -c 'herdr-app do space.rename --id s1 --name x'",
-    "env X=1 herdr-app do space.rename --id s1 --name x",
-  ];
-  for (const origin of ["agent", "user"] as const)
-    for (const role of writeRoles)
-      for (const command of commands) {
-        const reason = toolDenial(role, "bash", { command }, cwd, origin) ?? "";
-        assert.ok(
-          reason.startsWith("herdr-core policy: `herdr-app do space.rename`"),
-          `${role} ${origin}: ${command}: ${reason}`,
-        );
-        assert.ok(reason.endsWith(message), `${role} ${origin}: ${command}`);
-      }
-  for (const role of [
-    "review-correctness",
-    "author-default",
-    "consult-primary",
-    "side",
-  ])
-    for (const command of commands)
-      assert.match(
-        toolDenial(role, "bash", { command }, cwd) ?? "",
-        /^Tool bash is unavailable/u,
-        `${role}: ${command}`,
-      );
-});
-
-test("write roles are denied compound shell commands, including nested shell payloads", () => {
-  for (const command of [
-    "git add a && git commit -m b",
-    "git status || true",
-    "git status; git diff",
-    "git log | head",
-    "sleep 5 &",
-    "echo $(git rev-parse HEAD)",
-    'echo "$(git rev-parse HEAD)"',
-    "echo `git rev-parse HEAD`",
-    "(cd /tmp)",
-    "git status\ngit diff",
-    "git commit -F - <<EOF\nsubject\nEOF",
-    "sh -c 'a && b'",
-    "bash -lc 'a; b'",
-    "env -S 'git status; git diff'",
-    'sh -c "$SCRIPT"',
-  ]) {
-    for (const role of writeRoles)
-      assert.match(
-        toolDenial(role, "bash", { command }, process.cwd()) ?? "",
-        /^Shell discipline .*one command per tool call/u,
-        command,
-      );
-  }
-  for (const command of [
-    "git status",
-    "sh -c 'git status'",
-    "echo 'a && b; c | d'",
-    'grep -n "a;b" notes.md',
-    "pnpm run test:unit 2>&1",
-    "git status &>/dev/null",
-    "git status\n",
-    'echo "$HOME"',
-    "find . -name '*.ts' -exec true {} \\;",
-    "printf '%s' '$(literal)'",
-    "echo '`literal`'",
-  ])
-    for (const role of writeRoles)
-      assert.equal(
-        toolDenial(role, "bash", { command }, process.cwd()),
-        undefined,
-        command,
-      );
-  assert.match(
-    toolDenial(
-      "implementer",
-      "bash",
-      { command: "git status && git push --force" },
-      process.cwd(),
-    ) ?? "",
-    /^Force-push policy/u,
-  );
-  assert.match(
-    toolDenial(
-      "implementer",
-      "bash",
-      { command: "git status && rm /tmp/outside" },
-      process.cwd(),
-    ) ?? "",
-    /^Deletion policy/u,
-  );
-});
-
-test("RED charter-gate: the orchestrator and its planner alias write only private task files outside Git work trees, never the plan", () => {
-  const cwd = process.cwd();
-  const otherRepo = mkdtempSync(join(tmpdir(), "planner-other-repo-"));
-  mkdirSync(join(otherRepo, ".git"));
-  const task = mkdtempSync(join(tmpdir(), "planner-task-"));
-  const cases = orchestratorRoles.flatMap((role) =>
-    ["edit", "write"].map((name) => [role, name]),
-  );
-  try {
-    for (const [role, name] of cases) {
-      assert.equal(
-        toolDenial(role, name, { path: join(task, "brief.md") }, cwd),
-        undefined,
-      );
-      for (const path of [
-        ".agents/plans/next-change.md",
-        join(cwd, ".agents/plans/next-change.md"),
-        "hooks/pi/policy.ts",
-        ".agents/plans/../../hooks/pi/policy.ts",
-        ".agents/plan-notes.md",
-        join(otherRepo, "src/index.ts"),
-      ])
-        assert.match(
-          toolDenial(role, name, { path }, cwd) ?? "",
-          /^Orchestrator policy: .*plans go to a fresh author through the runner `author`.* runner handoff or repair/u,
-          path,
-        );
-      assert.match(toolDenial(role, name, {}, cwd) ?? "", /explicit path/u);
-      assert.equal(
-        toolDenial("implementer", name, { path: "hooks/pi/policy.ts" }, cwd),
-        undefined,
-      );
-    }
-  } finally {
-    rmSync(otherRepo, { recursive: true, force: true });
-    rmSync(task, { recursive: true, force: true });
-  }
-});
-
-test("the orchestrator and its planner alias cannot change branch content through git, but keep read-only git and publication", () => {
-  const cwd = process.cwd();
-  for (const command of [
-    "git commit -m change",
-    "git -C /repo add .",
-    "git -c core.editor=true merge main",
-    "git rebase main",
-    "git pull",
-    "git pull origin main",
-    "git stash push -u -m tag",
-    "git checkout -b topic",
-    "git switch main",
-    "git restore notes.md",
-    "git reset --hard HEAD",
-    "git cherry-pick abc123",
-    "git revert abc123",
-    "git am fix.patch",
-    "git apply fix.patch",
-    "git rm notes.md",
-    "git mv a.md b.md",
-    "git commit-tree HEAD^{tree} -m change",
-    "git update-ref refs/heads/topic abc123",
-    "git read-tree HEAD",
-    "git checkout-index -a",
-    "sh -c 'git commit -m change'",
-    "env GIT_AUTHOR_NAME=x git commit -m change",
-    '"$GIT" commit -m change',
-  ])
-    for (const role of orchestratorRoles)
-      assert.match(
-        toolDenial(role, "bash", { command }, cwd) ?? "",
-        /^Orchestrator policy: `git [a-z-]+` changes branch content/u,
-        command,
-      );
-  for (const command of [
-    "git status",
-    "git diff --stat",
-    "git log --oneline -5",
-    "git rev-parse HEAD",
-    "git fetch origin",
-    "git pull --ff-only origin main",
-    "git push -u origin HEAD",
-    "gh pr create --draft --title change --body-file body.md",
-    "echo 'git commit -m change'",
-  ])
-    for (const role of orchestratorRoles)
-      assert.equal(
-        toolDenial(role, "bash", { command }, cwd),
-        undefined,
-        command,
-      );
-  assert.equal(
-    toolDenial("implementer", "bash", { command: "git commit -m x" }, cwd),
-    undefined,
-  );
-  for (const role of orchestratorRoles) {
-    assert.equal(
-      toolDenial(role, "bash", { command: "git commit -m x" }, cwd, "user"),
-      undefined,
-    );
-    assert.match(
-      toolDenial(role, "bash", { command: "git add a && git commit" }, cwd) ??
-        "",
-      /^Shell discipline/u,
-    );
-  }
-});
-
-test("the orchestrator and its planner alias cannot change dependencies, but keep scripts and tools", () => {
-  const cwd = process.cwd();
-  const denied = [
-    "pnpm install",
-    "pnpm i",
-    "pnpm add left-pad",
-    "pnpm remove left-pad",
-    "pnpm rm left-pad",
-    "pnpm uninstall left-pad",
-    "pnpm update",
-    "pnpm up --latest",
-    "npm install",
-    "npm i left-pad",
-    "npm ci",
-    "npm uninstall left-pad",
-    "npm update",
-    "npm --prefix packages/app install",
-    "npm --prefix=packages/app install",
-    "npm -g install left-pad",
-    "pnpm --dir packages/app add left-pad",
-    "pnpm -C packages/app add left-pad",
-    "pnpm --filter app add left-pad",
-    "pnpm -r --filter app update",
-    "/usr/local/bin/pnpm add left-pad",
-    "env CI=1 pnpm install",
-    "sh -c 'pnpm add left-pad'",
-    "bash -lc 'npm --prefix app ci'",
-    "env -S 'pnpm add left-pad'",
-    "pnpm $ACTION left-pad",
-    '"$PM" install left-pad',
-    '"$PM" --filter app add left-pad',
-    '"$PM" --prefix app install',
-    '"$PM" -r up',
-    "pnpm --unknown-option add left-pad",
-    "npm --unknown value install",
-    "pnpm --unknown=value run test",
-    "npm --unknown=value run build",
-    "pnpm -Cpackages/app add left-pad",
-    "pnpm --dir $X run test",
-    'pnpm -C "$X" run test',
-    "pnpm --filter $PKG run build",
-    "npm --prefix $X run test",
-    "pnpm --dir",
-  ];
-  for (const role of orchestratorRoles)
-    for (const command of denied)
-      assert.match(
-        toolDenial(role, "bash", { command }, cwd) ?? "",
-        /^Orchestrator policy: package-manager `[^`]+` changes dependencies/u,
-        command,
-      );
-  for (const command of [
-    "pnpm run test:unit",
-    "pnpm exec vp check .",
-    "pnpm dlx cowsay hi",
-    "npm run build",
-    "npx tsc --noEmit",
-    "pnpm --dir packages/app run test",
-    "pnpm --dir=packages/app run test",
-    "npm --prefix=packages/app run build",
-    "pnpm -C packages/app exec tsc",
-    "pnpm --filter app run build",
-    "npm --prefix packages/app run build",
-    "pnpm --dir app run test",
-    "npm --prefix app run test",
-    "pnpm --version",
-    "npm -v",
-    "pnpm list",
-    "npm view left-pad version",
-    "echo 'pnpm add left-pad'",
-  ])
-    for (const role of writeRoles)
-      assert.equal(
-        toolDenial(role, "bash", { command }, cwd),
-        undefined,
-        command,
-      );
-  // The herdr-core policy separately denies a dynamic executable followed, even after options, by a herdr subcommand such as `run`, `exec`, or `update`.
-  assert.equal(findDependencyChange('"$PM" run test'), undefined);
-  assert.equal(findDependencyChange('"$PM" exec vitest'), undefined);
-  for (const role of writeRoles)
-    for (const command of ['"$PM" exec vitest', '"$PM" -r update'])
-      assert.match(
-        toolDenial(role, "bash", { command }, cwd) ?? "",
-        /^herdr-core policy/u,
-        `${role}: ${command}`,
-      );
-  for (const command of [
-    ...denied.filter((command) => !command.includes("$")),
-    '"$PM" --filter app add left-pad',
-    '"$PM" --prefix app install',
-    '"$PM" -r up',
-  ])
-    assert.equal(
-      toolDenial("implementer", "bash", { command }, cwd),
-      undefined,
-      command,
-    );
-  assert.equal(
-    toolDenial("orchestrator", "bash", { command: "pnpm add x" }, cwd, "user"),
-    undefined,
-  );
-});
-
-test("compound denial applies to agent shell calls, not a person's own commands", () => {
-  const f = fixture();
-  const savedContract = process.env.AX_PI_CONTRACT;
-  const savedWorkflow = process.env.AX_PI_WORKFLOW_FILE;
-  try {
-    const implementer = parseContract({
-      ...contract,
-      role: "implementer",
-      model: "gpt-6.1-sol",
-      thinking: "medium",
-    });
-    process.env.AX_PI_CONTRACT = JSON.stringify(implementer);
-    process.env.AX_PI_WORKFLOW_FILE = join(
-      f.root,
-      "skills/herdr-orchestration/references/workflow.md",
-    );
-    const handlers = new Map<string, (...args: unknown[]) => unknown>();
-    enforcement({
-      on: (name, handler) =>
-        handlers.set(name, handler as (...args: unknown[]) => unknown),
-      getThinkingLevel: () => "medium",
-      getAllTools: () => [],
-      setActiveTools: () => {},
-      sendUserMessage: () => {},
-      registerCommand: () => {},
-      exec: async () => ({ code: 1, stdout: "", stderr: "" }),
-    });
-    const ctx = {
-      cwd: f.root,
-      model: { provider: implementer.provider, id: implementer.model },
-    };
-    const compound = "git status && git diff";
-    assert.equal(
-      handlers.get("user_bash")?.({ command: compound }, ctx),
-      undefined,
-    );
-    const agent = handlers.get("tool_call")?.(
-      { toolName: "bash", input: { command: compound } },
-      ctx,
-    ) as { block: boolean; reason: string };
-    assert.equal(agent.block, true);
-    assert.match(agent.reason, /^Shell discipline/u);
-    const dispatch = handlers.get("user_bash")?.(
-      { command: "hc run task" },
-      ctx,
-    ) as { result: { output: string; exitCode: number } };
-    assert.equal(dispatch.result.exitCode, 1);
-    assert.match(dispatch.result.output, /^herdr-core policy/u);
-  } finally {
-    if (savedContract === undefined) delete process.env.AX_PI_CONTRACT;
-    else process.env.AX_PI_CONTRACT = savedContract;
-    if (savedWorkflow === undefined) delete process.env.AX_PI_WORKFLOW_FILE;
-    else process.env.AX_PI_WORKFLOW_FILE = savedWorkflow;
-    rmSync(f.root, { recursive: true, force: true });
-  }
-});
-
 function fixture(): { root: string; launcher: string; env: NodeJS.ProcessEnv } {
   const root = mkdtempSync(join(tmpdir(), "pi-enforcement-"));
   cpSync(resolve("hooks"), join(root, "hooks"), { recursive: true });
@@ -1251,8 +602,8 @@ test("launch drops stale session variables and sets a fresh contract and workflo
 });
 
 test("MCP config reaches the pinned adapter only for nonreview roles", () => {
-  for (const fixed of ["planner", "implementer", "consult-primary"].map(
-    (role) => routeArgv(role),
+  for (const fixed of ["plan", "implementer", "consult-primary"].map((role) =>
+    routeArgv(role),
   )) {
     for (const tail of [
       ["--mcp-config", "/tmp/caller mcp.json"],
@@ -1352,7 +703,7 @@ test("adapter injects the canonical workflow section once and retains other prom
     assert.equal(sections.host, "Host original");
     assert.match(
       sections["ax-herdr-workflow"],
-      /^Active fixed Pi\/herdr-core role: review-astra\./u,
+      /^Active fixed Pi\/herdr-core role: review-architecture\./u,
     );
     assert.match(sections["ax-herdr-workflow"], /Publish Ready/u);
     assert.equal(
@@ -1424,21 +775,7 @@ test("RED charter-gate: a side session gets exactly read, grep, find, ls, and we
     "ls",
     "mcp",
   ]);
-  assert.deepEqual(allowedTools("author-deep"), [
-    "read",
-    "grep",
-    "find",
-    "ls",
-    "mcp",
-    "edit",
-    "write",
-  ]);
-  for (const role of [
-    "orchestrator",
-    "implementer",
-    "consult-primary",
-    "author-default",
-  ])
+  for (const role of ["orchestrator", "implementer", "consult-primary", "plan"])
     assert.equal(usesMcp(role), true, role);
   for (const role of ["review-correctness", "review-contract", "side"])
     assert.equal(usesMcp(role), false, role);
@@ -1930,10 +1267,9 @@ test("the side adapter replaces the orchestration workflow with the short side p
 
 const roleModels: Record<string, [string, string, string]> = {
   orchestrator: ["claude-bridge", "claude-opus-5-5", "medium"],
-  planner: ["claude-bridge", "claude-opus-5-5", "medium"],
+  plan: ["claude-bridge", "claude-opus-5-5", "medium"],
   implementer: ["claude-bridge", "claude-opus-5-5", "medium"],
   "review-correctness": ["openai-codex", "gpt-6.1-sol", "medium"],
-  "author-default": ["claude-bridge", "claude-opus-5-5", "medium"],
   "consult-primary": ["openai-codex", "gpt-6-astra", "medium"],
   side: ["claude-bridge", "claude-opus-5-5", "medium"],
 };
@@ -2042,8 +1378,8 @@ const ticks = async (count = 20) => {
     await new Promise((resolve) => setImmediate(resolve));
 };
 
-test("the orchestrator adapter names its space from settled turns without waiting for the model", async () => {
-  const a = loadNamingAdapter("orchestrator", "t1");
+test("the planner adapter names its space from settled turns without waiting for the model", async () => {
+  const a = loadNamingAdapter("plan", "t1");
   a.start();
   assert.deepEqual(
     a.handlers.get("input")?.(
@@ -2090,7 +1426,7 @@ test("the orchestrator adapter names its space from settled turns without waitin
 });
 
 test("a second session_start on one adapter gets a fresh namer whose counts and prompts do not carry over", async () => {
-  const a = loadNamingAdapter("orchestrator", "t1");
+  const a = loadNamingAdapter("plan", "t1");
   a.start();
   a.handlers.get("input")?.(
     { text: "Fix the sidebar so Esc closes it" },
@@ -2124,8 +1460,8 @@ test("a second session_start on one adapter gets a fresh namer whose counts and 
   a.handlers.get("session_shutdown")?.({}, a.ctx);
 });
 
-test("the orchestrator adapter skips the call when the session model drifted from its fixed route", async () => {
-  const a = loadNamingAdapter("orchestrator", "t1");
+test("the planner adapter skips the call when the session model drifted from its fixed route", async () => {
+  const a = loadNamingAdapter("plan", "t1");
   a.start();
   a.handlers.get("input")?.({ text: "Fix the sidebar" }, a.ctx);
   a.handlers.get("agent_settled")?.(
@@ -2137,14 +1473,14 @@ test("the orchestrator adapter skips the call when the session model drifted fro
   assert.deepEqual(a.execs, [["hc", "get", "t1", "--json"]]);
 });
 
-test("no other managed role, and no orchestrator without HC_TERMINAL_ID, registers space naming", async () => {
+test("no other managed role, and no planner without HC_TERMINAL_ID, registers space naming", async () => {
   for (const terminal of [undefined, "", "   "]) {
-    const a = loadNamingAdapter("orchestrator", terminal);
+    const a = loadNamingAdapter("plan", terminal);
     for (const name of ["input", "agent_end", "agent_settled"])
       assert.equal(a.handlers.has(name), false, `${terminal}: ${name}`);
   }
   for (const role of Object.keys(roleModels).filter(
-    (role) => role !== "orchestrator",
+    (role) => role !== "plan",
   )) {
     const a = loadNamingAdapter(role, "t1");
     a.handlers.get("input")?.({ text: "Fix the sidebar" }, a.ctx);
@@ -2156,4 +1492,87 @@ test("no other managed role, and no orchestrator without HC_TERMINAL_ID, registe
       `${role} must not rename the space`,
     );
   }
+});
+
+test("planner scopes runtime to its two routes, and the orchestrator stays fixed", () => {
+  for (const profile of ["personal", "work"]) {
+    const routes = validateRoutes(resolvePiRoutes(profile));
+    assert.deepEqual(Object.keys(routes).sort(), [...roles].sort());
+    const { contract } = launch(["plan"], routes);
+    assert.equal(
+      `${contract.provider}/${contract.model}:${contract.thinking}`,
+      routes.plan.routes[0],
+    );
+    for (const spec of routes.plan.routes) {
+      const { provider, model, thinking } = parseRoute(spec);
+      assert.equal(
+        runtimeDenial(contract, { provider, id: model }, thinking),
+        undefined,
+      );
+      assert.match(
+        runtimeDenial(contract, { provider, id: model }, "high") ?? "",
+        /fixed role/,
+      );
+    }
+    assert.match(
+      runtimeDenial(
+        contract,
+        { provider: contract.provider, id: "other" },
+        contract.thinking,
+      ) ?? "",
+      /fixed role/,
+    );
+    assert.throws(
+      () => validateRoutes({ ...routes, orchestrator: routes.plan }),
+      /Invalid managed route/,
+    );
+  }
+  for (const role of [
+    "planner",
+    "author-default",
+    "author-deep",
+    "review-astra",
+  ])
+    assert.throws(() => launch([role]), /Invalid mandatory Pi role contract/);
+});
+
+test("interactive roles can write and use Herdr while implementer agent calls remain restricted", () => {
+  const cwd = process.cwd();
+  for (const role of ["plan", "orchestrator"]) {
+    assert.equal(
+      toolDenial(role, "edit", { path: "README.md" }, cwd),
+      undefined,
+    );
+    for (const command of [
+      "git commit -m change",
+      "hc run x",
+      "hc send t0 ping",
+      "a && b | c",
+      "pnpm install",
+    ])
+      assert.equal(toolDenial(role, "bash", { command }, cwd), undefined);
+    assert.match(
+      toolDenial(role, "bash", { command: "git push --force" }, cwd) ?? "",
+      /Force-push policy/,
+    );
+    assert.match(
+      toolDenial(role, "bash", { command: "rm -rf /outside" }, cwd) ?? "",
+      /Deletion policy/,
+    );
+  }
+  assert.match(
+    toolDenial("implementer", "bash", { command: "hc send t0 ping" }, cwd) ??
+      "",
+    /herdr-core policy/,
+  );
+  assert.equal(
+    toolDenial(
+      "implementer",
+      "bash",
+      { command: "hc send t0 ping" },
+      cwd,
+      "user",
+    ),
+    undefined,
+  );
 });

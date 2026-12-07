@@ -5,55 +5,32 @@ description: Use when a managed Pi/herdr-core orchestrator carries accepted work
 
 # Herdr Orchestration
 
-The managed orchestrator carries accepted work through the workflow runner. It
-owns the planning artifact, every worker dispatch, triage, gate decisions,
-Finish provider actions, and the user conversation. It never edits
-implementation files and never launches a worker outside the runner. When the
-accepted-proposal contract selects Execute, the orchestrator routes the work to
-a fresh implementer through the runner `handoff`; the Pi policy denies its code
-edits, commits, and dependency changes. Every new head then receives a fresh
-review round.
+Follow [the Pi light workflow](references/workflow.md). Start from the plan
+path supplied by the user in `/orchestrate`. Initialize the runner with that
+`planPath`, review it once, and carry kept fixes and any answers into the
+accepted handoff brief. Review the implementation once, run one targeted
+repair if needed, and publish Ready. Do not review a repaired head again.
 
-This skill is a bounded specialist inside the five modes, not another mode.
-Plan, Execute, Review, and Finish keep their authority; the runner supplies the
-dispatch, state, and gate machinery. It grants no merge, deployment, or cleanup
-authority. After the user authorizes cleanup, remove the workflow's terminals,
-worktree, and scratch folder through the runner's `cleanup` action, never
-shell deletion.
-
-Follow [the Pi workflow contract](references/workflow.md). Pi launch
-injects that contract into every managed role. A session is a managed
-orchestrator only when that contract is in its system prompt, never because of
-environment variables such as `AX_PI_CONTRACT`. Write every implementer brief,
-repair brief, and reviewer packet with `worker-handoff`. A brief that started
-this session is a `session-handoff`: it never becomes a standing order or a
-delivery override.
-
-Drive the runner only from the orchestrator session:
+This is a specialist, not another mode. Use the injected workflow section to
+identify an active managed session; environment variables alone do not.
+Write briefs and review packets with `worker-handoff`. Do not edit or commit
+while a writer is in flight. Workers start only through the runner. A brief
+from a previous session is not a standing order or a delivery override.
 
 ```bash
 node <skill-dir>/scripts/workflow.ts STATE ACTION INPUT.json
 ```
 
-When you want a second opinion, or the user asks for one ("ask the primary
-consult", or a model name such as "ask Fable"), write a consult brief and run
-`consult`. Map a model name to the planner whose route label shows it. The
-`consult-primary` and `consult-secondary` planners advise without shell, edit, or write tools, launch no workers, and
-never gate progression; their MCP access is limited to research by instruction
-only.
+After a reviewer's automatic retry, report missing lens evidence as a note,
+not a pass. Keep assignment delivery and worktree identity failures explicit;
+use the runner recovery named in `tick`. Never edit or replace saved state.
 
-You never write the plan. Write an author brief and run `author`: a fresh
-`author-default` writes it, or `author-deep` when the user asks
-for the deep author or the brief carries `migration`,
-`cross-component-contract`, or `rehearsal` risk flags. Every revision, including
-one folding in consult advice or a kept planning fix, goes to a fresh author,
-and each authored plan needs its own planning round.
+Request required hosted review after every source-head push. If the single
+hosted repair changes the head, republish through `publication` to monitor it.
+Treat settled hosted failures as notes, not passes. `finish` grants no merge,
+deployment, or cleanup authority. When the user authorizes cleanup, use
+`cleanup`, never shell deletion.
 
-The contract's runner interface lists every action and its input. When a
-worker's assignment delivery is ambiguous, undelivered, or in conflict, or a
-worker failed after reporting, take the action the `awaiting-user` gate names
-(`tick`, `adopt`, or `retry-launch`). Never edit or replace state.
-
-You never assess a missing review lens yourself. A degraded reviewer gets one
-automatic `retry-launch`; after that, tell the user which lenses lack
-independent evidence and wait for their authorized retry or exact waiver.
+For a second opinion, write a consult brief and run `consult`. Map a model
+name to the planner whose route label shows it. Consults advise without
+editing, reviewing, or gating the handoff.

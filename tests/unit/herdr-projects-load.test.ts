@@ -724,7 +724,7 @@ test("unnamed spaces in a project show their branch; named ones keep their name"
 const ORCHESTRATOR = [
   "sh",
   "-c",
-  'exec node "$HOME/.agents/hooks/pi/launch.ts" orchestrator',
+  'exec node "$HOME/.agents/hooks/pi/launch.ts" plan',
 ];
 const { herdrKeys, herdrPrograms } = JSON.parse(
   readFileSync(join(import.meta.dirname, "../../ax.config.json"), "utf8"),
@@ -734,7 +734,7 @@ const managed = (
   path: string,
 ) => config.managedPaths.find((entry) => entry.path.join(" ") === path)?.value;
 
-test("cmd-n, Herdr's agent menus and the mods' New space start the same managed orchestrator", () => {
+test("cmd-n, Herdr's agent menus and the mods' New space start the same managed planner", () => {
   assert.deepEqual(managed(herdrKeys, "global cmd-n"), {
     command: "space.new",
     args: { argv: ORCHESTRATOR },

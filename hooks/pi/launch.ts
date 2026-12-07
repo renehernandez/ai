@@ -28,7 +28,7 @@ const mcpPackage = "npm:pi-mcp-adapter@7.0.0";
 const webSearchPackage = "npm:pi-web-search@1.7.0";
 // Only the sessions a person talks to load the copy commands.
 const copyMessagePackage = "npm:pi-copy-message@4.0.16";
-const copyMessageRoles = new Set(["orchestrator", "planner", "side"]);
+const copyMessageRoles = new Set(["orchestrator", "plan", "side"]);
 // A caller-supplied pi-copy-message spec of any version replaces the pin.
 // Pi trims the text after `npm:` and reads a version only when one follows `@`.
 function isCopyMessageSpec(value: string): boolean {
@@ -79,7 +79,7 @@ export function validateRoutes(table: RouteTable): RouteTable {
       typeof entry?.label !== "string" ||
       !Array.isArray(entry.routes) ||
       entry.routes.length === 0 ||
-      (role !== "orchestrator" && entry.routes.length !== 1)
+      (role !== "plan" && entry.routes.length !== 1)
     )
       throw new Error(`Invalid managed route table entry: ${role}`);
     entry.routes.forEach(parseRoute);
@@ -87,33 +87,19 @@ export function validateRoutes(table: RouteTable): RouteTable {
   return table;
 }
 
-// Only the orchestrator lists `provider/model:thinking` routes, the first being the default, and may omit them to use the table's; every other role has one route.
 function launchRoutes(role: string, rest: string[], table: RouteTable) {
-  let routes: Route[];
-  let tail: string[];
-  if (role !== "orchestrator") {
-    const [provider, model, thinking, ...remaining] = rest;
-    routes = [{ provider, model, thinking }];
-    tail = remaining;
-  } else {
-    const count = rest.findIndex((token) => token.startsWith("-"));
-    const specs = count < 0 ? rest : rest.slice(0, count);
-    // Herdr spaces start a bare `orchestrator`, so the route follows the selected profile's table.
-    routes = (
-      specs.length > 0 ? specs : (table.orchestrator?.routes ?? [])
-    ).map(parseRoute);
-    tail = rest.slice(specs.length);
-  }
-  // The `planner` alias names one of the orchestrator's routes.
-  const expected =
-    role === "planner"
-      ? table.orchestrator?.routes.filter(
-          (spec) => spec === routeSpec(routes[0]),
-        )
-      : table[role]?.routes;
+  const routes = (table[role]?.routes ?? []).map(parseRoute);
   if (
-    !expected?.length ||
-    JSON.stringify(routes.map(routeSpec)) !== JSON.stringify(expected)
+    routes.length &&
+    (role === "plan" || role === "orchestrator") &&
+    (!rest.length || rest[0].startsWith("-"))
+  )
+    return { routes, tail: rest };
+  const [provider, model, thinking, ...tail] = rest;
+  if (
+    role === "plan" ||
+    routes.length !== 1 ||
+    routeSpec({ provider, model, thinking }) !== routeSpec(routes[0])
   )
     throw new Error(`Launch routes for ${role} differ from routes.json`);
   return { routes, tail };
@@ -208,7 +194,7 @@ export function launchArguments(
     if (
       !Object.hasOwn(requested, flag) &&
       !valueFlags.has(flag) &&
-      !(role === "side" && flag === sideQuestionFlag)
+      !(["side", "orchestrator"].includes(role) && flag === sideQuestionFlag)
     )
       throw new Error(`Unsupported managed Pi argument: ${flag}`);
     const value = equals < 0 ? tail[++i] : token.slice(equals + 1);
@@ -225,7 +211,7 @@ export function launchArguments(
       ) {
         if (!copyMessageRoles.has(role))
           throw new Error(
-            "pi-copy-message loads only in orchestrator, planner, and side sessions",
+            "pi-copy-message loads only in orchestrator, plan, and side sessions",
           );
         callerCopyMessage = true;
       }
@@ -239,6 +225,7 @@ export function launchArguments(
     model,
     thinking,
     nonce: randomUUID(),
+    ...(role === "plan" ? { routes } : {}),
   });
   args.push(
     "--provider",
@@ -252,6 +239,7 @@ export function launchArguments(
     // The launcher decides trust because a worker cannot answer Pi's trust prompt.
     trusted ? "--approve" : "--no-approve",
   );
+  if (role === "plan") args.push("--models", routes.map(routeSpec).join(","));
   // A side session is disposable: no saved session, skills, or prompt templates.
   if (role === "side")
     for (const flag of ["--no-session", "--no-skills", "--no-prompt-templates"])
@@ -278,18 +266,20 @@ function prepare(argv: string[]) {
     "../../skills/herdr-orchestration/references/workflow.md",
   );
   accessSync(join(directory, "enforcement.ts"), constants.R_OK);
-  if (!readFileSync(workflow, "utf8").trim())
+  if (launch.contract.role !== "plan" && !readFileSync(workflow, "utf8").trim())
     throw new Error("Mandatory Pi workflow is empty");
   const env: NodeJS.ProcessEnv = {
     ...launchEnvironment(launch.contract.provider),
     AX_PI_CONTRACT: JSON.stringify(launch.contract),
-    AX_PI_WORKFLOW_FILE: workflow,
+    ...(launch.contract.role !== "plan"
+      ? { AX_PI_WORKFLOW_FILE: workflow }
+      : {}),
   };
+  if (launch.question) env[sideQuestionVariable] = launch.question;
   if (launch.contract.role === "side") {
     // Without its config the package would search with the conversation model.
     accessSync(webSearchConfig, constants.R_OK);
     env.PI_WEB_SEARCH_CONFIG = webSearchConfig;
-    if (launch.question) env[sideQuestionVariable] = launch.question;
   }
   return { ...launch, env };
 }

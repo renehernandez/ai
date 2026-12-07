@@ -668,7 +668,7 @@ test("script: a timed-out add or space, or a lost space response, is an unknown 
   }
 });
 
-test("script: success opens one orchestrator space in the new worktree", async () => {
+test("script: success opens one planner space in the new worktree", async () => {
   const run = await cli(["ai"]);
   assert.equal(run.code, 0, run.err);
   const [, path, branch] =
@@ -726,7 +726,7 @@ const exit = (code: number, stdout = "", stderr = "") => ({
   killed: false,
 });
 
-test("command: only the orchestrator and its planner alias register /new-space", () => {
+test("command: only plan registers /new-space", () => {
   const dir = mkdtempSync(join(tmpdir(), "new-space-enforcement-"));
   const saved = {
     contract: process.env.AX_PI_CONTRACT,
@@ -739,10 +739,8 @@ test("command: only the orchestrator and its planner alias register /new-space",
     delete process.env.HC_TERMINAL_ID;
     for (const role of [
       "orchestrator",
-      "planner",
+      "plan",
       "implementer",
-      "author-default",
-      "author-deep",
       "review-correctness",
       "consult-primary",
       "side",
@@ -766,9 +764,7 @@ test("command: only the orchestrator and its planner alias register /new-space",
       });
       assert.deepEqual(
         commands,
-        role === "orchestrator" || role === "planner"
-          ? ["side", "new-space"]
-          : ["side"],
+        role === "plan" ? ["side", "new-space", "orchestrate"] : ["side"],
         role,
       );
     }
@@ -891,7 +887,7 @@ test("command: a throwing exec is reported and a second run while one is in flig
   };
   registerNewSpace(pi, "implementer");
   assert.equal(handlers.size, 0);
-  registerNewSpace(pi, "orchestrator");
+  registerNewSpace(pi, "plan");
   const handler = handlers.get("new-space");
   assert.ok(handler);
   const first = handler("ai", ctx);
@@ -912,7 +908,7 @@ test("command: a throwing exec is reported and a second run while one is in flig
 const SCRIPT = "skills/herdr-new-space/scripts/new-space.ts";
 const denial = (role: string, command: string, origin?: "agent" | "user") =>
   toolDenial(role, "bash", { command }, process.cwd(), origin);
-const shellRoles = ["orchestrator", "planner", "implementer"];
+const shellRoles = ["orchestrator", "plan", "implementer"];
 
 test("policy: agents may not execute the creating form of new-space.ts", () => {
   for (const command of [
@@ -965,11 +961,11 @@ test("policy: agents may not execute the creating form of new-space.ts", () => {
   );
 });
 
-test("policy: shell discipline takes precedence over new-space denial", () => {
+test("policy: compound commands still apply new-space denial", () => {
   for (const role of shellRoles)
     assert.match(
       denial(role, `node ${SCRIPT} ai; echo done`) ?? "",
-      /^Shell discipline /u,
+      /^New-space policy:/u,
       role,
     );
 });
@@ -1002,18 +998,9 @@ test("policy: listing, help, and commands that only name the file stay available
     'node "$S" ai',
   ])
     assert.equal(denial("implementer", command), undefined, command);
-  assert.match(
-    denial("orchestrator", `git add ${SCRIPT}`) ?? "",
-    /^Orchestrator policy: `git add`/u,
-  );
   for (const role of shellRoles)
     assert.equal(denial(role, `node ${SCRIPT} ai`, "user"), undefined, role);
-  for (const role of [
-    "review-correctness",
-    "author-default",
-    "consult-primary",
-    "side",
-  ])
+  for (const role of ["review-correctness", "consult-primary", "side"])
     assert.equal(
       denial(role, `node ${SCRIPT} ai`),
       `Tool bash is unavailable for fixed role ${role}`,

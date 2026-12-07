@@ -58,7 +58,6 @@ import {
 import {
   assignReviewLenses,
   effectiveOrders,
-  maxHostedBatches,
   reportsHead,
   requireCurrentReviewMode,
   requireOrchestration,
@@ -195,7 +194,7 @@ test("managed workflow requires implementation triage for hosted user feedback",
   const workflow = read("skills/herdr-orchestration/references/workflow.md");
   assert.match(
     workflow,
-    /\| `repair` \|.*`userFeedback`.*`hosted` after publication with settled hosted evidence and recorded implementation triage/,
+    /\| `repair` \|.*`userFeedback` needs settled hosted evidence and recorded implementation triage/,
   );
 });
 
@@ -205,7 +204,7 @@ test("managed workflow keeps phase-neutral feedback guidance outside the hosted 
     .split("\n\n")
     .find((paragraph) =>
       paragraph.startsWith(
-        "The orchestrator triages each hosted findings batch.",
+        "Triage hosted findings and run at most one hosted repair.",
       ),
     );
   assert.ok(hostedRepairs);
@@ -219,11 +218,11 @@ test("RED skill-rule-evals: Finish cannot read through a hosted probe claim or u
   const workflow = read("skills/herdr-orchestration/references/workflow.md");
   assert.match(
     workflow,
-    /carries `providerCooldown` or\s+`providerProbe`[^.]*no read\s+or write on that host/,
+    /`providerCooldown` or `providerProbe` is present, make no host call/,
   );
   assert.match(
     workflow,
-    /429 could not be recorded[\s\S]*?runs no `tick` before\s+the named resume time/,
+    /429 cannot\s+be recorded, report the resume time and make no host calls or `tick` before/,
   );
 });
 
@@ -233,16 +232,20 @@ test("GREEN skill-rule-evals: managed hosted errors stay visible and recovery re
     [],
   );
   const workflow = read("skills/herdr-orchestration/references/workflow.md");
-  assert.match(workflow, /transient read failure keeps the gate\s+`waiting`/);
-  assert.match(workflow, /report the first hosted probe error/);
   assert.match(
     workflow,
-    /surviving\s+probe group holds the claim past `expires`/,
+    /transient read\s+failure keeps the monitor `waiting`/,
   );
-  assert.match(workflow, /Cleanup refuses while a probe claim is live/);
+  assert.match(workflow, /report the first probe error/);
   assert.match(
     workflow,
-    /fresh result line with `tick`[^.]*\. Only when that\s+line carries neither field and no hosted gate is waiting, make one lightweight\s+MR read/,
+    /blocks `finish` unless an exact\s+waiver covers `hosted:awaiting-user` or `hosted:failed`/,
+  );
+  assert.match(workflow, /surviving probe group\s+holds its claim past expiry/);
+  assert.match(workflow, /during a live provider claim or host cooldown/);
+  assert.match(
+    workflow,
+    /fresh\s+`tick` shows neither claim nor cooldown and no hosted gate is waiting, make\s+one lightweight artifact read/,
   );
 });
 
@@ -280,7 +283,7 @@ const orchestratedState = (cwd: string) => ({
   cwd,
   transport: "herdr-core",
   reviewMode: "focused-v3",
-  orchestration: "planner-v2",
+  orchestration: "light-v1",
 });
 
 // A herdr-core transport that answers only `hc get --json t0` for the orchestrator terminal.
@@ -307,19 +310,9 @@ const cloudflareSkills = (
 
 // The normative Pi workflow contract names the five-reviewer roster and no longer claims the earlier rosters.
 function assertFiveReviewerContract(workflow: string) {
-  assert.doesNotMatch(
-    workflow,
-    /three fresh Sol|focused Sol roster|four fresh reviewer|architecture\s+\(code-simplifier|Thermonuclear review is quality-review depth/,
-  );
-  assert.match(
-    workflow,
-    /five fresh reviewer sessions on two model families\./,
-  );
-  assert.match(workflow, /Keep all five reports/);
-  assert.match(
-    workflow,
-    /earlier three-Sol roster\s+\(`sol-focused-v1`\) or four-reviewer roster \(`focused-v2`\) stay readable through `status`; `tick` and every dispatch\s+refuse them/,
-  );
+  assert.match(workflow, /five reviewers' distinct lens assignments/);
+  assert.match(workflow, /Preserve all reports/);
+  assert.match(workflow, /Do not start a second\s+review round/);
 }
 
 test("RED skill-rule-evals: an unmanaged visual skill has no evaluation coverage", () => {
@@ -372,7 +365,7 @@ function assertConflictAdoptionStopContract(workflow: string) {
 function assertFailedImplementerRecoveryContract(workflow: string) {
   assert.match(
     workflow.replace(/\s+/g, " "),
-    /A failed implementer is left alive so a person can request a corrected report and then run `tick` to obtain the exact `adopt` input/,
+    /a reviewer or consult planner degraded\. A failed implementer is left alive so a person can request a corrected report and then run `tick` to obtain the exact `adopt` input/,
     "Failed implementers must stay live for report correction and adoption",
   );
 }
@@ -480,7 +473,7 @@ test("GREEN skill-rule-evals: AX installs the Herdr projects sidebar, only its k
             argv: [
               "sh",
               "-c",
-              'exec node "$HOME/.agents/hooks/pi/launch.ts" orchestrator',
+              'exec node "$HOME/.agents/hooks/pi/launch.ts" plan',
             ],
           },
         },
@@ -495,7 +488,7 @@ test("GREEN skill-rule-evals: AX installs the Herdr projects sidebar, only its k
         value: [
           "sh",
           "-c",
-          'exec node "$HOME/.agents/hooks/pi/launch.ts" orchestrator',
+          'exec node "$HOME/.agents/hooks/pi/launch.ts" plan',
         ],
       },
     ],
@@ -622,40 +615,16 @@ test("GREEN skill-rule-evals: Pi reuses the managed handoff and review skills", 
   );
   for (const head of [verifiedReport.head, "a".repeat(64)])
     assert.equal(parseReport(reportWithHead(head)).head, head);
-  assert.match(
-    read("skills/herdr-orchestration/references/workflow.md"),
-    /orchestrator is the session the user talks to/,
-  );
-  assert.equal(maxHostedBatches, 3);
   const workflow = read("skills/herdr-orchestration/references/workflow.md");
+  assert.match(workflow, /one planning round and one implementation round/);
+  assert.match(workflow, /A zero `send` exit releases the worker/);
   assert.match(
     workflow,
-    /local rounds beyond three require an effective `roundLimit`/,
-  );
-  assert.match(workflow, /An open question,[^.]+is not cleared by an order/);
-  assert.match(
-    read("skills/herdr-orchestration/references/workflow.md"),
-    /## Review every head/,
+    /A writer reservation snapshots the branch, head, and dirty paths/,
   );
   assert.match(
-    read("skills/herdr-orchestration/references/workflow.md"),
-    /repair that\s+reports no new head stops at `awaiting-user`/,
-  );
-  assert.match(
-    read("skills/herdr-orchestration/SKILL.md"),
-    /accepted-proposal contract selects Execute[\s\S]*runner `handoff`/,
-  );
-  assert.match(
-    read("skills/herdr-orchestration/references/workflow.md"),
-    /A zero `send` exit releases the worker[\s\S]*\| `adopt` \|[\s\S]*\| `retry-launch` \|/,
-  );
-  assert.match(
-    read("skills/herdr-orchestration/SKILL.md"),
-    /`awaiting-user` gate names\s+\(`tick`, `adopt`, or `retry-launch`\)/,
-  );
-  assert.match(
-    read("skills/herdr-orchestration/references/workflow.md"),
-    /stays in flight until the reviewer timeout, when\s+the delivery evaluator decides/,
+    workflow,
+    /Handoff checks that the plan still matches the reviewed digest/i,
   );
 });
 
@@ -691,7 +660,9 @@ test("GREEN skill-rule-evals: the documented raw Nitro evidence command keeps it
   assert.deepEqual(runNitroGate(command, input), { status, stdout, stderr });
 });
 
-test("GREEN skill-rule-evals: the workflow contract and docs name only orchestrator templates AX generates", () => {
+test("GREEN skill-rule-evals: the workflow contract, docs and bootstrap name only planner templates AX generates", () => {
+  assert.match(read("bin/bootstrap"), /hc run ax-plan "task"/);
+  assert.doesNotMatch(read("bin/bootstrap"), /hc run ax-orchestrator\b/);
   for (const profile of Object.keys(axConfig.profiles)) {
     const generated = herdrTemplates(resolvePiRoutes(profile)).map(({ file }) =>
       file.replace(/\.md$/, ""),
@@ -699,8 +670,9 @@ test("GREEN skill-rule-evals: the workflow contract and docs name only orchestra
     for (const path of [
       "skills/herdr-orchestration/references/workflow.md",
       "docs/ax.md",
+      "bin/bootstrap",
     ])
-      for (const name of read(path).match(/ax-orchestrator[a-z0-9.-]*/g) ?? [])
+      for (const name of read(path).match(/ax-plan[a-z0-9.-]*/g) ?? [])
         assert.ok(
           generated.includes(name.replace(/\.$/, "")),
           `${path} names ${name}, which the ${profile} table does not generate`,
@@ -710,46 +682,31 @@ test("GREEN skill-rule-evals: the workflow contract and docs name only orchestra
 
 test("GREEN skill-rule-evals: consult planners advise without shell or edits, without gating and never change the plan themselves", () => {
   const contract = read("skills/herdr-orchestration/references/workflow.md");
-  assert.match(contract, /## Consult planners/);
   assert.match(
     contract,
-    /no shell, no\s+edits, and launch no workers; the generic agent-creation tool denial applies to\s+them/,
-  );
-  assert.doesNotMatch(contract, /Paseo MCP/);
-  assert.match(
-    contract,
-    /research-only use is an instruction, not an\s+enforced read-only boundary/,
+    /`consult-primary` and `consult-secondary` roles advise but do not write or\s+review/,
   );
   assert.match(
     contract,
-    /naming `tick` for an ambiguous planner and\s+`retry-launch` for an undelivered one/,
+    /Advice is not a gate for\s+review, handoff, or repair/,
   );
   assert.match(
     contract,
-    /reaches\s+the plan only through an author brief, and that revision still needs a fresh\s+planning round/,
+    /Consults have no shell and use MCP only for research/,
   );
-  assert.match(contract, /Consults are advisory and create no gates/);
-  assert.match(contract, /`finish` and `cleanup` refuse while one runs/);
   assert.match(contract, /`adopt` refuses planners/);
-  assert.match(contract, /AX_CONSULT_BEGIN[\s\S]*AX_CONSULT_END/);
   assert.match(contract, /\| `consult` \| `briefPath` and optional `planners`/);
 });
 
 test("GREEN skill-rule-evals: the side role is a person-started managed role outside the runner, read-only without MCP", () => {
   const contract = read("skills/herdr-orchestration/references/workflow.md");
-  const boundary = contract.slice(contract.indexOf("## Enforced boundary"));
   assert.match(
-    boundary,
-    /`side` is a managed role that a person's `\/side` command starts in a new tab of\s+the current Herdr space, outside the runner\./,
-  );
-  assert.match(boundary, /has no shell, edits, or MCP/);
-  assert.match(
-    boundary,
-    /`ax\.role=side`\s+and no `ax\.workflow` label, so the runner, its watcher, and `cleanup`\s+never\s+treat it as a worker, and the runner never launches it\./,
+    contract,
+    /`side` is a person-started read-only tab\s+outside the runner/,
   );
   assert.match(
-    boundary,
-    /MCP is available to nonreview roles other than `side`/,
+    contract,
+    /`ax\.role=side` label does not make it a workflow\s+worker and it has no shell, edits, or MCP/,
   );
 });
 
@@ -761,11 +718,11 @@ test("RED skill-rule-evals: consult planners take purpose names, so a model swap
     assert.doesNotMatch(text, /planner-astra|planner-fable|ax-planner-/);
   assert.match(
     contract,
-    /named by their place in the workflow so a model\s+swap only edits the route table/,
+    /Map a\s+model name to the planner whose route label shows it/,
   );
   assert.match(
     skill,
-    /write a consult brief and run\s+`consult`\. Map a model name to the planner whose route label shows it\./,
+    /write a consult brief and run `consult`\. Map a model\s+name to the planner whose route label shows it\./,
   );
   assert.match(docs, /`consult-primary`[\s\S]*`consult-secondary`/);
   assert.match(docs, /hc run ax-consult-primary "question"/);
@@ -776,32 +733,22 @@ test("RED skill-rule-evals: consult planners take purpose names, so a model swap
     );
 });
 
-test("RED skill-rule-evals: the orchestrator never writes the plan; a fresh default or deep author writes every plan and revision", () => {
+test("GREEN skill-rule-evals: the planner supplies the file, then handoff checks its reviewed digest", () => {
   const contract = read("skills/herdr-orchestration/references/workflow.md");
   const skill = read("skills/herdr-orchestration/SKILL.md");
-  const docs = read("docs/ax.md");
-  for (const text of [contract, skill, docs])
-    assert.doesNotMatch(
-      text,
-      /orchestrator revises the plan|orchestrator's own revision|your own revision|into its own plan revision/,
-    );
-  assert.match(skill, /You never write the plan\./);
-  assert.match(contract, /The orchestrator never writes the plan\./);
-  assert.match(docs, /The orchestrator never writes plans\./);
   assert.match(
-    contract.replace(/\s+/g, " "),
-    /`write` everywhere except private task files outside every Git work tree, including `\.agents\/plans`, which only plan authors write\./,
+    contract,
+    /New Herdr spaces and `ax-plan` templates start `plan`/,
   );
   assert.match(
-    contract.replace(/\s+/g, " "),
-    /never substitutes the other author/,
+    contract,
+    /Handoff checks that the plan still matches the reviewed digest/,
   );
+  assert.match(skill, /plan\s+path supplied by the user in `\/orchestrate`/);
   assert.match(
-    contract.replace(/\s+/g, " "),
-    /`handoff` refuses unless the clean planning round reviewed the latest authored plan and the file still matches its digest\./,
+    contract,
+    /Do not edit or commit\s+while an implementer or repair is in flight/,
   );
-  assert.match(contract, /\| `author` \| `briefPath`; optional `author`/);
-  assert.match(docs, /`author-default` by default, or\s+`author-deep`/);
 });
 
 function managedBridge() {
@@ -882,7 +829,7 @@ test("RED skill-rule-evals: orchestrator binding rejects a terminal that is not 
       requireOrchestration({
         version: 1,
         reviewMode: "focused-v3",
-        orchestration: "planner-v2",
+        orchestration: "light-v1",
       } as never),
     /written by the Paseo runner/u,
   );
@@ -893,7 +840,7 @@ test("RED skill-rule-evals: orchestrator binding rejects a terminal that is not 
           version: 1,
           transport: "herdr-core",
           reviewMode,
-          orchestration: "planner-v2",
+          orchestration: "light-v1",
         } as never),
       /cannot continue under the current five-reviewer roster/u,
       reviewMode,
@@ -905,7 +852,7 @@ test("RED skill-rule-evals: orchestrator binding rejects a terminal that is not 
         transport: "herdr-core",
         reviewMode: "focused-v3",
       } as never),
-    /predates planner orchestration/u,
+    /predates light-v1/u,
   );
   assert.throws(
     () =>
@@ -915,7 +862,7 @@ test("RED skill-rule-evals: orchestrator binding rejects a terminal that is not 
         reviewMode: "focused-v3",
         orchestration: "planner-v1",
       } as never),
-    /predates planner orchestration with head-keyed review/u,
+    /predates light-v1/u,
   );
   for (const head of [
     verifiedReport.head.slice(0, 7),
@@ -1176,12 +1123,8 @@ test("GREEN skill-rule-evals: the workflow reference states one absent-list rule
     "skills/herdr-orchestration/references/workflow.md",
   ).replace(/\s+/g, " ");
   for (const rule of [
-    "An absent list is recorded as `[]`, unless the same object also carries an undeclared key; then the report is malformed and the error names the absent key and the undeclared keys.",
-    "an absent `openQuestions` is recorded as `[]`, unless the report also carries an undeclared key; then it is malformed and the error names the absent key and the undeclared keys.",
-    "an absent list is recorded as `[]`, unless the advice also carries an undeclared key; then it is malformed and the error names the absent key and the undeclared keys.",
-    "`passed` requires empty findings, `finding` requires one or more findings, and `blocked` accepts `[]` or valid findings.",
-    "Absent `findings` on `passed` or `blocked` is recorded as `[]`, unless the outcome also carries an undeclared key, and a `blocked` outcome still keeps its unresolved gate.",
-    "An outcome that omits `findings` while the review root carries any key other than `fingerprint` and `outcomes` is malformed, and the error names the lens.",
+    "An omitted list is empty unless an undeclared key occurs in the same object.",
+    "`passed` has no findings, `finding` has at least one, and `blocked` may have none.",
   ])
     assert.ok(workflow.includes(rule), rule);
 });
@@ -1229,19 +1172,14 @@ test("GREEN skill-rule-evals: managed review fallback and waivers remain exact a
   const implementation = read("rules/investigation-and-implementation.md");
   const finish = read("skills/finish/SKILL.md");
 
-  assert.match(workflow, /degraded evidence, never passing reviews/i);
-  assert.match(workflow, /current\s+exact target/i);
+  assert.match(workflow, /Missing evidence is a note, not a pass or waiver/);
   assert.match(
     workflow,
-    /Refuses `dismiss` for hosted status and blocked-lens gates/,
+    /exact `target`, `requestedAction`, current `failedGates`/,
   );
   assert.match(
     workflow,
-    /An exact `finish` waiver\s+for `hosted:awaiting-user` clears the hosted input gate/,
-  );
-  assert.match(
-    workflow,
-    /A probe finding may not\s+use a hosted status gate id/,
+    /Reserve hosted status IDs\s+for the runner, not probe findings/,
   );
   assert.match(
     implementation,
@@ -1255,19 +1193,11 @@ test("GREEN skill-rule-evals: no-CI Nitro monitoring requires explicit policy ev
   const workflow = read("skills/herdr-orchestration/references/workflow.md");
   const nitro = read("rules/fullscript/nitro-review.md");
 
+  assert.match(workflow, /`--ci-policy`/);
   assert.match(
     workflow,
-    /`--ci-policy`\s*\(`required`, `not-required`, or `none`\)/,
+    /CI `none` means GitLab with required Nitro and verified absence of CI/,
   );
-  assert.match(
-    workflow,
-    /reviewer kind \(`none` when no reviewer is required\)/,
-  );
-  assert.match(
-    workflow,
-    /Record `ci: none` only through `policy` with evidence; never infer it/,
-  );
-  assert.match(workflow, /CI `none` is only for GitLab with required Nitro/);
   assert.match(
     nitro,
     /With `ci: none`, hosted closure is\s+exact-head Nitro on the latest source head/,
@@ -1275,29 +1205,18 @@ test("GREEN skill-rule-evals: no-CI Nitro monitoring requires explicit policy ev
   assert.match(nitro, /If the project gains CI, return\s+to `ci: required`/);
 });
 
-test("RED skill-rule-evals: a degraded reviewer stops for the user after one automatic retry instead of an inline fallback assessment", () => {
+test("GREEN skill-rule-evals: a degraded reviewer gets one retry and then a note, never a pass", () => {
   const skill = read("skills/herdr-orchestration/SKILL.md");
   const workflow = read("skills/herdr-orchestration/references/workflow.md");
-
-  assert.match(skill, /never assess a missing review lens yourself/);
+  assert.match(
+    skill,
+    /automatic retry, report missing lens evidence as a note,\s+not a pass/,
+  );
+  assert.match(workflow, /Each reviewer has one automatic retry in total/);
   assert.match(
     workflow,
-    /Each reviewer has one automatic retry in total,\s+whatever the cause/,
+    /missing lenses appear in `notes` and triage can proceed/,
   );
-  assert.match(
-    workflow,
-    /The user then chooses a `retry-launch` with\s+an `authorizationSource`, or an exact `waiver`/,
-  );
-  assert.match(workflow, /`triage`\s+refuses fallback assessments/);
-  assert.match(
-    workflow,
-    /evidence waiver scoped to another action\s+covers only that action/,
-  );
-  for (const surface of [skill, workflow])
-    assert.doesNotMatch(
-      surface,
-      /record(?:s)? (?:a complete\s+)?(?:the\s+)?inline fallback assessment|assess every missing assigned lens inline/i,
-    );
 });
 
 test("RED skill-rule-evals: missing CI does not introduce an ungoverned waiver skill", () => {
@@ -1306,7 +1225,7 @@ test("RED skill-rule-evals: missing CI does not introduce an ungoverned waiver s
   ]);
   assert.match(
     read("skills/herdr-orchestration/references/workflow.md"),
-    /empty required-check response remains\s+failed evidence/,
+    /empty\s+required-check response remains failed evidence/,
   );
   assert.match(
     read("skills/finish/scripts/github-feedback.ts"),
@@ -1367,22 +1286,14 @@ test("GREEN skill-rule-evals: both profiles install the startup rule that names 
   assert.match(startup, /herdr-app do space\.rename/);
   // Managed workers carry no herdr.* label (workflow.ts runArgs); their `parent` keeps them from renaming the space.
   assert.match(startup, /has a `parent`, it is a sub-agent or worker/);
-  // Within managed Pi only the orchestrator renames; unmanaged top-level sessions keep the manual step.
+  assert.match(startup, /automatically for the `plan` role only/);
   assert.match(
     startup,
-    /automatically for the `orchestrator` role only[\s\S]*No\s+managed role, the orchestrator included, runs the rename itself/,
+    /after the first substantive prompt and then every 5 user prompts/,
   );
-  assert.match(startup, /\*\*Unmanaged top-level sessions\*\* \(plain Pi in a/);
-  const boundary = read(
-    "skills/herdr-orchestration/references/workflow.md",
-  ).replace(/\s+/g, " ");
   assert.match(
-    boundary,
-    /Every managed role, the orchestrator included, stays denied `herdr-app do space\.rename` and every other `herdr-app do` form\./,
-  );
-  assert.doesNotMatch(
-    boundary,
-    /for the `orchestrator` role only, `do space\.rename`/,
+    startup,
+    /Other\s+managed roles leave the space name to the planner's adapter/,
   );
   const stagedConfig = JSON.parse(read("ax.config.json")) as typeof axConfig;
   for (const profile of ["personal", "work"] as const) {
@@ -2156,44 +2067,25 @@ test("skill-rule-evals: continuation instructions preserve evidence and phase au
     contract,
     /scope selects what is reset,\s+not which phase may run next/,
   );
-  const ordered = [
-    /Blocking work.*`tick`/,
-    /Implementer delivery[\s\S]*?`retry-launch`/,
-    /Unconsumed work[\s\S]*?`repair`[\s\S]*?`adopt`[\s\S]*?`tick`[\s\S]*?not republished/,
-    /Completed handoff[\s\S]*?new accepted plan/,
-  ];
-  let after = contract.slice(contract.indexOf("Every `awaiting-user` result"));
-  for (const pattern of ordered) {
-    const match = after.match(pattern);
-    assert.ok(
-      match?.index !== undefined,
-      `Missing ordered continuation refusal: ${pattern}`,
-    );
-    after = after.slice(match.index + match[0].length);
-  }
   assert.match(
-    contract.replace(/\s+/g, " "),
-    /Under the state lock, the runner checks earlier attempts before recommending `adopt` and reads receipt after observing terminal end or absence\./,
-  );
-  assert.match(
-    contract.replace(/\s+/g, " "),
-    /Late receipt by an undelivered attempt needs `tick` even without a report\. An ended, adjudicated report does not block\. `adoptable`.*?`unobservable`.*?`none`/,
-  );
-  assert.match(
-    contract.replace(/\s+/g, " "),
-    /Before discarding a repair slot, the runner checks unresolved earlier attempts even after the replacement report is consumed\. It also checks that adjudicated attempts have ended or are confirmed absent; a quiet live attempt blocks reset\./,
-  );
-  assert.match(
-    contract.replace(/\s+/g, " "),
-    /confirmed absent by `hc get` returning structured `not_found`\. Absent terminals do not count toward adoption, even if their session logs remain\./,
-  );
-  assert.match(
-    contract.replace(/\s+/g, " "),
-    /Republication must use the same Ready artifact and the reconciled target-base SHA, if one was recorded/,
+    contract,
+    /Resolve live writer activity, ambiguous delivery, and unconsumed repair\s+reports first, in that order/,
   );
   assert.match(
     contract,
-    /latest implementation head[\s\S]*?carried head[\s\S]*?handoff report\s+head[\s\S]*?planning fingerprint/,
+    /checks earlier attempts even if a replacement\s+has reported/,
+  );
+  assert.match(
+    contract,
+    /unrepublished hosted repair must be recorded through `publication` first/,
+  );
+  assert.match(
+    contract,
+    /Republication must use the same Ready artifact and the reconciled target-base\s+SHA/,
+  );
+  assert.match(
+    contract,
+    /carried head, then the handoff report head, then the planning fingerprint/,
   );
 });
 
@@ -2218,36 +2110,29 @@ test("GREEN skill-rule-evals: session handoff, worker handoff, and orchestration
   assert.match(worker, /reports in the required\s+shape, and stops/);
   assert.match(worker, /^## Immutable Publication Packet$/m);
   assert.match(orchestration, /not another mode/);
-  assert.match(orchestration, /with `worker-handoff`/);
+  assert.match(orchestration, /with\s+`worker-handoff`/);
   // Inherited environment never proves managed status; a dirty herdr-core holder can carry another session's contract.
   assert.match(
     orchestration,
-    /managed\s+orchestrator only when that contract is in its system prompt, never because of\s+environment variables such as `AX_PI_CONTRACT`/,
+    /identify an active managed session; environment variables alone do not/,
   );
   assert.match(
     orchestration,
-    /grants no merge, deployment, or cleanup\s+authority/,
+    /grants no merge,\s+deployment, or cleanup authority/,
   );
-  assert.match(orchestration, /`cleanup` action, never\s+shell deletion/);
+  assert.match(orchestration, /use\s+`cleanup`, never shell deletion/);
+  assert.match(workflow, /Cleanup needs separate user\s+authority/);
+  assert.match(workflow, /excludes the\s+caller's terminal/);
   assert.match(
     workflow,
-    /`cleanup` action is the mechanism for authorized cleanup, not its\s+authority/,
+    /`git worktree remove` only for a clean linked worktree at the expected head/,
   );
+  assert.match(workflow, /from removal counts as success/);
   assert.match(
     workflow,
-    /The\s+caller's own `HC_TERMINAL_ID` is always excluded, even when it carries the\s+workflow label\. Once cleanup starts, every action except `status` refuses/,
+    /validates scratch and reserves the\s+cleanup before stopping the watcher/,
   );
-  assert.match(
-    workflow,
-    /plain `git worktree remove` only when it\s+is clean at `head`, no live terminal other than the caller works inside it,\s+and the caller's own cwd is outside it/,
-  );
-  assert.match(workflow, /reports\s+`not_found` counts as success/);
-  // The reservation is saved before the first removal, so a failure part-way leaves a refusing state with its receipt.
-  assert.match(
-    workflow,
-    /validates the scratch folder, and saves the cleanup reservation in state\. It\s+then stops the watcher/,
-  );
-  assert.match(workflow, /the surviving state keeps that receipt/);
+  assert.match(workflow, /surviving state\s+keeps the receipt/);
   // A refused cleanup mutates nothing: the watcher and wake request go only after the reservation.
   const cleanupSource = read(
     "skills/herdr-orchestration/scripts/workflow-cleanup.ts",
@@ -2281,7 +2166,7 @@ test("GREEN skill-rule-evals: session handoff, worker handoff, and orchestration
     assert.doesNotMatch(read(path), /"(?:PASEO|PI_SESSION)_"/);
   assert.doesNotMatch(workflow, /PASEO_AGENT_ID|workspace archive/);
   assert.doesNotMatch(workflow, /must therefore live outside the workflow/);
-  assert.match(workflow, /with `worker-handoff`/);
+  assert.match(workflow, /with\s+`worker-handoff`/);
   assert.match(workflow, /Only the user's statements in this session create/);
 });
 

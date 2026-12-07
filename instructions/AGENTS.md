@@ -220,6 +220,13 @@ scoped terminal actions.
   hosted follow-through, not merge. Merge, deployment, and cleanup require a
   separately scoped accepted proposal or activated policy.
 
+## Managed Pi delivery
+
+New Herdr spaces start `plan`. `/orchestrate` opens the light workflow on a
+chosen plan: one review per phase, one local repair, and Ready publication.
+The active managed contract overrides generic draft and re-review defaults.
+The AI repository ships one coherent final MR; its size targets are advisory.
+
 ## Provider policy
 
 - Resolve provider behavior from direct user instruction, project policy, the

@@ -42,9 +42,9 @@ export function sideSlug(question: string): string {
     .replace(/^-+|-+$/gu, "");
 }
 
-function tabName(question: string, used: Map<string, number>) {
+function tabName(question: string, used: Map<string, number>, role: string) {
   const slug = sideSlug(question);
-  const base = slug ? `side: ${slug}` : "side";
+  const base = slug ? `${role}: ${slug}` : role;
   const count = (used.get(base) ?? 0) + 1;
   return { base, count, name: count === 1 ? base : `${base} ${count}` };
 }
@@ -81,12 +81,14 @@ type SideRequest = {
   exec: Exec;
   used: Map<string, number>;
   hooks?: string;
+  role?: "side" | "orchestrator";
 };
 
 export async function openSide(
   request: SideRequest,
 ): Promise<{ level: Level; message: string }> {
-  const { cwd, exec, used, hooks = directory } = request;
+  const { cwd, exec, used, hooks = directory, role = "side" } = request;
+  const command = role === "side" ? "/side" : "/orchestrate";
   const terminal = request.terminal?.trim();
   const space = terminal
     ? (await herdrTerminal(exec, terminal))?.space
@@ -94,23 +96,21 @@ export async function openSide(
   if (!space)
     return {
       level: "error",
-      message:
-        "/side needs a Herdr desktop terminal: no HC_TERMINAL_ID or herdr.space label",
+      message: `${command} needs a Herdr desktop terminal: no HC_TERMINAL_ID or herdr.space label`,
     };
   let spec: string | undefined;
   try {
-    spec = readRoutes(join(hooks, "routes.json")).side?.routes[0];
+    spec = readRoutes(join(hooks, "routes.json"))[role]?.routes[0];
   } catch (error) {
     return {
       level: "error",
-      message: `/side cannot read the installed routes.json: ${firstLine((error as Error).message) ?? "unknown error"}; run \`ax sync\``,
+      message: `${command} cannot read the installed routes.json: ${firstLine((error as Error).message) ?? "unknown error"}; run \`ax sync\``,
     };
   }
   if (!spec)
     return {
       level: "error",
-      message:
-        "/side found no side route in the installed routes.json; run `ax sync`",
+      message: `${command} found no ${role} route in the installed routes.json; run \`ax sync\``,
     };
   const { provider, model, thinking } = parseRoute(spec);
   const question = request.question.trim();
@@ -118,13 +118,13 @@ export async function openSide(
   const argv = [
     "node",
     join(hooks, "launch.ts"),
-    "side",
+    role,
     provider,
     model,
     thinking,
     ...(question ? ["--side-question", encodeSideQuestion(question)] : []),
   ];
-  const { base, count, name } = tabName(question, used);
+  const { base, count, name } = tabName(question, used, role);
   const result = await exec("herdr-app", [
     "do",
     "tab.new",
@@ -133,7 +133,7 @@ export async function openSide(
   if (result.code !== 0)
     return {
       level: "error",
-      message: `/side: ${firstErrorLine(result.stdout, result.stderr)}`,
+      message: `${command}: ${firstErrorLine(result.stdout, result.stderr)}`,
     };
   used.set(base, count);
   // Herdr has created the tab; the launcher inside it may still fail and reports there.
@@ -161,6 +161,42 @@ export function registerSide(pi: SidePi, role?: string): void {
         ctx.ui.notify(message, level);
       } catch (error) {
         ctx.ui.notify(`/side: ${(error as Error).message}`, "error");
+      }
+    },
+  });
+}
+
+export function registerOrchestrate(
+  pi: SidePi,
+  role: string,
+  hooks = directory,
+): void {
+  if (role !== "plan") return;
+  const used = new Map<string, number>();
+  pi.registerCommand("orchestrate", {
+    description: "Open an orchestrator tab for a plan",
+    handler: async (args, ctx) => {
+      const [path, orders] = args.trim().split(/\s+([\s\S]+)/u, 2);
+      if (!/^\.agents\/plans\/[\w.-]+\.md$/u.test(path)) {
+        ctx.ui.notify(
+          "Usage: /orchestrate .agents/plans/<slug>.md [standing orders]",
+          "warning",
+        );
+        return;
+      }
+      try {
+        const { message, level } = await openSide({
+          role: "orchestrator",
+          hooks,
+          question: `Plan: ${path}${orders ? `\nStanding orders: ${orders}` : ""}`,
+          cwd: ctx.cwd,
+          terminal: process.env.HC_TERMINAL_ID,
+          exec: (command, argv) => pi.exec(command, argv, { timeout: 30_000 }),
+          used,
+        });
+        ctx.ui.notify(message, level);
+      } catch (error) {
+        ctx.ui.notify(`/orchestrate: ${(error as Error).message}`, "error");
       }
     },
   });
