@@ -187,11 +187,11 @@ and any pending hosted gate
 without blocking, records each completion once, and never dispatches. After a
 worker outcome is saved, the winning recorder makes one best-effort `hc kill`
 for a verified terminal observed quiet or errored if the worker completed,
-a reviewer or consult planner degraded, . A failed
-implementer is left alive so a person can request a corrected report and then
-run `tick` to obtain the exact `adopt` input. The same routing applies to a
-still-ambiguous implementer with a verified report. Tick records or clears the
-adoptable evidence only on change; a transient read failure keeps it. A failed
+a reviewer or consult planner degraded. A failed implementer is left alive so a
+person can request a corrected report and then run `tick` to obtain the exact
+`adopt` input. The same routing applies to a still-ambiguous implementer with a
+verified report. Tick records or clears the adoptable evidence only on change;
+a transient read failure keeps it. A failed
 slot does not keep the watcher running, so request a later tick after the
 correction. The terminal row and session JSONL are retained. A failed stop
 does not change the outcome or get retried by later ticks. The runner also

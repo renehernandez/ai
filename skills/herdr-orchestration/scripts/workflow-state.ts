@@ -887,6 +887,16 @@ function workflowStep(state: Workflow, now: number): Step {
     ? { ...step, consulting: running }
     : step;
 }
+function repairNeedingRepublication(repair?: Repair, publication?: Receipt) {
+  if (
+    repair?.status === "complete" &&
+    publication &&
+    (repair.head !== publication.head ||
+      (repair.targetBase && repair.targetBase !== publication.targetBase))
+  )
+    return repair;
+}
+
 function phaseStep(state: Workflow): Step {
   const delivery = deliveryStep(state);
   if (delivery) return delivery;
@@ -941,12 +951,13 @@ function phaseStep(state: Workflow): Step {
   };
   if (!state.rounds.planning)
     return changed("review", "Dispatch the planning review round");
-  const planning = reviewed("planning", "handoff");
-  if (planning) return planning;
   if (!state.handoff)
-    return changed(
-      "handoff",
-      "After user acceptance, pass the planning resolutions in the handoff brief",
+    return (
+      reviewed("planning", "handoff") ??
+      changed(
+        "handoff",
+        "After user acceptance, pass the planning resolutions in the handoff brief",
+      )
     );
   if (state.handoff.status === "failed")
     return (
@@ -975,12 +986,7 @@ function phaseStep(state: Workflow): Step {
     return awaiting(gates.questions("hosted"));
   const hosted = !state.hostedRepairUsed && repair("hosted", "finish");
   if (hosted) return hosted;
-  if (
-    state.repairs.hosted?.status === "complete" &&
-    (state.repairs.hosted.head !== state.publication.head ||
-      (state.repairs.hosted.targetBase &&
-        state.repairs.hosted.targetBase !== state.publication.targetBase))
-  )
+  if (repairNeedingRepublication(state.repairs.hosted, state.publication))
     return changed(
       "publication",
       "Push the hosted repair if its head changed and record republication to re-arm hosted gates",
@@ -1560,20 +1566,15 @@ async function requireContinuationSafe(
         `Cannot verify ${name} attempts; run \`tick\`: ${outcome.reason}`,
       );
   }
-  const hosted = state.repairs.hosted;
-  if (
-    hosted?.status === "complete" &&
-    hosted.head &&
-    hosted.head !== state.publication?.head
-  ) {
+  if (repairNeedingRepublication(state.repairs.hosted, state.publication)) {
     const step = nextStep(state);
     if (step.result === "changed")
       throw new Error(
-        `Hosted repair head ${hosted.head} is not republished; run \`${step.next.action}\`: ${step.next.detail}`,
+        `Hosted repair is not republished; run \`${step.next.action}\`: ${step.next.detail}`,
       );
     requireThat(
       implementation,
-      `Hosted repair head ${hosted.head} is not republished; use an implementation-scoped \`continuation\``,
+      "Hosted repair is not republished; use an implementation-scoped `continuation`",
     );
   }
   requireThat(
@@ -1873,11 +1874,8 @@ export async function transition(
       verdict(state, "implementation", "publication");
       if (republication)
         requireThat(
-          state.repairs.hosted?.status === "complete" &&
-            !state.hostedRepairUsed &&
-            (state.repairs.hosted.head !== state.publication?.head ||
-              (state.repairs.hosted.targetBase === input.targetBase &&
-                input.targetBase !== state.publication?.targetBase)),
+          !state.hostedRepairUsed &&
+            repairNeedingRepublication(state.repairs.hosted, state.publication),
           "Republication requires a completed hosted repair and a changed head or target base",
         );
       requireThat(
@@ -1890,13 +1888,12 @@ export async function transition(
         ? undefined
         : archivedPublication(state);
       const previousPublication = state.publication ?? archived?.publication;
-      const archivedRepair = archived?.repairs.hosted;
       const reconciledBase =
         state.repairs.hosted?.targetBase ??
-        (archivedRepair?.status === "complete" &&
-        archivedRepair.head !== archived?.publication?.head
-          ? archivedRepair.targetBase
-          : undefined);
+        repairNeedingRepublication(
+          archived?.repairs.hosted,
+          archived?.publication,
+        )?.targetBase;
       requireThat(
         !reconciledBase || input.targetBase === reconciledBase,
         "Republication target base differs from the reconciled base",

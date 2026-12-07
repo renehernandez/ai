@@ -3104,6 +3104,11 @@ test("planning triage carries kept fixes and conversation answers to handoff wit
     );
     assert.equal((await f.read()).handoff?.status, "running");
     assert.equal(runs(f), 6);
+    const completed = await f.step();
+    assert.equal((await f.read()).handoff?.status, "complete");
+    assert.equal(actionOf(completed), "review");
+    assert.equal(completed.result, "changed");
+    assert.match(completed.next.detail, /implementation review/);
   }
 });
 
@@ -5111,6 +5116,55 @@ async function feedbackFixture() {
   await f.step();
   return f;
 }
+test("base-only reconciliation requires republication before hosted continuation", async () => {
+  const f = await hostedGateFixture("completed");
+  const movedBase = hex(8);
+  await dispatchRepair(
+    f.path,
+    { ...repairInput(f, "hosted"), targetBase: movedBase },
+    f.transport,
+  );
+  await f.step();
+  await finishRepair(f, "hosted", heads.first);
+  assert.equal(await nextAction(f), "publication");
+  await refuseContinuation(
+    f,
+    await continuationInput(f, "hosted"),
+    /not republished; run `publication`/,
+  );
+  await fixtureTransition(f.path, "publication", {
+    ...hostedReceipt,
+    targetBase: movedBase,
+  });
+  assert.equal((await f.read()).publication?.targetBase, movedBase);
+});
+
+test("republication preserves a base-only repair archived by an implementation continuation", async () => {
+  const f = await hostedGateFixture("completed");
+  await continuation(f.path, await continuationInput(f, "implementation"));
+  const movedBase = hex(8);
+  await locked(f.path, (state) => {
+    // Reproduce an archive written when continuation compared only heads.
+    const archived = state.history?.at(-1);
+    if (!archived?.publication) throw new Error("Missing archived publication");
+    archived.repairs.hosted = {
+      status: "complete",
+      head: heads.first,
+      targetBase: movedBase,
+    };
+  });
+  await f.review("implementation");
+  await assert.rejects(
+    fixtureTransition(f.path, "publication", hostedReceipt),
+    /differs from the reconciled base/,
+  );
+  await fixtureTransition(f.path, "publication", {
+    ...hostedReceipt,
+    targetBase: movedBase,
+  });
+  assert.equal((await f.read()).publication?.targetBase, movedBase);
+});
+
 async function refuseFeedback(
   f: Flow,
   input: ReturnType<typeof repairInput> & {

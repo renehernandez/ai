@@ -361,7 +361,7 @@ function assertConflictAdoptionStopContract(workflow: string) {
 function assertFailedImplementerRecoveryContract(workflow: string) {
   assert.match(
     workflow.replace(/\s+/g, " "),
-    /A failed implementer is left alive so a person can request a corrected report and then run `tick` to obtain the exact `adopt` input/,
+    /a reviewer or consult planner degraded\. A failed implementer is left alive so a person can request a corrected report and then run `tick` to obtain the exact `adopt` input/,
     "Failed implementers must stay live for report correction and adoption",
   );
 }
@@ -656,7 +656,9 @@ test("GREEN skill-rule-evals: the documented raw Nitro evidence command keeps it
   assert.deepEqual(runNitroGate(command, input), { status, stdout, stderr });
 });
 
-test("GREEN skill-rule-evals: the workflow contract and docs name only planner templates AX generates", () => {
+test("GREEN skill-rule-evals: the workflow contract, docs and bootstrap name only planner templates AX generates", () => {
+  assert.match(read("bin/bootstrap"), /hc run ax-plan "task"/);
+  assert.doesNotMatch(read("bin/bootstrap"), /hc run ax-orchestrator\b/);
   for (const profile of Object.keys(axConfig.profiles)) {
     const generated = herdrTemplates(resolvePiRoutes(profile)).map(({ file }) =>
       file.replace(/\.md$/, ""),
@@ -664,6 +666,7 @@ test("GREEN skill-rule-evals: the workflow contract and docs name only planner t
     for (const path of [
       "skills/herdr-orchestration/references/workflow.md",
       "docs/ax.md",
+      "bin/bootstrap",
     ])
       for (const name of read(path).match(/ax-plan[a-z0-9.-]*/g) ?? [])
         assert.ok(
