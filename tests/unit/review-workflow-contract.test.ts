@@ -717,7 +717,7 @@ test("RED removal-only-evidence: exported lens catalog cannot replace completed 
   );
 });
 
-test("GREEN removal-only-evidence: exported catalog retains complete implementation coverage", () => {
+test("GREEN removal-only-evidence: exported lenses retain complete coverage and point to the shared scope rule", () => {
   const catalog = JSON.parse(
     execFileSync(
       process.execPath,
@@ -725,10 +725,36 @@ test("GREEN removal-only-evidence: exported catalog retains complete implementat
       { encoding: "utf8" },
     ),
   );
+  const rule = "rules/git-and-review.md#keep-review-focused-on-the-change";
   const checkpoint = passingCheckpoint();
-  assert.deepEqual(
-    catalog.implementation.map((lens: { id: string }) => lens.id),
-    checkpoint.reviewResults.map((result) => result.reviewType),
+  for (const [phase, expected] of [
+    ["planning", requiredReviewTypesFor("planning")],
+    [
+      "implementation",
+      checkpoint.reviewResults.map((result) => result.reviewType),
+    ],
+  ] as const) {
+    const lenses = catalog[phase] as {
+      id: string;
+      evidenceQuestions: string[];
+    }[];
+    assert.deepEqual(
+      lenses.map((lens) => lens.id),
+      expected,
+    );
+    for (const lens of lenses) {
+      assert.ok(
+        lens.evidenceQuestions.some((question) =>
+          question.includes(`~/.agents/${rule}`),
+        ),
+        `${phase}:${lens.id} must point to the active AX rule ${rule}`,
+      );
+    }
+  }
+  assert.ok(read("skills/review/SKILL.md").includes(`](../../${rule})`));
+  assert.match(
+    read("rules/git-and-review.md"),
+    /^### Keep review focused on the change$/m,
   );
   assert.doesNotThrow(() =>
     validateTechnicalReadinessCheckpoint(checkpoint, {

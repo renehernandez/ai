@@ -17,6 +17,8 @@ Shared lifecycle authority and delivery budgets remain canonical in
 
 ## Coverage
 
+Apply [Keep review focused on the change](../../rules/git-and-review.md#keep-review-focused-on-the-change).
+
 Under Standard delivery, run one discovery pass for every planning or
 completed-code target. Resolve required types through `scripts/review-contract.ts`
 and record one current `passed`, `finding`, or `blocked` result per type and

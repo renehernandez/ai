@@ -503,6 +503,12 @@ test("GREEN skill-rule-evals: Pi reuses the managed handoff and review skills", 
   assert.ok(managedSkills.includes("herdr-orchestration"));
   assert.ok(managedSkills.includes("worker-handoff"));
   assert.ok(managedSkills.includes("review"));
+  for (const profile of ["personal", "work"] as const) {
+    assert.ok(
+      axConfig.profiles[profile].paths.includes("rules/git-and-review.md"),
+      `${profile} must ship the active rule referenced by Review lenses`,
+    );
+  }
   assert.ok(managedSkills.includes("finish"));
   assert.match(
     read("rules/git-and-review.md"),

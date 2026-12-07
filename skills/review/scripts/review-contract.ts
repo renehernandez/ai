@@ -63,12 +63,16 @@ export type ReviewerContract = {
   output: "passed | finding | blocked with source evidence";
 };
 
+const reviewScopePointer =
+  "Read and apply `~/.agents/rules/git-and-review.md#keep-review-focused-on-the-change` from the active AX instructions, not the repository under review.";
+
 export const reviewerCatalog: Readonly<Record<ReviewerId, ReviewerContract>> = {
   "implementation-readiness": {
     objective:
       "Determine whether the artifact can be implemented without unresolved material decisions.",
     targets: ["planning"],
     evidenceQuestions: [
+      reviewScopePointer,
       "Are scope, behavior, acceptance, ownership, delivery shape, and end-to-end proof concrete without prescribing repository mechanics?",
       "Does the primary artifact contain an evidence-backed reuse and deviation contract for the affected repository owners?",
     ],
@@ -85,6 +89,7 @@ export const reviewerCatalog: Readonly<Record<ReviewerId, ReviewerContract>> = {
       "Find missing failure modes, rollback needs, edge cases, and unsafe assumptions.",
     targets: ["planning"],
     evidenceQuestions: [
+      reviewScopePointer,
       "Are material success, failure, recovery, compatibility, and operational risks addressed without expanding into an exhaustive implementation matrix?",
     ],
     passedWhen: "Material risks have an owner, control, and verification path.",
@@ -99,6 +104,7 @@ export const reviewerCatalog: Readonly<Record<ReviewerId, ReviewerContract>> = {
       "Identify existing ownership boundaries that should absorb the change.",
     targets: ["planning"],
     evidenceQuestions: [
+      reviewScopePointer,
       "Does the plan duplicate an existing helper, abstraction, rule, or source of truth?",
     ],
     passedWhen:
@@ -114,6 +120,7 @@ export const reviewerCatalog: Readonly<Record<ReviewerId, ReviewerContract>> = {
       "Verify that delivery units are cohesive, independently reviewable, and safely ordered.",
     targets: ["planning"],
     evidenceQuestions: [
+      reviewScopePointer,
       "Does each final unit own one local outcome and proof, rollback, reviewer, and safe intermediate state, with stack objective proof by unit 3?",
       "Are any preceding groundwork units independently valuable, directly consumed by a named successor, and smaller or safer than a forced root vertical slice?",
       "Do proposal units, top-level task headings, tracker units, and intended PR/MR topology agree?",
@@ -131,6 +138,7 @@ export const reviewerCatalog: Readonly<Record<ReviewerId, ReviewerContract>> = {
       "Find contract- or behavior-preserving simplifications that remove unnecessary scope, machinery, branches, wrappers, nesting, duplication, or concepts.",
     targets: ["planning", "poc", "final_implementation"],
     evidenceQuestions: [
+      reviewScopePointer,
       "For planning artifacts, can existing owners or a smaller coherent delivery shape achieve the same accepted outcome without duplicated contracts or setup-only machinery?",
       "Can the exact diff express the same behavior with fewer concepts or a clearer project-native flow?",
       "Can separately passed or stored values derive from canonical inputs, or can overlapping types and terms collapse into one concept vocabulary?",
@@ -150,6 +158,7 @@ export const reviewerCatalog: Readonly<Record<ReviewerId, ReviewerContract>> = {
       "Run strict structural review against the exact diff to challenge architecture, ownership, abstraction quality, boundaries, maintainability, and reuse.",
     targets: ["poc", "final_implementation"],
     evidenceQuestions: [
+      reviewScopePointer,
       "Does the diff extend canonical owners instead of adding a parallel implementation or scattered special cases?",
       "Do abstractions, type boundaries, state transitions, and module ownership remain coherent?",
     ],
@@ -166,6 +175,7 @@ export const reviewerCatalog: Readonly<Record<ReviewerId, ReviewerContract>> = {
       "Find AI-shaped clutter and local-convention drift without broadening into architectural refactoring.",
     targets: ["poc", "final_implementation"],
     evidenceQuestions: [
+      reviewScopePointer,
       "Did the diff add unnecessary comments, defensive checks, casts, generic helpers, verbose naming, or unrelated formatting churn?",
       "Does neighboring code establish a simpler local convention for the same concern?",
     ],
@@ -182,6 +192,7 @@ export const reviewerCatalog: Readonly<Record<ReviewerId, ReviewerContract>> = {
       "Find introduced correctness, regression, verification, security, performance, usability, and documentation-impact defects.",
     targets: ["poc", "final_implementation"],
     evidenceQuestions: [
+      reviewScopePointer,
       "Does the exact diff implement the accepted success and failure behavior for every material caller and integration?",
       "Does risk-proportionate proof exercise the real changed decision boundaries?",
     ],
@@ -198,6 +209,7 @@ export const reviewerCatalog: Readonly<Record<ReviewerId, ReviewerContract>> = {
       "Adversarially validate intent, simpler alternatives, repository precedent, and real-system-path claims end to end.",
     targets: ["poc", "final_implementation"],
     evidenceQuestions: [
+      reviewScopePointer,
       "Should this implementation exist in its current shape, or does a smaller existing path solve the accepted goal?",
       "Do the exact diff and unchanged system path prove the claimed behavior and architecture fit?",
     ],

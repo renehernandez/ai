@@ -41,6 +41,10 @@ test("GREEN authority: managed Pi workflow keeps Ready publication separate from
   assert.match(workflow, /Merge requires separate\s+user authority/);
   assert.match(workflow, /three hosted repair\s+batches/);
   assert.match(
+    read("rules/git-and-review.md"),
+    /Missing, failed, or stale required evidence\s+does not pass\./,
+  );
+  assert.match(
     read("skills/execute/SKILL.md"),
     /managed Pi orchestrators delegate them via runner `handoff`/,
   );
