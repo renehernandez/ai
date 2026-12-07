@@ -278,8 +278,9 @@ test("additional review lenses do not leak between workflows", async () => {
 
 async function fixture(
   gates: {
-    ci: "required" | "not-required" | "unknown";
+    ci: "required" | "not-required" | "none" | "unknown";
     reviewer: "required" | "not-required" | "unknown";
+    provider?: "github" | "gitlab";
   } = {
     ci: "required",
     reviewer: "required",
@@ -292,14 +293,15 @@ async function fixture(
     fakeRouteTable();
   await writeFile(routesPath, JSON.stringify(table));
   await initialize(path, { cwd: dir, routesPath });
+  const provider = gates.provider ?? "github";
   await transition(path, "policy", {
     deliveryPolicy: {
-      provider: "github",
+      provider,
       repository: "owner/repo",
       ci: gates.ci,
       reviewer: gates.reviewer,
       ...(gates.reviewer === "required"
-        ? { reviewerKind: "genie" as const }
+        ? { reviewerKind: provider === "gitlab" ? "nitro" : "genie" }
         : {}),
       source: "fixture policy",
       sourceFingerprint: policySourceFingerprint,
@@ -573,7 +575,13 @@ const hostedReceipt = {
   ready: true as const,
   evidence: "Observed source.",
   policySourceFingerprint,
-  probeCommand: ["finish-probe"],
+  probeCommand: [
+    "finish-probe",
+    "--ci-policy",
+    "required",
+    "--reviewer",
+    "genie",
+  ],
 };
 const probeReturning =
   (status: string, findings: { id: string; evidence: string }[] = []) =>
@@ -2760,6 +2768,125 @@ test("GREEN pi-workflow: a hosted repair head gets a fresh local round and repub
     ),
     /already finished/,
   );
+});
+
+test("no-CI policy rejects GitHub even when Genie is required", async () => {
+  await assert.rejects(
+    fixture({ ci: "none", reviewer: "required", provider: "github" }),
+    /Invalid delivery policy/,
+  );
+});
+
+test("publication requires the Finish probe argv to match recorded delivery policy", async () => {
+  for (const [ci, wrongCi] of [
+    ["required", "none"],
+    ["none", "required"],
+  ] as const) {
+    const f = await fixture({ ci, reviewer: "required", provider: "gitlab" });
+    await f.review("planning");
+    await f.accept("No findings.");
+    await f.review("implementation");
+    const publication = {
+      ...hostedReceipt,
+      artifactUrl: "https://git.fullscript.io/owner/repo/-/merge_requests/1",
+      reviewer: "nitro" as const,
+    };
+    const publish = (...args: string[]) =>
+      transition(f.path, "publication", {
+        ...publication,
+        probeCommand: ["node", "finish-probe.ts", ...args],
+      });
+    await assert.rejects(
+      publish("--ci-policy", wrongCi, "--reviewer", "nitro"),
+      new RegExp(`--ci-policy ${wrongCi} does not match recorded policy ${ci}`),
+    );
+    await assert.rejects(
+      publish("--reviewer", "nitro"),
+      new RegExp(
+        `--ci-policy \\(missing\\) does not match recorded policy ${ci}`,
+      ),
+    );
+    await assert.rejects(
+      publish(`--ci-policy=${ci}`, "--reviewer=none"),
+      /--reviewer none does not match recorded policy nitro/,
+    );
+    await publish(`--ci-policy=${ci}`, "--reviewer", "nitro");
+    assert.equal((await f.read()).hosted?.status, "waiting");
+  }
+});
+
+test("GREEN pi-workflow: no-CI Nitro findings reach repair and finish without a waiver", async () => {
+  const f = await fixture({
+    ci: "none",
+    reviewer: "required",
+    provider: "gitlab",
+  });
+  const policy = (await f.read()).deliveryPolicy;
+  assert.ok(policy);
+  assert.equal(policy.ci, "none");
+  for (const reviewer of ["none", "not-required"]) {
+    await assert.rejects(
+      transition(f.path, "policy", {
+        deliveryPolicy: { ...policy, reviewer, reviewerKind: undefined },
+      }),
+      /Invalid delivery policy/,
+    );
+  }
+
+  await f.review("planning");
+  await f.accept("No findings.");
+  await f.review("implementation");
+  const publication = {
+    ...hostedReceipt,
+    artifactUrl: "https://git.fullscript.io/owner/repo/-/merge_requests/1",
+    reviewer: "nitro" as const,
+    probeCommand: [
+      "finish-probe",
+      "--ci-policy",
+      "none",
+      "--reviewer",
+      "nitro",
+    ],
+  };
+  await assert.rejects(
+    transition(f.path, "publication", {
+      ...publication,
+      probeCommand: undefined,
+    }),
+    /read-only probe argv/,
+  );
+  await transition(f.path, "publication", publication);
+  assert.equal((await f.read()).hosted?.status, "waiting");
+
+  const finding = { id: "review-feedback:1:0", evidence: "Concrete defect." };
+  const completed =
+    (head: string, findings = [finding]): Transport =>
+    async () =>
+      JSON.stringify({ ...publication, head, status: "completed", findings });
+  const collected = await f.step(f.transport, completed(heads.first));
+  assert.equal(actionOf(collected), "triage");
+  const observed = await f.read();
+  assert.equal(observed.hosted?.status, "completed");
+  assert.deepEqual(observed.hosted?.findings, [finding]);
+  // Triage requires a decision for every gate, so this also excludes a status gate.
+  await transition(f.path, "triage", {
+    phase: "hosted",
+    decisions: [{ id: finding.id, action: "fix", reason: "Reproduced." }],
+  });
+  await f.repair("hosted", heads.second, "Unit regression passes.");
+  assert.equal(await nextAction(f), "review");
+  await f.review("implementation");
+  assert.equal((await f.read()).rounds.implementation?.head, heads.second);
+  assert.equal(await nextAction(f), "publication");
+  const repaired = { ...publication, head: heads.second };
+  await transition(f.path, "publication", repaired);
+  assert.equal((await f.read()).hosted?.status, "waiting");
+  await f.step(f.transport, completed(heads.second, []));
+  assert.equal(await nextAction(f), "finish");
+  await transition(f.path, "finish", repaired);
+  const finished = await f.read();
+  assert.deepEqual(finished.waivers, []);
+  assert.equal(finished.currentAuthorization, undefined);
 });
 
 test("hosted ticks probe once each and expire without inferring success", async () => {

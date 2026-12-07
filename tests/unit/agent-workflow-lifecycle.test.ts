@@ -583,6 +583,35 @@ test("RED authority: a passing Nitro receipt cannot bypass Finish semantic revie
   assert.match(finish, /necessary\s+but\s+insufficient/i);
 });
 
+test("RED authority: no-CI policy is not inferred or enabled for any required reviewer", () => {
+  const workflow = read("skills/herdr-orchestration/references/workflow.md");
+  assert.doesNotMatch(workflow, /CI `none` needs a required reviewer/);
+  const nitro = read("rules/fullscript/nitro-review.md");
+  assert.doesNotMatch(
+    nitro,
+    /(?:infer|record) `ci: none` from a missing pipeline/,
+  );
+  assert.match(nitro, /never\s+infer it from a missing pipeline/);
+});
+
+test("GREEN authority: a no-CI policy still requires exact-head Nitro before Ready delivery completes", () => {
+  const workflow = read("skills/herdr-orchestration/references/workflow.md");
+  assert.match(
+    workflow,
+    /with a\s+required Nitro reviewer, the gate still monitors feedback/i,
+  );
+  assert.match(
+    workflow,
+    /Publication requires both flags to match the recorded CI policy\s+and reviewer kind/,
+  );
+  const finish = read("skills/finish/SKILL.md");
+  assert.match(
+    finish,
+    /use `--ci-policy none` to monitor only exact-head\s+Nitro/,
+  );
+  assert.match(finish, /Missing Nitro evidence blocks Fast completion/);
+});
+
 test("RED semantic-delivery: obsolete automatic stack propagation paths remain absent", () => {
   const implementation = read("rules/investigation-and-implementation.md");
   const stacked = read("skills/glab-stacked-diffs/SKILL.md");

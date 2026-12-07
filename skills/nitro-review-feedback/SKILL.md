@@ -28,7 +28,8 @@ host.
 3. Run `scripts/nitro-feedback-gate.ts validate-gitlab-evidence` on that raw
    envelope. The validator owns request command selection, identity,
    chronology, diff classification, pagination, latest-head binding, completion
-   receipt, and unresolved-discussion gates.
+   receipt, and unresolved-discussion gates. The validator needs no pipeline;
+   `rules/fullscript/nitro-review.md` owns closure for projects recorded as no-CI.
 4. Read every Nitro-authored response after the current-head request. The latest
    completion supplies receipt identity, but any response or unresolved thread
    requiring an MR change remains actionable. Human-review advice alone is

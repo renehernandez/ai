@@ -151,7 +151,7 @@ test("RED pi-hosted: stale bot review and pending required CI cannot complete", 
   );
 });
 
-test("GREEN pi-hosted: all CI and reviewer policy combinations stay independent", () => {
+test("GREEN pi-hosted: GitHub required and not-required CI policies stay independent of reviewer policy", () => {
   for (const ciPolicy of ["required", "not-required"] as const)
     for (const reviewer of ["genie", undefined] as const) {
       const result = probeHosted(
@@ -166,6 +166,25 @@ test("GREEN pi-hosted: all CI and reviewer policy combinations stay independent"
       assert.equal(result.status, "completed");
       assert.equal(JSON.parse(result.evidence).ciPolicy, ciPolicy);
     }
+});
+
+test("RED pi-hosted: no-CI policy rejects GitHub with or without Genie before reading", () => {
+  for (const reviewer of ["genie", undefined] as const) {
+    const result = probeHosted(
+      {
+        ...options,
+        ciPolicy: "none",
+        reviewer,
+        botLogin: reviewer ? options.botLogin : undefined,
+      },
+      () => {
+        throw new Error("Must not invoke provider");
+      },
+    );
+    assert.equal(result.status, "awaiting-user");
+    assert.equal(result.artifactRead, false);
+    assert.match(result.evidence, /CI policy `none` requires Nitro/);
+  }
 });
 
 test("RED pi-hosted: required CI rejects empty or malformed command evidence", () => {
@@ -199,17 +218,19 @@ test("requires explicit reviewer bot identity and restricts Nitro policy host", 
   );
 });
 
-test("Nitro delegates chronology to canonical evidence validator and retrieves all CI graph pages", () => {
+const nitroMr = "projects/team%2Frepo/merge_requests/1";
+function nitroFixture(
+  race?:
+    | "missing"
+    | "changed"
+    | "helper"
+    | "other-head"
+    | "appears"
+    | "disappears"
+    | "moved",
+  completion = true,
+) {
   const calls: string[] = [];
-  let race: "missing" | "changed" | "helper" | undefined;
-  const nitro: ProbeOptions = {
-    artifactUrl: "https://git.fullscript.io/team/repo/-/merge_requests/1",
-    head,
-    ciPolicy: "required",
-    reviewer: "nitro",
-    botLogin: "nitro",
-    policyEvidence: "Fullscript work policy",
-  };
   const run: Command = (program, args, input) => {
     if (program !== "glab") {
       if (args.includes("--parse-page")) {
@@ -231,50 +252,76 @@ test("Nitro delegates chronology to canonical evidence validator and retrieves a
       const raw = JSON.parse(input ?? "");
       assert.equal(raw.note_pages.length, 2);
       assert.equal(raw.mr.sha, head);
-      return JSON.stringify({ completion_received: true });
+      return execFileSync(program, args, {
+        input,
+        encoding: "utf8",
+        stdio: ["pipe", "pipe", "pipe"],
+      });
     }
     const path = args.at(-1) ?? "";
     calls.push(path);
-    if (path.endsWith("merge_requests/1"))
+    if (path === nitroMr) {
+      const reread = calls.filter((call) => call === nitroMr).length === 2;
       return JSON.stringify({
-        sha: head,
+        web_url: nitroOptions.artifactUrl,
+        changes_count: "3",
+        sha: race === "moved" && reread ? "b".repeat(40) : head,
         draft: false,
         state: "opened",
         head_pipeline:
-          race === "missing"
+          race === "missing" ||
+          race === "moved" ||
+          (race === "appears" && !reread) ||
+          (race === "disappears" && reread)
             ? null
             : {
-                id:
-                  race === "changed" &&
-                  calls.includes("projects/team%2Frepo/pipelines/2")
-                    ? 3
-                    : 2,
-                sha: head,
+                id: race === "changed" && reread ? 3 : 2,
+                sha: race === "other-head" ? "b".repeat(40) : head,
               },
       });
+    }
     if (path.endsWith("pipelines/2"))
       return JSON.stringify({ id: 2, status: "success" });
     const second = path.endsWith("page=2");
     const notes = path.includes("/notes?");
     const items = notes
       ? [
+          ...(!second
+            ? [
+                {
+                  id: 3,
+                  system: true,
+                  body: "requested review from @nitro",
+                  created_at: "2026-09-14T12:00:01Z",
+                  author: { username: "requester" },
+                },
+              ]
+            : []),
           {
             id: second ? 2 : 1,
-            body: "Complete review text",
+            body: completion ? "Complete review text" : "Preparing to review",
+            created_at: second
+              ? "2026-09-14T12:00:03Z"
+              : "2026-09-14T12:00:02Z",
             author: { username: "nitro" },
           },
         ]
-      : [];
+      : path.includes("/versions?")
+        ? [{ id: 1, head_commit_sha: head, created_at: "2026-09-14T12:00:00Z" }]
+        : [];
     return `HTTP/2 200\nx-page: ${second ? 2 : 1}\nx-next-page: ${notes && !second ? "2" : ""}\n\n${JSON.stringify(items)}`;
   };
-  const result = probeHosted(nitro, run);
+  return { run, calls };
+}
+
+test("Nitro delegates chronology to canonical evidence validator and retrieves all CI graph pages", () => {
+  const { run, calls } = nitroFixture();
+  const result = probeHosted(nitroOptions, run);
   assert.equal(result.status, "completed");
   assert.equal(result.findings.length, 2);
   assert.ok(calls.some((call) => call.includes("/bridges?")));
   for (const kind of ["missing", "changed", "helper"] as const) {
-    calls.length = 0;
-    race = kind;
-    const observation = probeHosted(nitro, run);
+    const observation = probeHosted(nitroOptions, nitroFixture(kind).run);
     assert.equal(observation.artifactRead, true);
     assert.equal(observation.ready, true);
     assert.equal(
@@ -286,6 +333,86 @@ test("Nitro delegates chronology to canonical evidence validator and retrieves a
       kind === "helper" ? undefined : `pipeline-${kind}`,
     );
     assert.deepEqual(observation.findings, []);
+  }
+});
+
+test("GREEN pi-hosted: Nitro with required CI treats a pipeline lost on the final read as changed", () => {
+  const { run, calls } = nitroFixture("disappears");
+  const result = probeHosted(nitroOptions, run);
+  assert.equal(result.status, "waiting");
+  assert.equal(result.transient?.kind, "pipeline-changed");
+  assert.deepEqual(result.findings, []);
+  assert.equal(calls.filter((call) => call === nitroMr).length, 2);
+});
+
+test("GREEN pi-hosted: Nitro accepts explicit no-CI policy and waits only for the review receipt", () => {
+  for (const completion of [true, false]) {
+    const { run, calls } = nitroFixture("missing", completion);
+    const result = probeHosted({ ...nitroOptions, ciPolicy: "none" }, run);
+    assert.equal(
+      result.status,
+      completion ? "completed" : "waiting",
+      result.evidence,
+    );
+    assert.equal(result.artifactRead, true);
+    assert.equal(result.ready, true);
+    assert.equal(result.reviewer, "nitro");
+    assert.equal(result.transient, undefined);
+    assert.equal(result.findings.length, 2);
+    assert.equal(JSON.parse(result.evidence).ci, "none");
+    assert.deepEqual(calls, [
+      nitroMr,
+      `${nitroMr}/notes?per_page=100&page=1`,
+      `${nitroMr}/notes?per_page=100&page=2`,
+      `${nitroMr}/discussions?per_page=100&page=1`,
+      `${nitroMr}/versions?per_page=100&page=1`,
+      nitroMr,
+    ]);
+  }
+});
+
+test("Nitro without CI rejects any head pipeline on either MR read", () => {
+  for (const race of [undefined, "other-head", "appears"] as const) {
+    const { run, calls } = nitroFixture(race);
+    const result = probeHosted({ ...nitroOptions, ciPolicy: "none" }, run);
+    assert.equal(result.status, "awaiting-user");
+    assert.equal(result.transient, undefined);
+    assert.deepEqual(result.findings, []);
+    assert.equal(result.artifactRead, true);
+    assert.match(
+      result.evidence,
+      /CI policy is `none` but the MR has a head pipeline; re-resolve policy as `required`/,
+    );
+    if (race === "appears") {
+      assert.equal(calls.filter((call) => call === nitroMr).length, 2);
+      assert.ok(!calls.some((call) => call.includes("/pipelines/")));
+    } else assert.deepEqual(calls, [nitroMr]);
+  }
+});
+
+test("Nitro without CI still rejects a changed source head on the MR re-read", () => {
+  const { run, calls } = nitroFixture("moved");
+  const result = probeHosted({ ...nitroOptions, ciPolicy: "none" }, run);
+  assert.equal(result.status, "awaiting-user");
+  assert.equal(result.transient, undefined);
+  assert.deepEqual(result.findings, []);
+  assert.equal(calls.filter((call) => call === nitroMr).length, 2);
+});
+
+test("RED pi-hosted: Nitro rejects not-required CI and no-CI outside Fullscript before reading", () => {
+  for (const override of [
+    { ciPolicy: "not-required" },
+    {
+      ciPolicy: "none",
+      artifactUrl: "https://gitlab.com/team/repo/-/merge_requests/1",
+    },
+  ] as const) {
+    const { run, calls } = nitroFixture();
+    const result = probeHosted({ ...nitroOptions, ...override }, run);
+    assert.equal(result.status, "awaiting-user");
+    assert.equal(result.artifactRead, false);
+    assert.match(result.evidence, /explicit Fullscript GitLab policy/);
+    assert.deepEqual(calls, []);
   }
 });
 
@@ -322,27 +449,37 @@ test("native Node probe CLI emits structured evidence without a TypeScript loade
   const script = fileURLToPath(
     new URL("../../skills/finish/scripts/hosted-probe.ts", import.meta.url),
   );
-  const output = execFileSync(
-    process.execPath,
-    [
-      script,
-      "--artifact-url",
-      options.artifactUrl,
-      "--head",
-      "invalid",
-      "--ci-policy",
-      "required",
-      "--reviewer",
-      "none",
-      "--policy-evidence",
-      "fixture",
-    ],
-    { encoding: "utf8", env: { ...process.env, NODE_OPTIONS: "" } },
-  );
-  const result = JSON.parse(output);
-  assert.equal(result.status, "awaiting-user");
-  assert.equal(result.artifactRead, false);
-  assert.equal(result.ready, null);
+  const run = (ciPolicy: string) =>
+    spawnSync(
+      process.execPath,
+      [
+        script,
+        "--artifact-url",
+        options.artifactUrl,
+        "--head",
+        ciPolicy === "none" ? head : "invalid",
+        "--ci-policy",
+        ciPolicy,
+        "--reviewer",
+        "none",
+        "--policy-evidence",
+        "fixture",
+      ],
+      { encoding: "utf8", env: { ...process.env, NODE_OPTIONS: "", PATH: "" } },
+    );
+  for (const ciPolicy of ["required", "none"]) {
+    const { status, stderr, stdout } = run(ciPolicy);
+    assert.equal(status, 0, stderr);
+    const result = JSON.parse(stdout);
+    assert.equal(result.status, "awaiting-user");
+    assert.equal(result.artifactRead, false);
+    assert.equal(result.ready, null);
+    if (ciPolicy === "none")
+      assert.match(result.evidence, /CI policy `none` requires Nitro/);
+  }
+  const { status, stderr } = run("unexpected");
+  assert.equal(status, 1);
+  assert.match(stderr, /--ci-policy required\|not-required\|none/);
 });
 
 const clock = Date.parse("2026-09-14T12:00:00Z");

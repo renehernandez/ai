@@ -11,7 +11,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
+import { parseArgs, promisify } from "node:util";
 
 export type Phase = "planning" | "implementation";
 // Worker roles the runner launches; it never launches the orchestrator, so it needs no orchestrator route.
@@ -169,12 +169,12 @@ export type Waiver = {
   failedGates: string[];
   reason: string;
 };
-export type GatePolicy = "required" | "not-required" | "unknown";
+export type GatePolicy = "required" | "not-required" | "none" | "unknown";
 export type DeliveryPolicy = {
   provider: "github" | "gitlab";
   repository: string;
   ci: GatePolicy;
-  reviewer: GatePolicy;
+  reviewer: Exclude<GatePolicy, "none">;
   reviewerKind?: "genie" | "nitro";
   source: string;
   sourceFingerprint: string;
@@ -1594,8 +1594,12 @@ function validatedPolicy(policy: DeliveryPolicy | undefined) {
   requireThat(
     ["github", "gitlab"].includes(policy.provider) &&
       nonempty(policy.repository) &&
-      ["required", "not-required", "unknown"].includes(policy.ci) &&
+      ["required", "not-required", "none", "unknown"].includes(policy.ci) &&
       ["required", "not-required", "unknown"].includes(policy.reviewer) &&
+      (policy.ci !== "none" ||
+        (policy.provider === "gitlab" &&
+          policy.reviewer === "required" &&
+          policy.reviewerKind === "nitro")) &&
       nonempty(policy.source) &&
       /^[a-f0-9]{64}$/.test(policy.sourceFingerprint) &&
       (policy.reviewer !== "required" ||
@@ -2146,6 +2150,24 @@ export async function transition(
             deadlineMs <= 3_600_000,
           "Orchestrated publication needs the Finish-owned read-only probe argv and a deadline of at most 1h",
         );
+        const { values } = parseArgs({
+          args: input.probeCommand.slice(1),
+          options: {
+            "ci-policy": { type: "string" },
+            reviewer: { type: "string" },
+          },
+          strict: false,
+        });
+        for (const [flag, expected] of [
+          ["ci-policy", policy.ci],
+          ["reviewer", policy.reviewerKind ?? "none"],
+        ] as const) {
+          const actual = values[flag];
+          requireThat(
+            actual === expected,
+            `Finish probe --${flag} ${actual || "(missing)"} does not match recorded policy ${expected}`,
+          );
+        }
         state.hostedMonitor = {
           probeCommand: input.probeCommand,
           deadline: new Date(Date.now() + deadlineMs).toISOString(),

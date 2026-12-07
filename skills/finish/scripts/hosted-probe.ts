@@ -8,7 +8,7 @@ export type RecordValue = Record<string, unknown>;
 export type ProbeOptions = {
   artifactUrl: string;
   head: string;
-  ciPolicy: "required" | "not-required";
+  ciPolicy: "required" | "not-required" | "none";
   reviewer?: "genie" | "nitro";
   botLogin?: string;
   policyEvidence: string;
@@ -125,8 +125,7 @@ export function classifyRead(
     (program === "glab" ? /^glab: HTTP (\d{3})\b/m.exec(result.stderr) : null);
   const http = marker ? Number(marker[1]) : undefined;
   if (http === 429) {
-    // Only reads that print headers (currently paged GitLab reads) can supply
-    // a reset time. Other reads use the runner's 15/30/60-minute fallback.
+    // A reset time needs response headers from the failed read.
     const retryAt = resetTime(`${result.stdout}\n${result.stderr}`, now);
     return fail(
       { kind: "rate-limited", ...(retryAt ? { retryAt } : {}) },
@@ -215,6 +214,8 @@ export function probeHosted(
       url.hash
     )
       throw new Error("Invalid artifact URL");
+    if (options.ciPolicy === "none" && options.reviewer !== "nitro")
+      throw new Error("CI policy `none` requires Nitro on Fullscript GitLab");
     if (options.reviewer === "nitro") gitlab(options, url, run, result);
     else if (url.hostname === "github.com") github(options, url, run, result);
     else throw new Error("Unknown provider or reviewer policy");
@@ -241,11 +242,12 @@ function gitlab(
   result: ProbeResult,
 ): void {
   const match = url.pathname.match(/^\/(.+)\/-\/merge_requests\/(\d+)\/?$/);
+  const noCi = options.ciPolicy === "none";
   if (
     !match ||
     url.hostname !== "git.fullscript.io" ||
     options.botLogin !== "nitro" ||
-    options.ciPolicy !== "required"
+    !["required", "none"].includes(options.ciPolicy)
   )
     throw new Error(
       "Nitro requires explicit Fullscript GitLab policy and exact nitro identity",
@@ -301,13 +303,33 @@ function gitlab(
     }
     throw new Error("GitLab pagination limit exceeded");
   };
+  const expectedPipeline = (read: RecordValue, previous?: RecordValue) => {
+    const raw = read.head_pipeline;
+    if (noCi) {
+      if (raw !== null && raw !== undefined)
+        throw new Error(
+          "CI policy is `none` but the MR has a head pipeline; re-resolve policy as `required`",
+        );
+      return undefined;
+    }
+    const pipeline = raw && object(raw);
+    if (
+      !pipeline ||
+      pipeline.sha !== options.head ||
+      (previous && pipeline.id !== previous.id)
+    )
+      throw previous
+        ? new ProbeError("Pipeline changed during snapshot", {
+            kind: "pipeline-changed",
+          })
+        : new ProbeError("No exact-head GitLab pipeline", {
+            kind: "pipeline-missing",
+          });
+    return pipeline;
+  };
   const mr = api(endpoint, true);
   assertArtifact(mr.sha, mr.draft, mr.state === "opened", options, result);
-  const headPipeline = mr.head_pipeline && object(mr.head_pipeline);
-  if (!headPipeline || headPipeline.sha !== options.head)
-    throw new ProbeError("No exact-head GitLab pipeline", {
-      kind: "pipeline-missing",
-    });
+  const headPipeline = expectedPipeline(mr);
   const notePages = pages(`${endpoint}/notes`);
   const discussionPages = pages(`${endpoint}/discussions`);
   const versionPages = pages(`${endpoint}/versions`);
@@ -369,7 +391,7 @@ function gitlab(
         );
     }
   };
-  pipeline(project, Number(headPipeline.id));
+  if (headPipeline) pipeline(project, Number(headPipeline.id));
   const final = api(endpoint);
   assertArtifact(
     final.sha,
@@ -378,15 +400,7 @@ function gitlab(
     options,
     result,
   );
-  const finalPipeline = final.head_pipeline && object(final.head_pipeline);
-  if (
-    !finalPipeline ||
-    finalPipeline.id !== headPipeline.id ||
-    finalPipeline.sha !== options.head
-  )
-    throw new ProbeError("Pipeline changed during snapshot", {
-      kind: "pipeline-changed",
-    });
+  expectedPipeline(final, headPipeline);
   const notes = notePages.flatMap((page) => page.items);
   result.findings = notes
     .filter((note) => object(note.author).username === "nitro")
@@ -453,7 +467,7 @@ function gitlab(
   result.evidence = JSON.stringify({
     raw,
     receipt,
-    ci,
+    ci: noCi ? "none" : ci,
     paginationComplete: true,
     meaning: "Full raw feedback for semantic triage; not merge readiness",
   });
@@ -475,7 +489,7 @@ function main(): void {
   if (
     !values["artifact-url"] ||
     !values.head ||
-    !["required", "not-required"].includes(values["ci-policy"] ?? "") ||
+    !["required", "not-required", "none"].includes(values["ci-policy"] ?? "") ||
     !["none", "genie", "nitro"].includes(values.reviewer ?? "") ||
     !values["policy-evidence"] ||
     (values.reviewer !== "none" && !values["bot-login"]) ||
@@ -483,7 +497,7 @@ function main(): void {
       !["standard", "removal-only"].includes(values.classification))
   )
     throw new Error(
-      "Required: --artifact-url URL --head SHA --ci-policy required|not-required --reviewer none|genie|nitro --policy-evidence SOURCE [--bot-login POLICY_LOGIN] [--classification standard|removal-only]",
+      "Required: --artifact-url URL --head SHA --ci-policy required|not-required|none --reviewer none|genie|nitro --policy-evidence SOURCE [--bot-login POLICY_LOGIN] [--classification standard|removal-only]",
     );
   process.stdout.write(
     `${JSON.stringify(probeHosted({ artifactUrl: values["artifact-url"], head: values.head, ciPolicy: values["ci-policy"] as ProbeOptions["ciPolicy"], ...(values.reviewer === "none" ? {} : { reviewer: values.reviewer as ProbeOptions["reviewer"] }), ...(values["bot-login"] ? { botLogin: values["bot-login"] } : {}), policyEvidence: values["policy-evidence"], classification: values.classification as ProbeOptions["classification"] }))}\n`,

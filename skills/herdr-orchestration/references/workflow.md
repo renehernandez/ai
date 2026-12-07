@@ -485,6 +485,9 @@ The orchestrator uses Finish and Change Request Create to publish the
 hook-clean implementation as a Ready PR or MR. It requests and monitors only
 hosted gates that the resolved repository policy requires. A not-required gate
 is not passed or waived, and an absent reviewer is never fabricated or polled.
+Record `ci: none` only through `policy` with evidence; never infer it. With a
+required Nitro reviewer, the gate still monitors feedback without a pipeline;
+a head pipeline under `none` stops at `awaiting-user`.
 This managed Pi/herdr-core Ready-publication contract takes precedence over generic
 Standard draft publication rules. Respect the provider-specific review request
 mechanism. Publication never authorizes merge, deployment or cleanup.
@@ -648,7 +651,7 @@ is the only full-state read.
 | Action | Input fields |
 | --- | --- |
 | `init` | `cwd`; optional `configPath`, `timeoutSeconds`, and `additionalLenses` keyed by planning/implementation. Put STATE in a new temporary folder dedicated to this workflow; `init` records that folder as its scratch folder. |
-| `policy` | `deliveryPolicy` with provider/repository identity, independent CI and reviewer status, source, and source fingerprint. Unknown policy blocks handoff. |
+| `policy` | `deliveryPolicy` with provider/repository identity, CI status (`required`, `not-required`, `none`, or `unknown`), independent reviewer status, source, and source fingerprint. CI `none` is only for GitLab with required Nitro. Unknown policy blocks handoff. |
 | `order` | `op` (add/amend/retire), stable `id`, `constraint` except on retire, and `authorizationSource`. |
 | `review` | `phase` and `artifactPath`; optional implementation `head`, which must equal the worktree head the runner reads. The artifact includes the exact diff/base or complete plan and original evidence references. Dispatches one round and returns; a later round needs a revised plan or a repaired head. |
 | `author` | `briefPath`; optional `author` (`default` or `deep`) and `riskFlags` (distinct values from `migration`, `cross-component-contract`, `rehearsal`). Launches one fresh plan author and returns; `tick` records its plan report. Refuses on a finished workflow, a state without author routes, after handoff, while an author or implementer is in flight, or before the current planning round is triaged. |
@@ -667,12 +670,15 @@ is the only full-state read.
 | `cleanup` | `authorizationSource` (the user's cleanup statement, or the ID of the active standing order that carries it), the expected worktree `head`, and a `reason` when the workflow is not finished. Removes only this workflow's labelled terminals, wake request, linked worktree when safe, and scratch folder. |
 | `status` | No input required; any role may read it. Prints the full state: phase, reports, unresolved gaps, watcher state, and stored cooldown and probe claim even if expired. |
 
-For hosted probes, use the installed Finish probe with the resolved `--ci-policy`,
-`--reviewer` (`none`, `genie`, or `nitro`), and `--policy-evidence`; include
-`--bot-login` only for a configured reviewer. Expand paths before building argv;
-no shell interpolation is involved. An empty required-check response remains
-failed evidence. When both gates are not required, publication records them as
-not required after exact open Ready artifact readback.
+For hosted probes, use the installed Finish probe with the resolved `--ci-policy`
+(`required`, `not-required`, or `none`), `--reviewer` (`none`, `genie`, or
+`nitro`), and `--policy-evidence`; include `--bot-login` only for a configured
+reviewer. Publication requires both flags to match the recorded CI policy
+and reviewer kind (`none` when no reviewer is required). Expand paths before
+building argv; no shell interpolation is involved.
+An empty required-check response remains failed evidence. When both gates are
+not required, publication records them as not required after exact open Ready
+artifact readback.
 
 For a known wrong-cwd implementation handoff, `retry-handoff` verifies
 the original exact terminal is quiet, route-matched, and outside the accepted
