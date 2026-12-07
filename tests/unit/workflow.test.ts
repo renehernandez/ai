@@ -84,6 +84,7 @@ import {
   nextStep,
   outcomeContract,
   settled,
+  workflowNotes,
 } from "../../skills/herdr-orchestration/scripts/workflow-state.ts";
 
 // Runner calls bind the caller's wake directory, so they never read or prune the person's own state.
@@ -815,6 +816,8 @@ test("GREEN pi-workflow: no hosted gates publishes without a fabricated reviewer
   );
   assert.equal(published.publication?.reviewer, undefined);
   assert.equal(published.hosted?.status, "completed");
+  delete published.hosted;
+  assert.deepEqual(workflowNotes(published), []);
 });
 
 test("RED pi-workflow: unknown policy blocks handoff", async () => {
@@ -2946,20 +2949,14 @@ test("GREEN pi-workflow: no-CI Nitro findings reach repair and finish without a 
   const repaired = { ...publication, head: heads.second };
   await fixtureTransition(f.path, "publication", repaired);
   assert.equal((await f.read()).hosted?.status, "waiting");
-  const finalProbe = await f.step(f.transport, async () =>
-    JSON.stringify({
-      ...repaired,
-      status: "failed",
-      evidence: "Nitro unavailable on the repaired head.",
-      findings: [],
-    }),
-  );
-  assert.deepEqual(finalProbe.recorded, ["hosted: failed"]);
-  assert.match(finalProbe.notes.join(" "), /Nitro unavailable/);
+  const finalProbe = await f.step(f.transport, undefined, later(31 * 60_000));
+  assert.deepEqual(finalProbe.recorded, ["hosted: timed-out"]);
+  assert.match(finalProbe.notes.join(" "), /Hosted timed-out/);
   assert.equal((await f.read()).hosted?.head, heads.second);
   assert.equal(await nextAction(f), "finish");
   await fixtureTransition(f.path, "finish", repaired);
   const finished = await f.read();
+  assert.equal(finished.hosted?.status, "timed-out");
   assert.deepEqual(finished.waivers, []);
   assert.equal(finished.currentAuthorization, undefined);
 });
@@ -3301,9 +3298,38 @@ test("hosted input and valid mismatches fail closed without retrying", async (t)
       assert.deepEqual(line.recorded, [
         `hosted: ${label === "input" ? "awaiting-user" : "failed"}`,
       ]);
+      const gate = label === "input" ? "hosted:awaiting-user" : "hosted:failed";
+      assert.equal(line.result, "awaiting-user");
+      assert.ok(gateOf(line).includes(gate));
+      await assert.rejects(
+        fixtureTransition(f.path, "finish", hostedReceipt),
+        new RegExp(gate),
+      );
       if (label === "input") {
-        assert.equal(actionOf(line), "finish");
         assert.match(line.notes.join(" "), /Hosted awaiting-user/);
+        await assert.rejects(
+          fixtureTransition(f.path, "triage", {
+            phase: "hosted",
+            decisions: [
+              { id: gate, action: "dismiss", reason: "Not a finding." },
+            ],
+          }),
+          /Every finding needs one explicit decision/,
+        );
+        await fixtureTransition(f.path, "waiver", {
+          phase: "hosted",
+          target: heads.first,
+          requestedAction: "finish",
+          failedGates: [gate],
+          reason: "User accepted the failed evidence for finish only.",
+        });
+        assert.equal(await nextAction(f), "finish");
+        const finished = await fixtureTransition(
+          f.path,
+          "finish",
+          hostedReceipt,
+        );
+        assert.equal(finished.hosted?.status, "awaiting-user");
       } else
         assert.match(
           (await f.read()).hosted?.evidence ?? "",
@@ -5045,6 +5071,27 @@ async function findingRound(f: Flow) {
   await f.step(withReviewOutcome(f.transport, "diff-review", regression));
   await fixtureTransition(f.path, "triage", fixRegression);
 }
+test("implementation triage cannot change after its repair is dispatched", async () => {
+  const f = await fixture();
+  await f.review("planning");
+  await f.accept();
+  await findingRound(f);
+  f.reportHead(heads.repaired);
+  await dispatchRepair(f.path, repairInput(f, "implementation"), f.transport);
+  const revised = {
+    ...fixRegression,
+    decisions: fixRegression.decisions.map((decision) => ({
+      ...decision,
+      reason: "A different fix after dispatch.",
+    })),
+  };
+  const retriage = () => fixtureTransition(f.path, "triage", revised);
+  await refusesUnchanged(f, retriage, /Triage is already consumed/);
+  await f.step();
+  await finishRepair(f, "implementation", heads.repaired);
+  await refusesUnchanged(f, retriage, /Triage is already consumed/);
+});
+
 const hostedProbe =
   (head: string, findings: { id: string; evidence: string }[] = []) =>
   async () =>
@@ -5131,6 +5178,17 @@ test("base-only reconciliation requires republication before hosted continuation
     f,
     await continuationInput(f, "hosted"),
     /not republished; run `publication`/,
+  );
+  await fixtureTransition(f.path, "publication", {
+    ...hostedReceipt,
+    targetBase: movedBase,
+  });
+  assert.equal((await f.read()).publication?.targetBase, movedBase);
+  await continuation(f.path, await continuationInput(f, "implementation"));
+  await f.review("implementation");
+  await assert.rejects(
+    fixtureTransition(f.path, "publication", hostedReceipt),
+    /differs from the reconciled base/,
   );
   await fixtureTransition(f.path, "publication", {
     ...hostedReceipt,
@@ -5901,6 +5959,42 @@ test("pi-workflow: continuation cannot discard late delivery after consuming a r
 
 test("pi-workflow: continuation keeps a consumed repair while an adjudicated attempt is live", () =>
   proveConsumedRepairPreservesAttempt(true));
+
+test("continuation waits for a pending reviewer launch before abandoning the round", async () => {
+  const f = await fixture();
+  const entered = Promise.withResolvers<undefined>();
+  const release = Promise.withResolvers<undefined>();
+  const launch = dispatchFixtureReview(
+    f.path,
+    { phase: "planning", artifactPath: f.artifactPath },
+    async (args, timeout) => {
+      if (args[0] === "send") {
+        entered.resolve(undefined);
+        await release.promise;
+      }
+      return f.transport(args, timeout);
+    },
+  );
+  try {
+    await entered.promise;
+    await refuseContinuation(
+      f,
+      await continuationInput(f, "planning"),
+      /planning:review.*in flight.*tick/,
+    );
+  } finally {
+    release.resolve(undefined);
+    await launch;
+  }
+  const reset = await continuation(
+    f.path,
+    await continuationInput(f, "planning"),
+  );
+  assert.match(
+    reset.notes?.join(" ") ?? "",
+    /Continuation left.*planning:review/,
+  );
+});
 
 test("pi-workflow: continuation records active review but protects unresolved writers", async () => {
   const f = await fixture();
@@ -6918,6 +7012,29 @@ test("cleanup refuses an unresolved writer but may abandon a running reviewer wi
     /Cleanup abandoned.*planning:review-quality/,
   );
 });
+
+async function proveLegacyAuthorCleanup(status: "ambiguous" | "conflict") {
+  const c = await cleanupFixture();
+  const author = { session: { status, sentAt: new Date().toISOString() } };
+  await locked(c.path, (state) => {
+    Object.assign(state, { orchestration: "planner-v2", author });
+  });
+  await assert.rejects(c.run(), /in flight: legacy plan writer/);
+  await c.untouched();
+  await locked(c.path, (state) => {
+    const session =
+      status === "ambiguous"
+        ? { ...author.session, sentAt: new Date(0).toISOString() }
+        : { ...author.session, conflict: { reports: [], roster: [] } };
+    Object.assign(state, { author: { session } });
+  });
+  assert.equal((await c.run()).targets.scratch.status, "removed");
+}
+
+test("legacy cleanup ignores an author past its delivery timeout", () =>
+  proveLegacyAuthorCleanup("ambiguous"));
+test("legacy cleanup ignores an author with conflict evidence", () =>
+  proveLegacyAuthorCleanup("conflict"));
 
 test("cleanup waits for a timed-out gate's live probe to record its late 429", async () => {
   const c = await cleanupFixture();

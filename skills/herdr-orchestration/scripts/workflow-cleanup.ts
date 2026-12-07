@@ -29,9 +29,11 @@ import {
   recordCleanupReceipt,
   requireHerdrTransport,
   requireThat,
+  type Review,
   type Transport,
   unsettledConsult,
   unresolvedWriters,
+  workerInFlight,
   type Workflow,
 } from "./workflow-state.ts";
 
@@ -262,14 +264,11 @@ function providerBusy(state: Workflow, now = Date.now()) {
 
 function cleanupBlockers(state: Workflow) {
   if (isLight(state)) return unresolvedWriters(state);
-  // Older states retain their original cleanup gate, including their plan-writing slot.
-  const old = state as Workflow & { author?: { session?: { status: string } } };
+  // Older states use the same in-flight rules for their retired plan-writing slot.
+  const old = state as Workflow & { author?: { session?: Review } };
   const pending = inFlight(state);
-  if (
-    ["reserved", "running", "ambiguous", "conflict"].includes(
-      old.author?.session?.status ?? "",
-    )
-  )
+  const author = old.author?.session;
+  if (author && workerInFlight(state, author))
     pending.push("legacy plan writer");
   return [...pending, ...unsettledConsult(state)];
 }

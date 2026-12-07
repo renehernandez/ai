@@ -237,6 +237,10 @@ test("GREEN skill-rule-evals: managed hosted errors stay visible and recovery re
     /transient read\s+failure keeps the monitor `waiting`/,
   );
   assert.match(workflow, /report the first probe error/);
+  assert.match(
+    workflow,
+    /blocks `finish` unless an exact\s+waiver covers `hosted:awaiting-user` or `hosted:failed`/,
+  );
   assert.match(workflow, /surviving probe group\s+holds its claim past expiry/);
   assert.match(workflow, /during a live provider claim or host cooldown/);
   assert.match(

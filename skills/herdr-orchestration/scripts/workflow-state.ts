@@ -617,15 +617,23 @@ export function requireNoConflict(state: Workflow) {
     "A delivery conflict stops new dispatch until adopt or an authorized retry-launch resolves it",
   );
 }
+export function workerInFlight(
+  state: Workflow,
+  worker: Review,
+  now = Date.now(),
+) {
+  return (
+    worker.status === "reserved" ||
+    worker.status === "running" ||
+    (worker.status === "ambiguous" &&
+      (!worker.adoptable || worker.adoptable.agentId !== worker.agentId) &&
+      !pastTimeout(state, worker, now)) ||
+    (worker.status === "conflict" && !worker.conflict)
+  );
+}
 function inFlightWorkers(state: Workflow, now: number) {
-  return workers(state).filter(
-    ({ worker }) =>
-      worker.status === "reserved" ||
-      worker.status === "running" ||
-      (worker.status === "ambiguous" &&
-        (!worker.adoptable || worker.adoptable.agentId !== worker.agentId) &&
-        !pastTimeout(state, worker, now)) ||
-      (worker.status === "conflict" && !worker.conflict),
+  return workers(state).filter(({ worker }) =>
+    workerInFlight(state, worker, now),
   );
 }
 const hostedInFlight = (state: Workflow) =>
@@ -662,6 +670,9 @@ export function unresolvedWriters(state: Workflow) {
     )
     .map(({ name }) => name);
 }
+const hostedNotRequired = (policy?: DeliveryPolicy) =>
+  policy?.ci === "not-required" && policy.reviewer === "not-required";
+
 export function workflowNotes(state: Workflow) {
   return [
     ...(state.notes ?? []),
@@ -676,7 +687,9 @@ export function workflowNotes(state: Workflow) {
     }),
     ...(state.hosted && state.hosted.status !== "completed"
       ? [`Hosted ${state.hosted.status}: ${state.hosted.evidence}`]
-      : !state.hosted && state.publication
+      : !state.hosted &&
+          state.publication &&
+          !hostedNotRequired(state.deliveryPolicy)
         ? ["No hosted probe result is recorded for the published head"]
         : []),
     ...(state.hostedRepairUsed
@@ -980,7 +993,9 @@ function phaseStep(state: Workflow): Step {
       "publication",
       "Publish Ready through Finish and record the observed publication",
     );
-  if (!state.decisions.hosted && reviewGates(state, "hosted").length)
+  const statusGate = unwaivedHostedStatus(state, "finish");
+  if (statusGate) return awaiting(hostedStatusMessage(statusGate));
+  if (!state.decisions.hosted && state.hosted?.findings.length)
     return changed("triage", "Triage the hosted feedback batch");
   if (openQuestions(state, "hosted", "finish").length)
     return awaiting(gates.questions("hosted"));
@@ -1312,9 +1327,28 @@ export const reservedHostedGateIds: ReadonlySet<string> = new Set([
   ...hostedStatuses.map(hostedStatusGateId),
 ]);
 
+function hostedStatusGate(state: Workflow) {
+  const status = state.hosted?.status;
+  if (status && status !== "completed" && status !== "timed-out")
+    return hostedStatusGateId(status);
+}
+function unwaivedHostedStatus(state: Workflow, requestedAction: string) {
+  const gate = hostedStatusGate(state);
+  return gate && !waiverFor(state, "hosted", requestedAction, gate)
+    ? gate
+    : undefined;
+}
+const hostedStatusMessage = (gate: string) =>
+  `${gate} needs user input or an exact scoped \`waiver\``;
+
 function reviewGates(state: Workflow, phase: Phase | "hosted") {
-  if (phase === "hosted")
-    return state.hosted?.findings.map(({ id }) => id) ?? [];
+  if (phase === "hosted") {
+    const gate = hostedStatusGate(state);
+    return [
+      ...(gate ? [gate] : []),
+      ...(state.hosted?.findings.map(({ id }) => id) ?? []),
+    ];
+  }
   const round = roundOf(state, phase);
   return reviewRoles[phase].flatMap((role) => {
     const review = round.reviews[role];
@@ -1367,8 +1401,16 @@ export function settled(
   requestedAction: string,
 ) {
   const gates = reviewGates(state, phase);
+  const statusGate =
+    phase === "hosted"
+      ? unwaivedHostedStatus(state, requestedAction)
+      : undefined;
+  if (statusGate) throw new Error(hostedStatusMessage(statusGate));
   const decisions = state.decisions[phase] ?? [];
-  const actionable = gates;
+  const actionable =
+    phase === "hosted"
+      ? gates.filter((gate) => gate !== hostedStatusGate(state))
+      : gates;
   requireThat(
     decisions.length === actionable.length &&
       new Set(actionable).size === actionable.length &&
@@ -1503,7 +1545,11 @@ async function requireContinuationSafe(
   verify: SlotVerifier | undefined,
 ) {
   const inProgress = inFlightWorkers(state, Date.now())
-    .filter(({ kind }) => kind === "implementer")
+    .filter(
+      ({ kind, worker }) =>
+        kind === "implementer" ||
+        (kind === "review" && worker.status === "reserved"),
+    )
     .map(({ name }) => name);
   requireThat(
     !inProgress.length,
@@ -1747,13 +1793,16 @@ export async function transition(
         !(phase === "planning"
           ? state.handoff
           : phase === "implementation"
-            ? publishedRound
+            ? publishedRound || state.repairs.implementation
             : state.repairs.hosted),
         "Triage is already consumed by the next phase",
       );
-      const ids = reviewGates(state, phase);
+      const statusGate =
+        phase === "hosted" ? hostedStatusGate(state) : undefined;
+      const ids = reviewGates(state, phase).filter((id) => id !== statusGate);
       const statusId =
-        phase === "hosted" && state.hosted?.status !== "completed"
+        phase === "hosted" &&
+        (!state.hosted || state.hosted.status === "timed-out")
           ? hostedStatusGateId(state.hosted?.status ?? "missing")
           : undefined;
       const supplied = input.decisions;
@@ -1893,7 +1942,8 @@ export async function transition(
         repairNeedingRepublication(
           archived?.repairs.hosted,
           archived?.publication,
-        )?.targetBase;
+        )?.targetBase ??
+        archived?.publication?.targetBase;
       requireThat(
         !reconciledBase || input.targetBase === reconciledBase,
         "Republication target base differs from the reconciled base",
@@ -1934,8 +1984,7 @@ export async function transition(
         delete state.hosted;
         delete state.hostedMonitor;
       }
-      const unmonitored =
-        policy.ci === "not-required" && policy.reviewer === "not-required";
+      const unmonitored = hostedNotRequired(policy);
       if (state.orchestration && !unmonitored) {
         const deadlineMs = input.deadlineMs ?? 30 * 60_000;
         requireThat(

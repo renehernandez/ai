@@ -303,6 +303,8 @@ survives deadlines, continuation, and republication. A surviving probe group
 holds its claim past expiry. Do not fan out recovery probes. If a 429 cannot
 be recorded, report the resume time and make no host calls or `tick` before
 then. A GitHub rate-limit 403 is an `awaiting-user` probe result, not a pass.
+An `awaiting-user` or `failed` probe result blocks `finish` unless an exact
+waiver covers `hosted:awaiting-user` or `hosted:failed`, respectively.
 A late result cannot complete the gate after its deadline. A transient read
 failure keeps the monitor `waiting` until the deadline;
 report the first probe error and again only when it changes. After a fresh
@@ -349,8 +351,9 @@ Republication must use the same Ready artifact and the reconciled target-base
 SHA, if one was recorded. Continuation does not replace a completed handoff;
 a different plan needs a new accepted workflow.
 
-Cleanup and continuation refuse live or unresolved writers. Reviewer-only or
-hosted-monitor activity may be left behind with a note. Cleanup still refuses
+Cleanup and continuation refuse live or unresolved writers. Continuation
+waits for reviewer launches to settle before resetting a round. Released
+reviewers or hosted monitors may be left behind with a note. Cleanup still refuses
 during a live provider claim or host cooldown. Cleanup needs separate user
 authority and the exact worktree head. It validates scratch and reserves the
 cleanup before stopping the watcher or touching targets. It excludes the
