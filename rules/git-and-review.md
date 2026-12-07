@@ -115,6 +115,26 @@ credentials or inaccessible required provider state is a blocker; transient
 provider delay remains under monitoring or a supported wakeup until a stop
 condition applies.
 
+### Keep review focused on the change
+
+Planning authors leave unchanged operational steps out of plans. In planning and
+implementation review, rely on evidence from configured CI, native hooks, and
+hosted reviewers for what it already verifies. Do not ask for duplicate proof or
+turn unchanged runbook steps, artifact handling or retention, or runtime
+procedures into planning or merge gates. If an observation about unchanged
+operations is useful, record it at most as a nonblocking `defer`.
+
+When a change modifies a CI rule, hook, review gate, or operational procedure,
+review the changed part and its consequences. For example, check whether a
+changed shared CI path filter skips jobs for other consumers; do not turn
+unchanged jobs or an unchanged post-merge step into new gates. Tie any new
+blocking condition to a hazard introduced or materially worsened by the
+proposal or exact diff.
+
+Existing required gates and their evidence rules still hold. Configuration alone
+does not prove coverage or success. Missing, failed, or stale required evidence
+does not pass.
+
 ## Hosted feedback follow-through
 
 This is the canonical policy for automated PR/MR feedback dispositions, proposed
