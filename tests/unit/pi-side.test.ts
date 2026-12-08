@@ -63,7 +63,7 @@ function tabNewArguments(calls: Call[]) {
   };
 }
 
-test("/orchestrate is plan-only and opens exactly one tab with the plan and verbatim orders", async () => {
+test("/orchestrate is planner-only and opens exactly one tab with the plan and verbatim orders", async () => {
   const hooks = hooksDirectory();
   const terminal = process.env.HC_TERMINAL_ID;
   process.env.HC_TERMINAL_ID = "t8";
@@ -81,7 +81,7 @@ test("/orchestrate is plan-only and opens exactly one tab with the plan and verb
     };
     registerOrchestrate(pi, "orchestrator", hooks);
     assert.equal(commands.size, 0);
-    registerOrchestrate(pi, "plan", hooks);
+    registerOrchestrate(pi, "planner", hooks);
     const command = commands.get("orchestrate");
     assert.ok(command);
     const ctx = { cwd: "/work/tree", ui: { notify: () => {} } };

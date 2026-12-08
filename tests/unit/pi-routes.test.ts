@@ -127,7 +127,7 @@ test("both profiles append the /side extension to Pi settings without removing o
   }
 });
 
-test("only plan has multiple family routes and worker labels name their family", () => {
+test("only planner has multiple family routes and worker labels name their family", () => {
   const roles: Record<string, { label: string; routes: string[] }> = JSON.parse(
     readFileSync("hooks/pi/routes/roles.json", "utf8"),
   );
@@ -136,7 +136,7 @@ test("only plan has multiple family routes and worker labels name their family",
       Object.entries(roles).map(([role, entry]) => [role, entry.routes]),
     ),
     {
-      plan: ["opus:medium", "fable:medium"],
+      planner: ["opus:medium", "fable:medium"],
       orchestrator: ["sonnet:high"],
       implementer: ["sol:high"],
       "review-correctness": ["opus:medium"],
@@ -150,7 +150,7 @@ test("only plan has multiple family routes and worker labels name their family",
     },
   );
   for (const [role, entry] of Object.entries(roles)) {
-    if (role === "plan" || role === "orchestrator") continue;
+    if (role === "planner" || role === "orchestrator") continue;
     const family = entry.routes[0].split(":")[0];
     assert.equal(
       entry.label.split(" · ")[0],
@@ -202,7 +202,7 @@ test("Opus is the subscription-backed default and Claude bridge settings disable
   // The orchestrator takes a route spec rather than a tuple, so pick a worker role.
   const bridgeEntry = Object.entries(routes).find(
     ([role, route]) =>
-      role !== "plan" &&
+      role !== "planner" &&
       role !== "orchestrator" &&
       route.routes[0].startsWith("claude-bridge/"),
   );
@@ -231,7 +231,7 @@ test("Opus is the subscription-backed default and Claude bridge settings disable
   assert.equal(env.CLAUDE_CODE_USE_BEDROCK, undefined);
 });
 
-test("primary and secondary consult planners have purpose names and one fixed route", () => {
+test("primary and secondary consult roles have purpose names and one fixed route", () => {
   assert.equal(routes["planner-astra"], undefined);
   assert.equal(routes["planner-fable"], undefined);
   for (const table of ["personal", "work"]) {

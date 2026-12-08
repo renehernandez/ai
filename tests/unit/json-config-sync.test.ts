@@ -494,7 +494,7 @@ const repoRoot = join(import.meta.dirname, "../..");
 const ORCHESTRATOR_ARGV = [
   "sh",
   "-c",
-  'exec node "$HOME/.agents/hooks/pi/launch.ts" plan',
+  'exec node "$HOME/.agents/hooks/pi/launch.ts" planner',
 ];
 const NEW_ORCHESTRATOR_SPACE = {
   command: "space.new",

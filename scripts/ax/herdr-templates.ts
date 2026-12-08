@@ -28,19 +28,19 @@ function render(
   };
 }
 
-// One template per plan route and per consult planner, generated from a profile's route table.
+// One template per planner route and per consult role.
 export function herdrTemplates(table: RouteTable): HerdrTemplate[] {
-  const plan = table.plan;
-  if (!plan) throw new Error("herdr_templates_invalid: plan");
-  const templates = plan.routes.map((spec, index) => {
+  const planner = table.planner;
+  if (!planner) throw new Error("herdr_templates_invalid: planner");
+  const templates = planner.routes.map((spec, index) => {
     const route = parseRoute(spec);
     return render(
       index === 0 ? "ax-plan" : `ax-plan-${route.model}`,
-      `${plan.label} on ${spec}.`,
+      `${planner.label} on ${spec}.`,
       [
         "node",
         LAUNCHER,
-        "plan",
+        "planner",
         "--provider",
         route.provider,
         "--model",

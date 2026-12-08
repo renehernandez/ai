@@ -171,7 +171,7 @@ export function registerOrchestrate(
   role: string,
   hooks = directory,
 ): void {
-  if (role !== "plan") return;
+  if (role !== "planner") return;
   const used = new Map<string, number>();
   pi.registerCommand("orchestrate", {
     description: "Open an orchestrator tab for a plan",

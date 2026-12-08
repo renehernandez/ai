@@ -198,7 +198,7 @@ compare contents, so use `pnpm ax configs status` and
 
 `runtime.configs.herdrTemplates` owns the `ax-*.md` files in
 `~/.config/herdr-core/templates`: one planner template per planner
-route (`ax-plan` on the default route) and one per consult planner.
+route (`ax-plan` on the default route) and one per consult role.
 AX generates each from the selected profile's route table, so a person can start
 `hc run ax-plan "task"` on exactly a tracked route. Each template has
 an empty body, because herdr-core sends a nonempty body as a first prompt.
@@ -253,7 +253,7 @@ doesn't ship. Sync refuses anything else.
 - `global."cmd-k cmd-s"` = `"projects.new_space"`: opens the New space
   chooser. Herdr delivers the command to the shown `projects` sidebar, so the
   key works only while the `projects` layout shows.
-- `global."cmd-n"` = `{"command": "space.new", "args": {"argv": ["sh", "-c", "exec node \"$HOME/.agents/hooks/pi/launch.ts\" plan"]}}`:
+- `global."cmd-n"` = `{"command": "space.new", "args": {"argv": ["sh", "-c", "exec node \"$HOME/.agents/hooks/pi/launch.ts\" planner"]}}`:
   a plain new space, in the focused terminal's folder, that starts the
   managed planner. `sh` expands `$HOME` because Herdr passes argv
   unexpanded, and the launcher picks the route from the installed route
@@ -320,8 +320,8 @@ app. Authenticate Pi's
 `openai-codex` provider with your ChatGPT account. This repository does not
 supply or synchronize credentials. The managed launcher targets Pi 1.7.0 with
 the pinned pi-mcp-adapter 7.0.0 and pi-claude-bridge 0.13.0. Older adapter releases do not support Pi 1.x.
-Side sessions also load the pinned pi-web-search 1.7.0.
-Orchestrator and side sessions also load the pinned pi-copy-message 4.0.16,
+Planner and side sessions load the pinned pi-web-search 1.7.0.
+Planner, orchestrator, and side sessions load the pinned pi-copy-message 4.0.16,
 which provides `/copy-message` and `/copy-user`. Other managed roles refuse an
 `npm:pi-copy-message` spec passed with `-e`. AX does not load the package in
 unmanaged `pi` sessions: install it with `pi install` to keep it, or pass
@@ -361,13 +361,21 @@ Reviewers are read-only and receive no MCP. Route
 changes apply to new sessions; existing sessions keep their launch
 configuration.
 If a saved workflow still points to a previous route, initialize a new workflow
-before launching more workers.
+before launching more workers. The old launch argument `plan` is refused.
+If an `ax-plan` template still passes it, sync from the merged default branch
+to regenerate the template; the template name stays the same.
+After the post-merge `ax sync`, relaunch any planner session started as `plan`:
+the updated policy rejects its old contract on `/reload` or on restart with
+that contract.
 
-A new Herdr space starts `plan` on its default route, as does
+A new Herdr space starts `planner` on its default route, as does
 `hc run ax-plan "task"`. Use `/model` to switch to the other listed route.
-The planner writes the plan in `.agents/plans/` and can ship a small change
-when asked and allowed by repository policy. Type `/orchestrate` followed by
-the plan path and any standing orders to launch the
+The planner is a session role, not a lifecycle mode. It loads the skills that
+match the request. In Explore it reports findings in chat without writing and
+can use [`web_search`](#web-search) for current evidence. It writes a plan in `.agents/plans/`
+only in Plan, after settling material decisions in conversation. It can ship a
+small change when asked and allowed by repository policy. Type `/orchestrate`
+followed by the plan path and any standing orders to launch the
 [light workflow](../skills/herdr-orchestration/references/workflow.md) in a
 new tab in the same space. The orchestrator runs one review per phase, then
 publishes Ready and follows required hosted feedback. Workers are hidden sub-agents under the orchestrator's Herdr tab. To
@@ -392,9 +400,9 @@ Mobile:
 If a work-machine policy forbids Remote Login, desktop and orchestration still
 work; only mobile access is lost on that machine.
 
-Two deep consult planners, named by role so a model swap only edits the route
-table, give advice: `consult-primary` and `consult-secondary`. Ask the
-orchestrator to "ask the primary consult", "get both planners' take", or name a
+Two consult roles, named so a model swap only edits the route table, give
+advice: `consult-primary` and `consult-secondary`. Ask the orchestrator to
+"ask the primary consult", "get both consults' advice", or name a
 model such as "ask Fable"; it runs the runner's `consult` action and passes the
 advice to the user. Consults never block review or handoff. Start an advisory
 session directly with `hc run ax-consult-primary "question"` or
@@ -496,18 +504,8 @@ handshake; it is never typed into the tab, where a shell could read it.
 mean the session started: a launch failure shows its error line in the side
 tab, which stays open, and a fast failure also shows a Herdr error toast.
 
-Web search uses `pi-web-search` with AX's own config,
-`~/.agents/hooks/pi/web-search.json` (installed from `hooks/pi/web-search.json`),
-which the launcher passes through `PI_WEB_SEARCH_CONFIG`. It names a fixed
-backend, `openai-codex/gpt-6.1-terra`, independent of the conversation model. To
-switch backend, edit `provider` and `model` there and run `pnpm ax sync`. AX
-never reads or writes `~/.pi/agent/web-search.json`. When search fails, the
-side session says so and answers from the repository.
-
-Search can carry text out of the machine. A prompt injection in a file or web
-page could put worktree content, including an untracked `.env`, into a query.
-The side prompt forbids it, but nothing enforces it. Do not open a side session
-in a worktree whose secrets must not leave the machine.
+Side sessions share the planner's [web search config and risks](#web-search).
+When search fails, the side session says so and answers from the repository.
 
 Managed sessions register `/side` through the adapter. Plain Pi sessions load
 `~/.agents/hooks/pi/side.ts` from `extensions` in `~/.pi/agent/settings.json`,
@@ -523,13 +521,30 @@ To roll back, run no `ax sync` between steps 1 and 3:
    `~/.pi/agent/settings.json` by hand. Config sync never removes it.
 3. Fast-forward the clean `main` worktree to the revert, then run
    `pnpm ax sync` and `pnpm ax validate` from it. Hook sync then removes
-   `side.ts`, `web-search.json`, and the `side` route.
+   `side.ts` and the `side` route. Keep `web-search.json` if the planner still
+   uses it.
 4. Close open side tabs.
 
 A successful config validation does not prove model availability or subscription
 eligibility: the workflow rejects authentication, quota, provider, model-identity,
 empty/truncated review-output, and missing-reviewer-evidence failures without a
 billing or model fallback.
+
+### Web search
+
+Planner and side sessions share AX's `~/.agents/hooks/pi/web-search.json`,
+installed from `hooks/pi/web-search.json`. The launcher passes it through
+`PI_WEB_SEARCH_CONFIG` and refuses to start either role if the config is
+missing or unreadable. The config pins a backend, `openai-codex/gpt-6.1-terra`,
+independent of the conversation model. To switch backends, edit `provider` and
+`model` in the source config and sync from the merged default branch. AX never
+reads or writes `~/.pi/agent/web-search.json`.
+
+Search can carry text out of the machine. A prompt injection in a file or web
+page could put worktree content, including an untracked `.env`, into a query.
+The planner and side prompts forbid this, but the rule is advisory: the launcher
+does not inspect queries for sensitive content. Do not open a planner or side
+session in a worktree whose secrets must not leave the machine.
 
 ## Synchronize repo-local OpenSpec
 

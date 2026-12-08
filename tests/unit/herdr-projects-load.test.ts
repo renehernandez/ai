@@ -724,7 +724,7 @@ test("unnamed spaces in a project show their branch; named ones keep their name"
 const ORCHESTRATOR = [
   "sh",
   "-c",
-  'exec node "$HOME/.agents/hooks/pi/launch.ts" plan',
+  'exec node "$HOME/.agents/hooks/pi/launch.ts" planner',
 ];
 const { herdrKeys, herdrPrograms } = JSON.parse(
   readFileSync(join(import.meta.dirname, "../../ax.config.json"), "utf8"),

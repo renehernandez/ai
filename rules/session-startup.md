@@ -48,7 +48,7 @@ the sidebar, with a short summary of about 40 characters or less, such as
 `Sidebar Esc fix`.
 
 - **Managed Pi sessions** (started by the AX Pi launcher with a managed role):
-  the adapter names the space automatically for the `plan` role only,
+  the adapter names the space automatically for the `planner` role only,
   after the first substantive prompt and then every 5 user prompts. Other
   managed roles leave the space name to the planner's adapter.
 - **Unmanaged top-level sessions** (plain Pi in a

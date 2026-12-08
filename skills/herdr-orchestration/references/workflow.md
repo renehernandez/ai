@@ -7,15 +7,18 @@ user authority, as do deployment and cleanup.
 
 ## Roles
 
-New Herdr spaces and `ax-plan` templates start `plan`. It does discovery,
-writes `.agents/plans/<slug>.md`, and can ship a small change when asked and
-allowed by project policy. `/model` may switch between the planner's listed
-routes. [`roles.json`](../../../hooks/pi/routes/roles.json) is authoritative.
+New Herdr spaces and `ax-plan` templates start `planner`, a session role, not
+a lifecycle mode. It loads the skills that match the request. In Explore it
+reports findings in chat without writing, and can use `web_search` for current
+external evidence. It writes `.agents/plans/<slug>.md` only in Plan, after
+settling material decisions in conversation. It can ship a small change when
+asked and allowed by project policy. `/model` may switch between the planner's
+listed routes. [`roles.json`](../../../hooks/pi/routes/roles.json) is authoritative.
 AX resolves those roles and the selected profile's `hooks/pi/routes/<profile>.json`
 into `~/.agents/hooks/pi/routes.json`. Workers keep the exact route set at
 launch; never substitute a model.
 
-In `plan`, type `/orchestrate .agents/plans/<slug>.md` followed by any standing
+In `planner`, type `/orchestrate .agents/plans/<slug>.md` followed by any standing
 orders. It opens a tab in the same space and worktree and passes the text
 once after the adapter handshake. This is not authenticated approval: anyone
 who can type in the terminal can start an orchestrator.
@@ -28,9 +31,10 @@ exact artifact for their assigned lenses. An implementer completes one
 handoff or repair, verifies, commits through native hooks, reports, then
 stops. Workers do not dispatch, push, publish, or merge.
 
-`plan` and `orchestrator` use the regular write tools and may run Herdr
-commands. Implementer agent calls still use the read-only Herdr allow-list;
-a person's `!` commands do not. Force-push, deletion, new-space creation,
+`planner` and `orchestrator` use the regular write tools and may run Herdr
+commands. The planner also has web search.
+Implementer agent calls still use the read-only Herdr allow-list; a person's
+`!` commands do not. Force-push, deletion, new-space creation,
 MCP configuration/authentication, and generic agent-creation policy stay in
 force. Shell discipline in `rules/command-and-tools.md` is guidance. These
 controls are not an OS sandbox and do not apply to direct unmanaged Pi sessions.
@@ -100,14 +104,14 @@ evidence:
   the terminal is active, or its `turn` advanced past the startup turn. The
   worker returns to monitoring. An ended terminal that received its assignment
   but wrote no reply never answers, so it records `failed` for an implementer
-  or repair and `degraded` for a reviewer or planner. A structured `not_found`
+  or repair and `degraded` for a reviewer or consult role. A structured `not_found`
   row is ended with no turn advance: if the digest was received, record
-  `failed` for an implementer, or `degraded` for a reviewer or consult
-  planner, rather than returning to monitoring.
+  `failed` for an implementer, or `degraded` for a reviewer or consult role,
+  rather than returning to monitoring.
 - undelivered: the 60-second queue window has passed since the send, there is
   no digest or turn advance, and the terminal is quiet, ended, or confirmed
   absent. The runner stops a terminal that still has a row and records
-  `undelivered`, or degrades a reviewer or consult planner after its retry.
+  `undelivered`, or degrades a reviewer or consult role after its retry.
 - otherwise, nothing is decided.
 
 Each tick evaluates ambiguous workers, and released workers whose `turn` has
@@ -187,7 +191,7 @@ and any pending hosted gate
 without blocking, records each completion once, and never dispatches. After a
 worker outcome is saved, the winning recorder makes one best-effort `hc kill`
 for a verified terminal observed quiet or errored if the worker completed,
-a reviewer or consult planner degraded. A failed implementer is left alive so a
+a reviewer or consult role degraded. A failed implementer is left alive so a
 person can request a corrected report and then run `tick` to obtain the exact
 `adopt` input. The same routing applies to a still-ambiguous implementer with a
 verified report. Tick records or clears the adoptable evidence only on change;
@@ -216,7 +220,7 @@ fails because a 429 could not be recorded, tell the user in the same turn.
 The orchestrator makes no call on the named host and runs no `tick` before
 the named resume time.
 
-While any worker, consult planner, ambiguous delivery, or hosted gate is in
+While any worker, consult role, ambiguous delivery, or hosted gate is in
 flight, the runner keeps exactly one workflow watcher: a `--rm --no-notify`
 terminal labelled `ax.role=watcher`, a child of the orchestrator's own terminal,
 the caller's `HC_TERMINAL_ID`. A dispatch or tick with work in flight and no
@@ -264,14 +268,14 @@ standing orders verbatim. Amended and retired versions stay in history but never
 reach a worker. Project-specific delivery adaptations belong in the register,
 not in pasted prompts.
 
-## Consult planners
+## Consult roles
 
 The `consult-primary` and `consult-secondary` roles advise but do not write or
 review. Use `consult` with a brief and optionally select one or both. Map a
-model name to the planner whose route label shows it. Advice is not a gate for
+model name to the consult role whose route label shows it. Advice is not a gate for
 review, handoff, or repair. Consults have no shell and use MCP only for research.
 The watcher records advice or degradation; finish waits for the consult to
-settle. `adopt` refuses planners. `side` is a person-started read-only tab
+settle. `adopt` refuses consult roles. `side` is a person-started read-only tab
 outside the runner. Its `ax.role=side` label does not make it a workflow
 worker and it has no shell, edits, or MCP.
 
@@ -331,7 +335,7 @@ node ~/.agents/skills/herdr-orchestration/scripts/workflow.ts STATE ACTION INPUT
 | `publication` | Observed `artifactUrl`, `head`, `targetBase`, `ready: true`, `evidence`, source policy fingerprint and policy-required `reviewer`. If required, provide Finish's `probeCommand` argv with matching `--ci-policy`, `--reviewer`, `--policy-evidence`, and `--bot-login` only for a configured reviewer; optional `deadlineMs`. |
 | `finish` | Final observed publication fields and evidence. No merge. |
 | `tick` | No input. Record outcomes, one hosted probe when allowed, and the next step with `notes`. It verifies adoption and conflict evidence without adopting or dispatching. |
-| `consult` | `briefPath` and optional `planners`. |
+| `consult` | `briefPath` and optional `roles`. |
 | `adopt`, `retry-launch`, `retry-handoff` | Use the exact worker identity and recovery evidence in the saved state and tick output. See [delivery evidence](#delivery-evidence-and-recovery). |
 | `waiver` | `phase`, exact `target`, `requestedAction`, current `failedGates`, and `reason`. Records only the scoped disposition. |
 | `continuation` | `batchId`, `authorizationSource`, `purpose`, `allowedPhases`, exact `expectedHead` and `artifactUrl` when published. Resets only the named scope and never discards unresolved writers. |

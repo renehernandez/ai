@@ -222,7 +222,9 @@ scoped terminal actions.
 
 ## Managed Pi delivery
 
-New Herdr spaces start `plan`. `/orchestrate` opens the light workflow on a
+New Herdr spaces start `planner`, a session role, not a lifecycle mode.
+Use it for read-only exploration and web research, or to write a plan once
+Plan decisions are settled. `/orchestrate` opens the light workflow on a
 chosen plan: one review per phase, one local repair, and Ready publication.
 The active managed contract overrides generic draft and re-review defaults.
 The AI repository ships one coherent final MR; its size targets are advisory.

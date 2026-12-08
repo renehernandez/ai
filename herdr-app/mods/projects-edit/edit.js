@@ -202,7 +202,7 @@ export async function newWorktree(io, dir, name) {
 export const ORCHESTRATOR_ARGV = [
   "sh",
   "-c",
-  'exec node "$HOME/.agents/hooks/pi/launch.ts" plan',
+  'exec node "$HOME/.agents/hooks/pi/launch.ts" planner',
 ];
 
 // A fresh worktree of the project at dir, then a space in it that starts the

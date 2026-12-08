@@ -365,7 +365,7 @@ function assertConflictAdoptionStopContract(workflow: string) {
 function assertFailedImplementerRecoveryContract(workflow: string) {
   assert.match(
     workflow.replace(/\s+/g, " "),
-    /a reviewer or consult planner degraded\. A failed implementer is left alive so a person can request a corrected report and then run `tick` to obtain the exact `adopt` input/,
+    /a reviewer or consult role degraded\. A failed implementer is left alive so a person can request a corrected report and then run `tick` to obtain the exact `adopt` input/,
     "Failed implementers must stay live for report correction and adoption",
   );
 }
@@ -473,7 +473,7 @@ test("GREEN skill-rule-evals: AX installs the Herdr projects sidebar, only its k
             argv: [
               "sh",
               "-c",
-              'exec node "$HOME/.agents/hooks/pi/launch.ts" plan',
+              'exec node "$HOME/.agents/hooks/pi/launch.ts" planner',
             ],
           },
         },
@@ -488,7 +488,7 @@ test("GREEN skill-rule-evals: AX installs the Herdr projects sidebar, only its k
         value: [
           "sh",
           "-c",
-          'exec node "$HOME/.agents/hooks/pi/launch.ts" plan',
+          'exec node "$HOME/.agents/hooks/pi/launch.ts" planner',
         ],
       },
     ],
@@ -680,7 +680,7 @@ test("GREEN skill-rule-evals: the workflow contract, docs and bootstrap name onl
   }
 });
 
-test("GREEN skill-rule-evals: consult planners advise without shell or edits, without gating and never change the plan themselves", () => {
+test("GREEN skill-rule-evals: consult roles advise without shell or edits, without gating and never change the plan themselves", () => {
   const contract = read("skills/herdr-orchestration/references/workflow.md");
   assert.match(
     contract,
@@ -694,8 +694,8 @@ test("GREEN skill-rule-evals: consult planners advise without shell or edits, wi
     contract,
     /Consults have no shell and use MCP only for research/,
   );
-  assert.match(contract, /`adopt` refuses planners/);
-  assert.match(contract, /\| `consult` \| `briefPath` and optional `planners`/);
+  assert.match(contract, /`adopt` refuses consult roles/);
+  assert.match(contract, /\| `consult` \| `briefPath` and optional `roles`/);
 });
 
 test("GREEN skill-rule-evals: the side role is a person-started managed role outside the runner, read-only without MCP", () => {
@@ -710,7 +710,7 @@ test("GREEN skill-rule-evals: the side role is a person-started managed role out
   );
 });
 
-test("RED skill-rule-evals: consult planners take purpose names, so a model swap only edits routes, model-name requests map through route labels, and docs name no routed model", () => {
+test("RED skill-rule-evals: consult roles take purpose names, so a model swap only edits routes, model-name requests map through route labels, and docs name no routed model", () => {
   const contract = read("skills/herdr-orchestration/references/workflow.md");
   const skill = read("skills/herdr-orchestration/SKILL.md");
   const docs = read("docs/ax.md");
@@ -718,11 +718,11 @@ test("RED skill-rule-evals: consult planners take purpose names, so a model swap
     assert.doesNotMatch(text, /planner-astra|planner-fable|ax-planner-/);
   assert.match(
     contract,
-    /Map a\s+model name to the planner whose route label shows it/,
+    /Map a\s+model name to the consult role whose route label shows it/,
   );
   assert.match(
     skill,
-    /write a consult brief and run `consult`\. Map a model\s+name to the planner whose route label shows it\./,
+    /write a consult brief and run `consult`\. Map a model\s+name to the consult role whose route label shows it\./,
   );
   assert.match(docs, /`consult-primary`[\s\S]*`consult-secondary`/);
   assert.match(docs, /hc run ax-consult-primary "question"/);
@@ -738,7 +738,7 @@ test("GREEN skill-rule-evals: the planner supplies the file, then handoff checks
   const skill = read("skills/herdr-orchestration/SKILL.md");
   assert.match(
     contract,
-    /New Herdr spaces and `ax-plan` templates start `plan`/,
+    /New Herdr spaces and `ax-plan` templates start `planner`/,
   );
   assert.match(
     contract,
@@ -1286,7 +1286,7 @@ test("GREEN skill-rule-evals: both profiles install the startup rule that names 
   assert.match(startup, /herdr-app do space\.rename/);
   // Managed workers carry no herdr.* label (workflow.ts runArgs); their `parent` keeps them from renaming the space.
   assert.match(startup, /has a `parent`, it is a sub-agent or worker/);
-  assert.match(startup, /automatically for the `plan` role only/);
+  assert.match(startup, /automatically for the `planner` role only/);
   assert.match(
     startup,
     /after the first substantive prompt and then every 5 user prompts/,
@@ -2145,7 +2145,7 @@ test("GREEN skill-rule-evals: session handoff, worker handoff, and orchestration
   // An ended terminal that received its assignment but never replied settles instead of ticking forever.
   assert.match(
     workflow,
-    /An ended terminal that received its assignment\s+but wrote no reply never answers, so it records `failed` for an implementer\s+or repair and `degraded` for a reviewer or planner/,
+    /An ended terminal that received its assignment\s+but wrote no reply never answers, so it records `failed` for an implementer\s+or repair and `degraded` for a reviewer or consult role/,
   );
   assert.match(
     read("skills/herdr-orchestration/scripts/workflow.ts"),

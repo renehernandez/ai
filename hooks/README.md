@@ -105,8 +105,8 @@ Then run hook validation against isolated runtime roots before publication.
 
 ## Managed Pi roles
 
-New spaces launch `plan`; `/orchestrate` opens the runner session on the chosen
-plan. The [role table](pi/routes/roles.json) owns route assignments and the
+New spaces launch `planner`; `/orchestrate` opens the runner session on the
+chosen plan. The [role table](pi/routes/roles.json) owns route assignments and the
 [light workflow](../skills/herdr-orchestration/references/workflow.md) owns
-session behavior. `plan` and `orchestrator` keep Git force-push and deletion
+session behavior. `planner` and `orchestrator` keep Git force-push and deletion
 protection; the implementer alone has a Herdr command allow-list.

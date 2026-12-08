@@ -240,7 +240,7 @@ test("agents name their Herdr space after the current work", () => {
   // Managed Pi: only the planner renames, automatically and on a cadence.
   assert.match(
     startup,
-    /adapter names the space automatically for the `plan` role only/,
+    /adapter names the space automatically for the `planner` role only/,
   );
   assert.match(
     startup,

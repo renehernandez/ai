@@ -448,6 +448,11 @@ test("top-level sync applies the selected profile's configs and Pi route table",
         "ax-plan.md",
         "reviewer.md",
       ]);
+      for (const file of ["ax-plan.md", "ax-plan-claude-fable-5-2.md"])
+        assert.match(
+          readFileSync(join(templates, file), "utf-8"),
+          /launch\.ts planner --provider /,
+        );
       assert.match(
         readFileSync(join(templates, "ax-consult-secondary.md"), "utf-8"),
         profile === "personal"

@@ -24,11 +24,10 @@ import {
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const mcpPackage = "npm:pi-mcp-adapter@7.0.0";
-// Only the side role loads web search.
 const webSearchPackage = "npm:pi-web-search@1.7.0";
 // Only the sessions a person talks to load the copy commands.
 const copyMessagePackage = "npm:pi-copy-message@4.0.16";
-const copyMessageRoles = new Set(["orchestrator", "plan", "side"]);
+const copyMessageRoles = new Set(["orchestrator", "planner", "side"]);
 // A caller-supplied pi-copy-message spec of any version replaces the pin.
 // Pi trims the text after `npm:` and reads a version only when one follows `@`.
 function isCopyMessageSpec(value: string): boolean {
@@ -36,8 +35,10 @@ function isCopyMessageSpec(value: string): boolean {
   const spec = value.slice("npm:".length).trim();
   return /^pi-copy-message(@.+)?$/u.test(spec);
 }
-// The side session's search backend; the package re-reads it on every search.
+// The package re-reads the shared AX config on every search.
 const webSearchConfig = join(directory, "web-search.json");
+const usesWebSearch = (role: string) =>
+  allowedTools(role).includes("web_search");
 const sideQuestionFlag = "--side-question";
 
 export function encodeSideQuestion(question: string): string {
@@ -79,7 +80,7 @@ export function validateRoutes(table: RouteTable): RouteTable {
       typeof entry?.label !== "string" ||
       !Array.isArray(entry.routes) ||
       entry.routes.length === 0 ||
-      (role !== "plan" && entry.routes.length !== 1)
+      (role !== "planner" && entry.routes.length !== 1)
     )
       throw new Error(`Invalid managed route table entry: ${role}`);
     entry.routes.forEach(parseRoute);
@@ -91,13 +92,13 @@ function launchRoutes(role: string, rest: string[], table: RouteTable) {
   const routes = (table[role]?.routes ?? []).map(parseRoute);
   if (
     routes.length &&
-    (role === "plan" || role === "orchestrator") &&
+    (role === "planner" || role === "orchestrator") &&
     (!rest.length || rest[0].startsWith("-"))
   )
     return { routes, tail: rest };
   const [provider, model, thinking, ...tail] = rest;
   if (
-    role === "plan" ||
+    role === "planner" ||
     routes.length !== 1 ||
     routeSpec({ provider, model, thinking }) !== routeSpec(routes[0])
   )
@@ -211,7 +212,7 @@ export function launchArguments(
       ) {
         if (!copyMessageRoles.has(role))
           throw new Error(
-            "pi-copy-message loads only in orchestrator, plan, and side sessions",
+            "pi-copy-message loads only in orchestrator, planner, and side sessions",
           );
         callerCopyMessage = true;
       }
@@ -225,7 +226,7 @@ export function launchArguments(
     model,
     thinking,
     nonce: randomUUID(),
-    ...(role === "plan" ? { routes } : {}),
+    ...(role === "planner" ? { routes } : {}),
   });
   args.push(
     "--provider",
@@ -239,7 +240,8 @@ export function launchArguments(
     // The launcher decides trust because a worker cannot answer Pi's trust prompt.
     trusted ? "--approve" : "--no-approve",
   );
-  if (role === "plan") args.push("--models", routes.map(routeSpec).join(","));
+  if (role === "planner")
+    args.push("--models", routes.map(routeSpec).join(","));
   // A side session is disposable: no saved session, skills, or prompt templates.
   if (role === "side")
     for (const flag of ["--no-session", "--no-skills", "--no-prompt-templates"])
@@ -247,7 +249,7 @@ export function launchArguments(
   const extension = providerPackage(provider);
   if (extension) args.push("-e", extension);
   if (usesMcp(role)) args.push("-e", mcpPackage);
-  if (role === "side") args.push("-e", webSearchPackage);
+  if (usesWebSearch(role)) args.push("-e", webSearchPackage);
   if (copyMessageRoles.has(role) && !callerCopyMessage)
     args.push("-e", copyMessagePackage);
   args.push(
@@ -266,17 +268,20 @@ function prepare(argv: string[]) {
     "../../skills/herdr-orchestration/references/workflow.md",
   );
   accessSync(join(directory, "enforcement.ts"), constants.R_OK);
-  if (launch.contract.role !== "plan" && !readFileSync(workflow, "utf8").trim())
+  if (
+    launch.contract.role !== "planner" &&
+    !readFileSync(workflow, "utf8").trim()
+  )
     throw new Error("Mandatory Pi workflow is empty");
   const env: NodeJS.ProcessEnv = {
     ...launchEnvironment(launch.contract.provider),
     AX_PI_CONTRACT: JSON.stringify(launch.contract),
-    ...(launch.contract.role !== "plan"
+    ...(launch.contract.role !== "planner"
       ? { AX_PI_WORKFLOW_FILE: workflow }
       : {}),
   };
   if (launch.question) env[sideQuestionVariable] = launch.question;
-  if (launch.contract.role === "side") {
+  if (usesWebSearch(launch.contract.role)) {
     // Without its config the package would search with the conversation model.
     accessSync(webSearchConfig, constants.R_OK);
     env.PI_WEB_SEARCH_CONFIG = webSearchConfig;
