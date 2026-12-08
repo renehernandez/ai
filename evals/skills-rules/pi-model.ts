@@ -44,7 +44,7 @@ export function readEvalModel(
     );
     if (!profile)
       throw new Error(
-        "no AX profile is selected; run pnpm ax sync --profile <name> or set AX_EVAL_PROFILE",
+        "no AX profile is selected; run vp run ax sync --profile <name> or set AX_EVAL_PROFILE",
       );
     const { provider, model } = resolvePiFamily(
       profile,

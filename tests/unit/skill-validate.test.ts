@@ -1,3 +1,4 @@
+// charter-contracts: skill-portability
 import assert from "node:assert/strict";
 import {
   mkdirSync,
@@ -13,13 +14,13 @@ import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { main, validateSkillFolder } from "../../scripts/skill-validate.ts";
 
-function withTempSkill(
+function withTempSkill<T>(
   name: string,
   skillMarkdown: string,
-  testBody: (skillPath: string) => void,
+  testBody: (skillPath: string) => T,
   openAiMetadata?: string,
   files: Record<string, string> = {},
-): void {
+): T {
   const root = mkdtempSync(join(tmpdir(), "skill-validate-"));
   const skillPath = join(root, name);
 
@@ -38,7 +39,7 @@ function withTempSkill(
       writeFileSync(fullPath, content);
     }
 
-    testBody(skillPath);
+    return testBody(skillPath);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -198,7 +199,7 @@ Put shared helpers in runtime.reusableScripts.
 });
 
 test("rejects installed runtime and machine-specific paths in non-ax-cli skill text", () => {
-  withTempSkill(
+  const { errors } = withTempSkill(
     "runtime-path-skill",
     `---
 name: runtime-path-skill
@@ -209,15 +210,13 @@ description: Use when testing portable path boundaries.
 
 Read ~/.codex/skills/example and /Users/rene.hernandez/work/projects/ai.
 `,
-    (skillPath) => {
-      const errors = validateSkillFolder(skillPath).errors.join("\n");
-
-      assert.match(errors, /portable-boundary: .*installed runtime roots/);
-      assert.match(
-        errors,
-        /portable-boundary: .*machine-specific absolute paths/,
-      );
-    },
+    (skillPath) => validateSkillFolder(skillPath),
+  );
+  const messages = errors.join("\n");
+  assert.match(messages, /portable-boundary: .*installed runtime roots/);
+  assert.match(
+    messages,
+    /portable-boundary: .*machine-specific absolute paths/,
   );
 });
 
@@ -237,21 +236,32 @@ Store primary plan artifacts in .agents/plans so they live with the repo.
   );
 });
 
-test("rejects repo-root skill script command examples in non-ax-cli skill text", () => {
-  withTempSkill(
-    "command-skill",
-    `---
+const commandSkillMarkdown = `---
 name: command-skill
 description: Use when testing command examples.
 ---
 
 # Command Skill
+`;
 
-Run \`pnpm exec tsx skills/command-skill/scripts/command.ts\`.
-`,
-    (skillPath) =>
-      assertInvalid(skillPath, /portable-boundary: .*skill folder/),
+test("RED skill-portability: reject repo-root skill script command examples", () => {
+  for (const runner of ["pnpm", "vp"]) {
+    const { errors } = withTempSkill(
+      "command-skill",
+      `${commandSkillMarkdown}\nRun \`${runner} exec tsx skills/command-skill/scripts/command.ts\`.\n`,
+      (skillPath) => validateSkillFolder(skillPath),
+    );
+    assert.match(errors[0], /portable-boundary: .*skill folder/);
+  }
+});
+
+test("GREEN skill-portability: allow a vp helper command rooted in the skill", () => {
+  const { errors } = withTempSkill(
+    "command-skill",
+    `${commandSkillMarkdown}\nRun \`vp exec tsx scripts/command.ts\`.\n`,
+    (skillPath) => validateSkillFolder(skillPath),
   );
+  assert.deepEqual(errors, []);
 });
 
 test("rejects repo-level scripts paths but allows internal script prose", () => {
@@ -389,7 +399,7 @@ description: Use when testing script export boundaries.
 });
 
 test("rejects dynamic and require imports outside the skill folder", () => {
-  withTempSkill(
+  const { errors } = withTempSkill(
     "script-call-boundary-skill",
     `---
 name: script-call-boundary-skill
@@ -398,12 +408,7 @@ description: Use when testing dynamic import boundaries.
 
 # Script Call Boundary Skill
 `,
-    (skillPath) => {
-      const errors = validateSkillFolder(skillPath).errors.join("\n");
-
-      assert.match(errors, /scripts\/dynamic.ts:1 portable-boundary/);
-      assert.match(errors, /scripts\/require.cjs:1 portable-boundary/);
-    },
+    (skillPath) => validateSkillFolder(skillPath),
     undefined,
     {
       "scripts/dynamic.ts": `await import("../../../scripts/helper.ts");
@@ -412,13 +417,16 @@ description: Use when testing dynamic import boundaries.
 `,
     },
   );
+  const messages = errors.join("\n");
+  assert.match(messages, /scripts\/dynamic.ts:1 portable-boundary/);
+  assert.match(messages, /scripts\/require.cjs:1 portable-boundary/);
 });
 
 test("rejects absolute and file URL imports outside the skill folder", () => {
   const outsidePath = join(realpathSync(tmpdir()), "external-helper.ts");
   const outsideUrl = pathToFileURL(outsidePath).href;
 
-  withTempSkill(
+  const { errors } = withTempSkill(
     "script-local-boundary-skill",
     `---
 name: script-local-boundary-skill
@@ -427,12 +435,7 @@ description: Use when testing local import boundaries.
 
 # Script Local Boundary Skill
 `,
-    (skillPath) => {
-      const errors = validateSkillFolder(skillPath).errors.join("\n");
-
-      assert.match(errors, /scripts\/absolute.ts:1 portable-boundary/);
-      assert.match(errors, /scripts\/file-url.ts:1 portable-boundary/);
-    },
+    (skillPath) => validateSkillFolder(skillPath),
     undefined,
     {
       "scripts/absolute.ts": `import "${outsidePath}";
@@ -441,6 +444,9 @@ description: Use when testing local import boundaries.
 `,
     },
   );
+  const messages = errors.join("\n");
+  assert.match(messages, /scripts\/absolute.ts:1 portable-boundary/);
+  assert.match(messages, /scripts\/file-url.ts:1 portable-boundary/);
 });
 
 test("ignores import-looking text in skill script comments and strings", () => {

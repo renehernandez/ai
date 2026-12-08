@@ -24,7 +24,7 @@ function validateReport(content: string): {
   let result: ReturnType<typeof spawnSync> | undefined;
   withTempFile(content, (path) => {
     result = spawnSync(
-      "pnpm",
+      "vp",
       [
         "exec",
         "tsx",

@@ -72,8 +72,6 @@ scoped terminal actions.
 - Request narrow reusable approval prefixes for recurring safe commands. Avoid
   broad approvals for destructive commands, dependency graph changes,
   publication, credentials, or interpreters.
-- For JavaScript and TypeScript, use `pnpm exec`, `pnpm dlx`, or `pnpm run`;
-  never invoke `node_modules/.bin` directly.
 - Across all projects, avoid generic `check` terminology for CI jobs,
   task-runner entries, automation-backed package scripts, and pre-commit hook
   entries. Use behavior-specific names such as `lint`, `format`, `typecheck`, `unit-test`, `integration-test`, `e2e-test`, `build`, `schema-validate`, or

@@ -60,6 +60,15 @@ const charterReaderBinding = {
   module: "../../scripts/charter-validator-reader.ts",
   name: "read",
 } as const;
+const tempSkillValidation = {
+  binding: {
+    kind: "import",
+    module: "../../scripts/skill-validate.ts",
+    name: "validateSkillFolder",
+  },
+  callee: /^withTempSkill$/,
+  text: /,\s*\(skillPath\) => validateSkillFolder\(skillPath\),?\s*\)$/,
+} as const;
 const canonicalRuleOwners = new Set([
   "rules/agent-development-workflow-charter.md",
   "rules/agent-surface-routing.md",
@@ -253,6 +262,21 @@ const behaviorScenarioContracts = {
         callee: /^currentManagedSkillCoverageGaps$/,
       },
       assertion: { callee: /^assert\.deepEqual$/, directSourceValue: true },
+    },
+  },
+  "skill-portability": {
+    principles: ["canonical-ownership"],
+    path: "tests/unit/skill-validate.test.ts",
+    redName: "RED skill-portability:",
+    greenName: "GREEN skill-portability:",
+    owns: (change: Change) => change.path === "scripts/skill-validate.ts",
+    redEvidence: {
+      source: tempSkillValidation,
+      assertion: { callee: /^assert\.match$/ },
+    },
+    greenEvidence: {
+      source: tempSkillValidation,
+      assertion: { callee: /^assert\.deepEqual$/ },
     },
   },
   "charter-gate": {
@@ -449,6 +473,7 @@ const behaviorScenarioContracts = {
       [
         "AGENTS.md",
         "instructions/AGENTS.md",
+        "rules/project-local.md",
         "automations/cross-repo-agent-docs-health-brief/automation.toml",
         "automations/fillario-bug-opportunities/automation.toml",
         "automations/fillario-refactoring-opportunities/automation.toml",

@@ -82,6 +82,13 @@ export const packageManagerOptions = new Map([
       ]),
     },
   ],
+  [
+    "vp",
+    {
+      values: new Set(["-C"]),
+      flags: new Set(["--help", "-h", "--version", "-V"]),
+    },
+  ],
 ]);
 
 // The index of a package manager's subcommand after its leading global options, or why it cannot be found.

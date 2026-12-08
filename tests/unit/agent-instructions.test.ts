@@ -566,8 +566,8 @@ test("AI repo converges the main worktree and live AX runtime after every merge"
   assert.match(repoAgents, /clean/);
   assert.match(repoAgents, /git pull --ff-only origin main/);
   assert.match(repoAgents, /HEAD.*origin\/main/is);
-  assert.match(repoAgents, /pnpm ax sync/);
-  assert.match(repoAgents, /pnpm ax validate/);
+  assert.match(repoAgents, /vp run ax sync/);
+  assert.match(repoAgents, /vp run ax validate/);
   assert.match(repoAgents, /feature or disposable worktree/);
   assert.match(repoAgents, /blocker/);
 });
@@ -792,5 +792,5 @@ test("CI and hook automation uses behavior-specific names", () => {
   }
   assert.match(localRules, /`mise run pre-commit`/);
   assert.match(mise, /\[tasks\.pre-commit\]/);
-  assert.match(hook, /^pnpm exec vp staged$/m);
+  assert.match(hook, /^vp staged$/m);
 });

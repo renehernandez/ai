@@ -2,7 +2,7 @@ import { defineConfig } from "vite-plus";
 
 export default defineConfig({
   // Check-only: the hook rejects unformatted or unlinted staged files and never
-  // rewrites them. Run `pnpm run lint-format:write` to fix. A commit that
+  // rewrites them. Run `vp run lint-format:write` to fix. A commit that
   // stages only ignored or unsupported files, such as Markdown, has nothing to
   // check and passes.
   staged: {

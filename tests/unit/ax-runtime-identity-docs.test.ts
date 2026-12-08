@@ -127,7 +127,7 @@ test("shim lifecycle remains distinct from runtime synchronization", () => {
 test("AX reference documents exact managed config leaves", () => {
   const content = readFileSync("docs/ax.md", "utf-8");
 
-  assert.match(content, /pnpm ax configs sync/);
+  assert.match(content, /vp run ax configs sync/);
   assert.match(content, /exact.*TOML.*leaf|TOML.*leaf.*exact/is);
   assert.match(content, /unowned.*preserv/is);
   assert.match(content, /isolated HOME.*runtime root/is);

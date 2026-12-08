@@ -65,14 +65,14 @@ its AX runtime root; that profile controls both installed assets and workflow
 policy. `runtime.configs` additionally owns exact leaf values inside mixed
 machine-local tool configs.
 
-- Use `pnpm ax sync` to build one validated candidate, replace every declared
+- Use `ax sync` to build one validated candidate, replace every declared
   skill, instruction, and hook target, and remove `runtime.retiredSkills`.
-- Initialize or switch the machine with `pnpm ax sync --profile <name>`.
+- Initialize or switch the machine with `ax sync --profile <name>`.
   Subsequent plain syncs reuse the local selection. Never infer a profile for
   an uninitialized machine.
-- Scoped `pnpm ax skills sync`, `pnpm ax instructions sync`, and
-  `pnpm ax hooks sync` use that local selection and mutate only that surface.
-- Use `pnpm ax configs sync` to converge only the exact managed TOML leaves in
+- Scoped `ax skills sync`, `ax instructions sync`, and `ax hooks sync` use
+  that local selection and mutate only that surface.
+- Use `ax configs sync` to converge only the exact managed TOML leaves in
   tracked config. Preserve every unowned value and do not hand-edit a managed
   leaf.
 - Leave unrelated paths outside AX's exact configured targets untouched.
@@ -87,7 +87,7 @@ interrupted, rerun it.
 
 ## Offline inspection
 
-- Use `pnpm ax status` and `pnpm ax validate` for offline, read-only inspection
+- Use `ax status` and `ax validate` for offline, read-only inspection
   with no network access or filesystem mutation.
 - Status reports the selected profile, path presence, link targets, retired
   paths, and cache state. It cannot establish remote-ref freshness.
@@ -121,7 +121,7 @@ interrupted, rerun it.
   runtime roots.
 - After merge, verify the clean merged default branch source matches the hosted
   default branch, then run live `ax sync`.
-- Keep shim lifecycle separate from runtime convergence. Use
-  `pnpm ax shim install`, `pnpm ax shim status`, and `pnpm ax shim uninstall` for
-  the managed `~/.local/bin/ax` entrypoint.
+- Keep shim lifecycle separate from runtime convergence. Use `ax shim install`,
+  `ax shim status`, and `ax shim uninstall` from the AX source checkout to
+  manage `~/.local/bin/ax`. `rules/project-local.md` has the checkout launcher.
 - Add `--help` to inspect root, scoped, and shim command options.

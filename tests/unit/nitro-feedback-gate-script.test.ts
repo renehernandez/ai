@@ -1162,11 +1162,13 @@ nitro_feedback_gate:
 `,
     stderr: "",
   });
-  assertCli("validate", cleanGate, "file", {
-    status: 0,
-    stdout: "nitro_feedback_gate valid\n",
-    stderr: "",
-  });
+  for (const transport of ["file", "stdin"] as const) {
+    assertCli("validate", cleanGate, transport, {
+      status: 0,
+      stdout: "nitro_feedback_gate valid\n",
+      stderr: "",
+    });
+  }
   assertCli("validate", invalid, "file", {
     status: 1,
     stdout: "",

@@ -23,7 +23,7 @@ test("planning gate command rejects a handoff without lifecycle identity", () =>
 
   try {
     const result = spawnSync(
-      "pnpm",
+      "vp",
       ["exec", "tsx", "scripts/validate-planning-review.ts", inputPath],
       { cwd: join(root, "skills/review"), encoding: "utf8" },
     );

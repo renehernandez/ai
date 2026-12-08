@@ -90,7 +90,7 @@ const portableBoundaryPatterns: PortableBoundaryPattern[] = [
       "non-ax-cli skills must not use runtime.reusableScripts as a portability mechanism.",
   },
   {
-    pattern: /\bpnpm\s+exec\s+tsx\s+skills\/[^/\s]+\/scripts\//i,
+    pattern: /\b(?:pnpm|vp)\s+exec\s+tsx\s+skills\/[^/\s]+\/scripts\//i,
     message:
       "documented skill helper commands must run from the skill folder, not a repo-root skills path.",
   },

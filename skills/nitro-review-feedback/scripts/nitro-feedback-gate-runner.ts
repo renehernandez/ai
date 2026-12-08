@@ -23,7 +23,7 @@ export function runNitroGateCli(
       },
     );
   }
-  // Run the documented --file command from the checkout, where pnpm resolves tsx.
+  // Run the --file form from the AI checkout through its tool launcher.
   const args = ["exec", "tsx", gateScript, command];
   const directory = content
     ? mkdtempSync(join(tmpdir(), "nitro-feedback-gate-"))
@@ -34,7 +34,7 @@ export function runNitroGateCli(
       writeFileSync(path, content, "utf8");
       args.push("--file", path);
     }
-    return executeGate("pnpm", args, {
+    return executeGate("vp", args, {
       cwd: process.cwd(),
       encoding: "utf8",
     });

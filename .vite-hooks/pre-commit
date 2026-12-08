@@ -1,7 +1,17 @@
 #!/usr/bin/env sh
 set -e
 
-pnpm exec vp staged
-pnpm charter:validate
-pnpm skills:validate
-env -u GIT_INDEX_FILE pnpm test
+# The Vite+ dispatcher prepends project binaries. Require vp from the caller's PATH.
+if [ "${PATH%%:*}" -ef ./node_modules/.bin ]; then
+  PATH=${PATH#*:}
+fi
+
+if ! command -v vp >/dev/null 2>&1; then
+  printf '%s\n' 'Vite+ (vp) is required. Install it from https://viteplus.dev/guide/ and put vp on PATH.' >&2
+  exit 1
+fi
+
+vp staged
+vp run charter:validate
+vp run skills:validate
+env -u GIT_INDEX_FILE vp run test

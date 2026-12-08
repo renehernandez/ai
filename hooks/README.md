@@ -14,13 +14,13 @@ model without a machine-specific checkout path.
 Synchronize the complete runtime through top-level sync:
 
 ```bash
-pnpm ax sync
+vp run ax sync
 ```
 
 Synchronize only the hook surface with:
 
 ```bash
-pnpm ax hooks sync
+vp run ax hooks sync
 ```
 
 Hook sync uses the locally selected profile. It builds the complete temporary
@@ -30,8 +30,8 @@ interrupted update.
 Inspect the surface offline and read-only:
 
 ```bash
-pnpm ax hooks status
-pnpm ax hooks validate
+vp run ax hooks status
+vp run ax hooks validate
 ```
 
 Status and validate perform no network access and no mutation. They verify hook
@@ -92,8 +92,8 @@ operating-system security boundary.
 Run the hook integration suite after changing the guards:
 
 ```bash
-pnpm exec tsx --test tests/integration/block-agent-force-push.test.ts
-pnpm exec tsx --test tests/integration/block-delete-outside-cwd.test.ts
+vp exec tsx --test tests/integration/block-agent-force-push.test.ts
+vp exec tsx --test tests/integration/block-delete-outside-cwd.test.ts
 ```
 
 Then run hook validation against isolated runtime roots before publication.
