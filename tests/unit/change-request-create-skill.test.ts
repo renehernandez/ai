@@ -105,7 +105,24 @@ test("GREEN change-request-owner: description acceptance owns structure and mean
     /required project template keeps its headings and order/,
   );
   assert.match(policy, /Correct headings alone do not pass/);
-  assert.match(policy, /Shorten repetition, not rationale/);
+  assert.match(
+    policy,
+    /Keep the reason for the change and leave implementation\s+narration to the diff/,
+  );
+  assert.match(skill, /150-word target/);
+  assert.match(
+    policy,
+    /150 words or fewer of agent-written text in the managed sections/,
+  );
+  assert.match(
+    policy,
+    /Exclude project template boilerplate, human-owned sections, checklists, and\s+lines under `## Tracking`/,
+  );
+  const criterion = policy.match(/^6\..*(?:\n[ \t].*)*/m)?.[0];
+  assert.ok(criterion);
+  assert.match(criterion, /remove [^.]*after reading the diff/i);
+  assert.match(criterion, /word target\s+unless [^.]*judge risk/i);
+  assert.doesNotMatch(policy, /no word-count target/i);
   assert.match(
     policy,
     /read back the hosted title and body and apply the same criteria/,
@@ -125,8 +142,22 @@ test("templates and existing bodies preserve human ownership", () => {
   );
   assert.match(policy, /\.github\/pull_request_template\.md/);
   assert.match(policy, /\.github\/PULL_REQUEST_TEMPLATE\/\*\.md/);
-  assert.match(policy, /managed markers/i);
+  for (const behavior of [
+    /when the diff changes what the body describes,\s+rebuild the managed sections from the final diff/i,
+    /replace\s+rather than append/i,
+    /remove superseded approaches/i,
+    /remove [^.]*earlier\s+review rounds/i,
+    /otherwise, leave the body untouched/i,
+  ]) {
+    assert.match(policy, behavior);
+  }
+  assert.doesNotMatch(skill, /rebuild [^.]*on every update/i);
+  assert.match(
+    policy,
+    /Apply the rewrite only to\s+content bounded by managed markers/,
+  );
   assert.match(policy, /change-request-create:start/);
+  assert.match(policy, /Ask before replacing ambiguous ownership/);
   assert.match(policy, /read the hosted\s+body back/i);
   assert.match(skill, /Command success without safe\s+readback does not pass/i);
 });

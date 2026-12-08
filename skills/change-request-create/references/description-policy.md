@@ -6,13 +6,14 @@ Load this reference when composing or updating a PR/MR title or body. The main s
 
 Without a required project template, use these headings in this order:
 
-- `## Summary`: explain the concrete problem and resulting behavior. Include
-  the reason for the change, not just a list of edits.
-- `## Relevant changes`: explain the material changes and why they matter.
-  Group related changes by behavior rather than listing every file or symbol.
-- `## Review focus`: name specific decisions, risks, or behavior worth inspecting.
-  For a small change, identify its main correctness condition; do not invent
-  risks or replace review focus with a generic request to review the code.
+- `## Summary`: explain the problem, the fix, and the reason in at most three
+  sentences.
+- `## Relevant changes`: use one bullet per behavior change. Do not list files,
+  function names, or tests. Name a code identifier only when the reviewer needs
+  it to find or judge the change.
+- `## Review focus`: name at most three specific decisions, risks, or behaviors
+  worth inspecting. For a small change, identify its main correctness condition;
+  do not invent risks or ask for generic review.
 
 A required project template keeps its headings and order. Meet the same content
 responsibilities within its editable sections; do not append duplicate default
@@ -22,8 +23,13 @@ Do not invent content merely to fill a heading.
 Write for a reviewer who has not followed the task. Apply the plain-English
 standard in `rules/communication.md`: name what changes and why, unpack dense
 phrases, and explain necessary unfamiliar terms while retaining exact technical
-identifiers. Shorten repetition, not rationale, behavior, or useful review
-context. There is no word-count target.
+identifiers when needed. Keep the reason for the change and leave implementation
+narration to the diff.
+
+Aim for 150 words or fewer of agent-written text in the managed sections.
+Exclude project template boilerplate, human-owned sections, checklists, and
+lines under `## Tracking`. Trim first. Go over the target only when a reviewer
+needs the extra text to judge risk.
 
 ## Description Acceptance
 
@@ -38,11 +44,16 @@ Evaluate the actual proposed title and body against all of these criteria:
 4. Evidence explains a changed behavior or relevant gap. Routine green checks
    and private workflow narration do not stand in for review context.
 5. Protected content, links, and checklist state remain intact.
+6. Remove any line a reviewer would not miss after reading the diff. Stay
+   within the word target unless the reviewer needs the extra text to judge risk.
 
 Repair failures before publication. Correct headings alone do not pass this
 content review. Reconcile after repairs change behavior, scope, approach, or
 reviewer concerns, before requesting review and again before readiness.
-If the body remains accurate, no rewrite is needed.
+When the diff changes what the body describes,
+rebuild the managed sections from the final diff. Replace rather than append,
+and remove superseded approaches and references to earlier review rounds.
+Otherwise, leave the body untouched.
 
 After mutation, read back the hosted title and body and apply the same criteria
 to the saved content. A successful command or byte comparison alone does not
@@ -57,7 +68,8 @@ Start with reviewer focus, then include only evidence that proves changed behavi
 answers a reviewer request, or exposes an actionable gap. Useful evidence may include
 targeted regression fixtures, reproduction steps, browser routes or console checks,
 migrations, deployment checks, and failed, pending,
-missing, unavailable, or stale hosted checks.
+missing, unavailable, or stale hosted checks. Mention a test only when it proves
+a specific risky behavior. Never mention the committed plan file.
 
 Omit local skill or plan paths, subagent gates, fingerprints, ledgers, private
 thread metadata, raw support artifacts, routine formatter/linter/typecheck or
@@ -66,10 +78,9 @@ verification that does not assess a changed surface. When a support artifact is
 relevant, use a summary, hash, thread reference, note/discussion ID, or stable
 correlation ID instead of a local filesystem path.
 
-Verification is reviewer-risk evidence, not a command inventory. A targeted
-fixture command belongs when it proves the changed behavior; automatic hygiene
-commands do not. Keep workflow completion evidence in the task-local ledger or
-final report unless a reviewer needs it to evaluate this diff.
+Verification is reviewer-risk evidence, not a command inventory. Keep workflow
+completion evidence in the task-local ledger or final report unless a reviewer
+needs it to evaluate this diff.
 
 ## Templates and Updates
 
@@ -88,8 +99,8 @@ it untouched, including a Testing section that says AI-generated descriptions
 cannot replace manual verification.
 
 When updating, fetch the current title/body and preserve reviewer notes, links,
-resolved checklist state, and manual sections. Replace only content bounded by
-managed markers:
+resolved checklist state, and manual sections. Apply the rewrite only to
+content bounded by managed markers:
 
 ```markdown
 <!-- change-request-create:start -->

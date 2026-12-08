@@ -57,9 +57,9 @@ Ready. Neither state transition authorizes merge.
 Load [description policy](references/description-policy.md) before composing or
 updating a body. Its description acceptance gates publication and readiness:
 validate structure and meaning against the current diff, then recheck the saved
-body. Preserve project templates, human-owned content, checklist state, and
-ambiguous sections. Update only clearly managed sections.
-Command success without safe readback does not pass.
+body. Aim for the 150-word target. Preserve project templates, human-owned
+content, checklist state, and ambiguous sections. Command success without safe
+readback does not pass.
 
 Describe what changed, why, reviewer focus, and only evidence or gaps that
 materially change review confidence. Keep private workflow state, local support

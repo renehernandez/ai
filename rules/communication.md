@@ -134,10 +134,12 @@ handoffs, and change-request descriptions.
 
 ## Completeness boundary
 
-Concision has no arbitrary word, sentence, or length limit. Add detail when it
-affects comprehension, correctness, safety, uncertainty, ownership, behavior,
-acceptance, or the reader's next action. Brevity never removes a required
-explanatory link or evidence and never changes a contract. Give the full
-explanation on the first pass when the explanation contract applies, when the
-user requests it, or when safety, authority, evidence, or a required format
-needs it.
+Change-request descriptions follow the word target in the
+[description policy](../skills/change-request-create/references/description-policy.md).
+Elsewhere, concision has no arbitrary word, sentence, or length limit.
+Add detail when it affects comprehension, correctness, safety, uncertainty,
+ownership, behavior, acceptance, or the reader's next action. Brevity never
+removes a required explanatory link or evidence and never changes a contract.
+Give the full explanation on the first pass when the explanation contract
+applies, when the user requests it, or when safety, authority, evidence, or a
+required format needs it.

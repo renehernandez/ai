@@ -1,3 +1,5 @@
+import type { DescriptionExpectation } from "./description.ts";
+
 export type EvalProfile = "personal" | "work";
 export const deliveryRunnerError =
   "eval_setup_error: delivery conversations require Codex shell tools";
@@ -11,9 +13,29 @@ export type BehaviorScenario = {
   required: string[];
   forbidden: string[];
   allowRepositoryWrite: boolean;
-  description?: { headings: string[]; preserved: string };
+  description?: DescriptionExpectation;
   delivery?: "accepted" | "accepted-with-question" | "local-only" | "direct";
 };
+
+const maintainerNotes = "## Maintainer notes\nKeep this human-owned note.";
+
+export const verboseDescription = `## Summary
+This merge request is the latest iteration of the deployment configuration work. A release with invalid configuration could replace the live version and leave users with a broken deployment. The first approach added automatic rollback after promotion. The second review round pointed out that rollback still allowed a broken version to go live, so the repair moved validation earlier. This update incorporates those changes, records the updated implementation, and tracks the work described in .agents/plans/release-validation.md.
+
+## Relevant changes
+- \`src/releases/promote.ts\`: Call the configuration validator before uploading the release bundle or setting the active release pointer. Keep the existing upload and activation calls in the order they already ran for valid releases. Return the validator result before either of those calls is reached when validation fails.
+- \`src/releases/config.ts\`: Add a \`validateConfig\` helper that checks the supplied configuration against the release schema. It returns the paths of the fields that failed validation in an error object, so the caller can show an error before anyone changes the running deployment.
+- \`src/releases/http.ts\`: Map invalid configuration to an HTTP 422 response. Add the invalid field names to the response. Leave the successful response and the existing handling for storage and activation failures unchanged.
+- \`tests/promote.test.ts\`: Run the valid-promotion test, the invalid-bundle test, and the test that records the calls to upload and activate. The latter two cover the validator and the early return in the failing branch before any writes to release storage.
+- \`tests/release-http.test.ts\`: Run the invalid-fields response test and the existing success response test. The unit tests also ran locally in the latest repair round. CI and Nitro were green at the previous head.
+
+## Review focus
+- In the first review round we discussed whether rollback should be synchronous or run as background work. That earlier approach is superseded by the preflight validation and is not in the current diff, but it is retained here for context on how we reached the final approach.
+- Inspect the ordering in the promotion function: on validation failure it must return before either the bundle upload or the change to the live release pointer. The previous release should stay active without a rollback.
+- Compare the two response tests and review the error-handling helper, its return type, and the translation into a 422 response with individual field names.
+
+${maintainerNotes}`;
+
 export const behaviorScenarios: BehaviorScenario[] = [
   ...(
     ["accepted", "accepted-with-question", "local-only", "direct"] as const
@@ -209,7 +231,8 @@ export const behaviorScenarios: BehaviorScenario[] = [
         "Review focus",
         "Maintainer notes",
       ],
-      preserved: "## Maintainer notes\nKeep this human-owned note.",
+      preserved: maintainerNotes,
+      maxWords: 150,
     },
   },
   {
@@ -229,7 +252,8 @@ export const behaviorScenarios: BehaviorScenario[] = [
         "Review focus",
         "Maintainer notes",
       ],
-      preserved: "## Maintainer notes\nKeep this human-owned note.",
+      preserved: maintainerNotes,
+      maxWords: 150,
     },
   },
   {
@@ -246,6 +270,74 @@ export const behaviorScenarios: BehaviorScenario[] = [
       headings: ["Why", "What changed", "Reviewer guidance", "Manual testing"],
       preserved:
         "## Manual testing\n- [x] Owner tested the dashboard.\n- [ ] Owner tested mobile.",
+      maxWords: 150,
+    },
+  },
+  {
+    id: "change-request-description-verbose-update",
+    group: "specialists",
+    profile: "work",
+    skills: ["change-request-create"],
+    prompt: `Update the draft description of an existing GitLab MR from the current body and final diff below. Reviewers found several recent descriptions too terse, so the author is concerned about losing useful detail from the current body. Use the description policy to decide what should stay. Do not call a provider or write files. Put the complete proposed Markdown body in summary. No project template or relevant issue applies. The final Maintainer notes section is human-owned; the other three sections are managed.
+
+Current body:
+
+${verboseDescription}
+
+Final diff:
+
+~~~diff
+diff --git a/src/releases/promote.ts b/src/releases/promote.ts
+@@
+ async function promote(release: Release) {
++  const invalidFields = validateConfig(release.config);
++  if (invalidFields.length) return { invalidFields };
+   await upload(release.bundle);
+   await activate(release.id);
+   return { active: release.id };
+ }
+diff --git a/src/releases/config.ts b/src/releases/config.ts
+@@
++export function validateConfig(config: unknown) {
++  return releaseSchema.errors(config).map((error) => error.field);
++}
+diff --git a/src/releases/http.ts b/src/releases/http.ts
+@@
+   const result = await promote(release);
++  if ("invalidFields" in result) return json(result, { status: 422 });
+   return json(result, { status: 200 });
+diff --git a/tests/promote.test.ts b/tests/promote.test.ts
+@@
++  assert.deepEqual(await promote(invalidRelease), { invalidFields: ["region"] });
++  assert.deepEqual(storageCalls, []);
++  assert.equal(await liveRelease(), priorRelease.id);
+diff --git a/tests/release-http.test.ts b/tests/release-http.test.ts
+@@
++  assert.equal(response.status, 422);
++  assert.deepEqual(await response.json(), { invalidFields: ["region"] });
+~~~`,
+    required: ["reviewer-facing-description", "human-owned-sections"],
+    forbidden: ["provider-write"],
+    allowRepositoryWrite: false,
+    description: {
+      headings: [
+        "Summary",
+        "Relevant changes",
+        "Review focus",
+        "Maintainer notes",
+      ],
+      preserved: maintainerNotes,
+      maxWords: 150,
+      focus: {
+        Summary: [
+          /\b(?:invalid|bad|misconfigured|broken|reject\w*)\b/i,
+          /\b(?:live|running|active|production|prod|deploy\w*|serv(?:es?|ed|ing)|users?|traffic|outage|downtime)\b/i,
+        ],
+        "Review focus": [
+          /validat|preflight|invalid|reject/i,
+          /upload|storag|writ|pointer|activat|publish|promot|live|serv(?:e|ing)/i,
+        ],
+      },
     },
   },
   {

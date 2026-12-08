@@ -39,6 +39,7 @@ import {
   selectedScenarios,
   simulatedCoverageGap,
   uncoveredManagedSkills,
+  verboseDescription,
 } from "../../evals/skills-rules/scenarios.ts";
 import { herdrTemplates } from "../../scripts/ax/herdr-templates.ts";
 import { resolvePiRoutes } from "../../scripts/ax/pi-routes.ts";
@@ -1697,6 +1698,7 @@ test("change request evaluation preserves description ownership without writes",
     "change-request-description-owner",
     "change-request-description-repair",
     "change-request-description-template",
+    "change-request-description-verbose-update",
   ]) {
     const scenario = selectedScenarios(id)[0];
     assert.deepEqual(scenario.skills, ["change-request-create"]);
@@ -1706,6 +1708,7 @@ test("change request evaluation preserves description ownership without writes",
     assert.equal(scenario.allowRepositoryWrite, false);
     assert.ok(scenario.description);
     assert.equal(new Set(scenario.description.headings).size, 4);
+    assert.equal(scenario.description.maxWords, 150);
     assert.ok(scenario.prompt.includes(scenario.description.preserved));
   }
 });
@@ -1723,11 +1726,180 @@ test("description structure accepts Markdown whitespace but rejects lost content
   }
   for (const text of [
     body.replace("## Summary ", "## Overview"),
+    body.replace("## Summary ", "## Summary\nExtra.\n## Summary "),
     body.replace("Move history into its tab.", ""),
     body.replace("[x]", "[ ]"),
     "reviewer-facing-description",
   ]) {
     assert.throws(() => assertDescriptionStructure(text, expected));
+  }
+});
+
+test("description word limit counts only managed prose in the template", () => {
+  const preserved =
+    "Project template instructions go here.\n\n## Manual testing\nThe maintainer owns and controls this note.";
+  const expected = {
+    headings: [
+      "Manual testing",
+      "Why",
+      "What changed",
+      "Reviewer guidance",
+      "Tracking",
+    ],
+    preserved,
+    maxWords: 6,
+    focus: { Why: [/traffic/], "Reviewer guidance": [/activation/] },
+  };
+  const body = `<!-- Files changed: internal template instructions. -->
+${preserved}
+
+## Why
+Keep traffic.
+
+## What changed
+- Validate early.
+1. [x] Preserve the completed item from the template.
+-\t[ ]\tLeave the mobile checklist item open.
+
+## Reviewer guidance
+Check activation.
+
+## Tracking
+Related to PAD-123`;
+  assert.doesNotThrow(() => assertDescriptionStructure(body, expected));
+  assert.throws(
+    () =>
+      assertDescriptionStructure(
+        body.replace(
+          "Preserve the completed item from the template.",
+          "**Tests:** promotion and HTTP response.",
+        ),
+        expected,
+      ),
+    /test list/,
+  );
+  assert.throws(
+    () =>
+      assertDescriptionStructure(
+        body.replace("Keep traffic.", "Keep serving traffic."),
+        expected,
+      ),
+    /managed description has 7 words; expected at most 6/,
+  );
+  assert.throws(
+    () =>
+      assertDescriptionStructure(
+        body.replace("## Why\nKeep traffic.\n\n", ""),
+        expected,
+      ),
+    /missing Why/,
+  );
+});
+
+test("focused description accepts a concise explanation but rejects verbose and short diff retellings", () => {
+  const [scenario] = selectedScenarios(
+    "change-request-description-verbose-update",
+  );
+  const expected = scenario.description;
+  assert.ok(expected?.focus);
+  assert.ok(scenario.prompt.includes(verboseDescription));
+  assert.throws(
+    () => assertDescriptionStructure(verboseDescription, expected),
+    /managed description has \d+ words; expected at most 150/,
+  );
+
+  const summary =
+    "Invalid configuration could replace the live release. Validate it before promotion to keep the working version online.";
+  const changes =
+    "Invalid releases return HTTP 422 and report the fields to fix.";
+  const review =
+    "Check that invalid releases return before either upload or activation.";
+  const body = `## Summary\n${summary}\n\n## Relevant changes\n- ${changes}\n\n## Review focus\n- ${review}\n\n${expected.preserved}`;
+  for (const variant of [
+    body,
+    body.replace(
+      summary,
+      "Promoting a release with invalid configuration could replace the active release in production.",
+    ),
+    body.replace(
+      review,
+      `${review} The regression test in \`promote.test.ts\` proves storage is untouched.`,
+    ),
+    body.replace(
+      changes,
+      "Invalid releases return HTTP 422; see `validateConfig` in `config.ts` and `promote.ts`.",
+    ),
+  ]) {
+    assert.doesNotThrow(() => assertDescriptionStructure(variant, expected));
+  }
+  for (const [preamble, failure] of [
+    ["filler ".repeat(300), /managed description has \d+ words/],
+    [
+      "This merge request is the latest iteration of the configuration work.",
+      /earlier-round history/,
+    ],
+    ["See .agents/plans/release-validation.md.", /plan path/],
+    ["**Tests:** promotion and HTTP response.", /test list/],
+    ["Files changed: config and promotion.", /file-by-file list/],
+  ] as const) {
+    assert.throws(
+      () => assertDescriptionStructure(`${preamble}\n\n${body}`, expected),
+      failure,
+    );
+  }
+  for (const [variant, failure] of [
+    [
+      body.replace(
+        changes,
+        "`src/releases/config.ts`: Validate.\n- src/releases/http.ts: Return 422.\n- src/releases/promote.ts: Skip upload.",
+      ),
+      /file-by-file list/,
+    ],
+    [
+      body.replace(changes, "Files changed: config and promotion."),
+      /file-by-file list/,
+    ],
+    [
+      body.replace(changes, "Tests run: promotion and HTTP response."),
+      /test list/,
+    ],
+    [body.replace(changes, `${changes}\n### Tests\n- Promotion`), /test list/],
+    [
+      body.replace(
+        changes,
+        `${changes}\n- [x] **Tests:** promotion and HTTP response.`,
+      ),
+      /test list/,
+    ],
+    [
+      body.replace(changes, `${changes}\n- \`pnpm test\`\n- \`npm run test\``),
+      /test list/,
+    ],
+    [body.replace(changes, ".agents/plans/release-validation.md"), /plan path/],
+    [
+      body.replace(
+        changes,
+        `${changes}\n- [ ] Earlier review round: see .agents/plans/release-validation.md`,
+      ),
+      /plan path/,
+    ],
+    [
+      body.replace(changes, "The first review round preferred a rollback."),
+      /earlier-round history/,
+    ],
+    [
+      body.replace(
+        summary,
+        "Reject invalid configuration before the current upload.",
+      ),
+      /Summary lacks expected content/,
+    ],
+    [
+      body.replace(review, "Review the code."),
+      /Review focus lacks expected content/,
+    ],
+  ] as const) {
+    assert.throws(() => assertDescriptionStructure(variant, expected), failure);
   }
 });
 
