@@ -10,11 +10,14 @@ callers consume that implementation instead of reproducing its file threshold
 or command selection.
 
 - Review retrieves and normalizes Nitro discussions read-only. Finish owns the
-  review request, provider polling, and readiness decision.
+  review request, provider polling, and readiness decision. In the managed
+  Pi light workflow, the runner posts on Finish's behalf once the latest diff
+  version shows the published source head. Failed or uncertain posts are not
+  retried automatically.
 - Apply the GitLab monitoring contract in `rules/git-and-review.md`. Pending
-  Nitro feedback uses its five-minute minimum snapshot cadence, single monitor
-  owner, cached status, task-local serialization, and shared 429 cooldown; do
-  not create a Nitro-specific poller or retry policy.
+  Nitro feedback uses its lightweight MR change read (at most every 60 seconds),
+  immediate snapshot on change or five-minute snapshot cadence otherwise, single
+  monitor owner, and shared 429 cooldown. Do not create a separate Nitro monitor.
 - A push does not itself start Nitro. Finish explicitly requests it through a
   new top-level MR note after initial publication and every source-head push.
 - For an effective diff of 50 files or fewer, the note contains only
@@ -22,8 +25,10 @@ or command selection.
 - For a POC or removal-only MR above 50 files, the note contains only
   `@nitro review`. A non-removal final MR may not exceed 50 files.
 - Do not request Nitro for target-only movement on an unpromoted descendant.
-- Skip a duplicate request only when Nitro is already in flight for the same
-  source head and effective diff.
+- Skip a duplicate request when Nitro is already in flight for the same
+  source head and effective diff. The managed runner does not post a second
+  request for a recorded source head; inspect failed or unknown outcomes
+  before taking any action.
 - Read every Nitro response in full and inspect all unresolved Nitro-authored
   discussions. Do not classify the result from its first sentence or from
   reassuring phrases such as `no findings` or `no blocking issues`. This

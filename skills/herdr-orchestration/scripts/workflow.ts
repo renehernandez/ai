@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,6 +7,7 @@ import { syncWatcher, type WatcherStatus, watcherStatus } from "./watch.ts";
 import { cleanup } from "./workflow-cleanup.ts";
 import {
   digest,
+  git,
   hcVersion,
   herdr,
   type Inspection,
@@ -26,12 +28,15 @@ import {
   type Advice,
   assignReviewLenses,
   capabilities,
+  carriedResolution,
   type ConflictEvidence,
   type ConsultRole,
   consultRoles,
   createSnapshots,
   degradedLine,
   deliveryVerdict,
+  gitlabLightweightMs,
+  gitlabSnapshotMs,
   type Hosted,
   type ImplementerReport,
   initialize,
@@ -39,6 +44,7 @@ import {
   type Lens,
   liveProviderProbe,
   locked,
+  maxRepairRounds,
   nextStep,
   nonempty,
   type Outcome,
@@ -63,11 +69,13 @@ import {
   settled,
   type Transport,
   transition,
+  triageTemplates,
   unsettledConsult,
   type WorkerKind,
   type Workflow,
   type WorktreeState,
   unresolvedWriters,
+  unwaivedFixes,
   workflowNotes,
   workflowPlan,
   workers,
@@ -370,6 +378,7 @@ export async function dispatchReview(
     phase: Phase;
     artifactPath: string;
     head?: string;
+    targetBase?: string;
   },
   transport = herdr,
   worktree: WorktreeReader = readWorktree,
@@ -397,7 +406,7 @@ export async function dispatchReview(
           (await workflowPlan(state.cwd, state.planPath)),
         "Planning review must use the planPath recorded at init",
       );
-    const artifact = await readFile(input.artifactPath, "utf8");
+    let artifact = await readFile(input.artifactPath, "utf8");
     requireThat(
       nonempty(artifact),
       "Review artifact must be nonempty and include exact target evidence",
@@ -410,7 +419,50 @@ export async function dispatchReview(
       phase === "planning" || input.head === undefined || input.head === head,
       `Requested head ${input.head} differs from the workflow worktree head ${head}`,
     );
-    const fingerprint = digest(JSON.stringify({ artifact, head }));
+    let targetBase: string | undefined;
+    if (head && state.deliveryOrder === "overlap") {
+      targetBase = input.targetBase ?? state.publication?.targetBase;
+      requireThat(
+        targetBase && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(targetBase),
+        "Implementation review needs the exact target-base SHA",
+      );
+      const expected =
+        state.publication?.head ??
+        state.currentAuthorization?.expectedHead ??
+        state.handoff?.report?.head;
+      requireThat(
+        head === expected,
+        "Implementation review must use the verified publication or handoff head",
+      );
+      requireThat(
+        !state.publication || targetBase === state.publication.targetBase,
+        "Implementation review target base differs from publication",
+      );
+      try {
+        const diff = await git(
+          state.cwd,
+          [
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            `${targetBase}...${head}`,
+            "--",
+          ],
+          8 * 1024 * 1024,
+        );
+        artifact += `\n\n## Effective diff: ${targetBase} to ${head}\n\n${diff}`;
+      } catch (error) {
+        if (
+          (error as NodeJS.ErrnoException).code ===
+          "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
+        )
+          throw new Error(
+            "Effective review diff exceeds 8 MiB; no review dispatched",
+          );
+        throw error;
+      }
+    }
+    const fingerprint = digest(JSON.stringify({ artifact, head, targetBase }));
     const assignments = assignReviewLenses(phase, state.lenses[phase]);
     const snapshots = await createSnapshots(path, {
       "artifact.md": artifact,
@@ -439,6 +491,7 @@ export async function dispatchReview(
       ...(observed
         ? {
             head,
+            ...(targetBase ? { targetBase } : {}),
             uncommitted: observed.uncommitted,
           }
         : {}),
@@ -955,7 +1008,8 @@ export async function handoff(
   path: string,
   input: {
     briefPath: string;
-    planResolution: string;
+    planResolution?: string;
+    materialChange?: boolean;
   },
   transport = herdr,
   worktree: WorktreeReader = readWorktree,
@@ -963,14 +1017,17 @@ export async function handoff(
   const initial = JSON.parse(await readFile(path, "utf8")) as Workflow;
   requireOrchestration(initial);
   const brief = await readFile(input.briefPath, "utf8");
-  requireThat(
-    nonempty(brief) && nonempty(input.planResolution),
-    "A nonempty implementation brief and plan finding resolution are required",
-  );
+  requireThat(nonempty(brief), "A nonempty implementation brief is required");
   const baseline = await worktree(initial.cwd);
   await locked(path, async (state) => {
     requireThat(!state.finished, "Workflow already finished");
     settled(state, "planning", "handoff");
+    const planResolution =
+      input.planResolution ?? carriedResolution(state, input.materialChange);
+    requireThat(
+      nonempty(planResolution),
+      "User acceptance and planning finding resolution are required",
+    );
     requireThat(!state.handoff, "Implementation handoff already dispatched");
     const plan = await workflowPlan(state.cwd, state.planPath);
     requireThat(
@@ -985,7 +1042,7 @@ export async function handoff(
     );
     const snapshots = await createSnapshots(path, {
       "brief.md": brief,
-      "plan-resolution.md": input.planResolution,
+      "plan-resolution.md": planResolution,
     });
     state.handoff = {
       status: "reserved",
@@ -1641,13 +1698,36 @@ export async function dispatchRepair(
         state.hosted?.status !== "waiting",
         "Hosted repair waits for the current probe to settle",
       );
-    if (userFeedback) {
+    const overlap = state.deliveryOrder === "overlap";
+    const combined = overlap && phase === "hosted";
+    if (overlap)
+      requireThat(
+        combined,
+        "Use the hosted phase for combined implementation and hosted repairs",
+      );
+    if (userFeedback || combined) {
       requireThat(
         state.decisions.implementation,
-        "A user feedback repair requires recorded implementation triage",
+        "Repair requires recorded implementation triage",
+      );
+      if (combined) settled(state, "implementation", "finish");
+    }
+    if (combined) {
+      requireThat(
+        baseline.head === state.publication?.head &&
+          state.hosted?.head === baseline.head,
+        "Repair needs evidence for the exact published worktree head",
+      );
+      requireThat(
+        userFeedback || (state.repairRounds ?? 0) < maxRepairRounds,
+        "awaiting-user: three repair rounds used; remaining fixes need explicit user feedback or waiver",
+      );
+      requireThat(
+        userFeedback || state.hosted?.status === "completed",
+        "Automatic repair requires a settled, actionable hosted result",
       );
     }
-    settled(state, phase, requestedAction);
+    settled(state, phase, requestedAction, !!userFeedback);
     // A moved target base is reconciled by a fresh implementer, like a hosted fix.
     const reconcile = phase === "hosted" && input.targetBase !== undefined;
     if (reconcile)
@@ -1662,16 +1742,31 @@ export async function dispatchRepair(
         (phase !== "hosted" || !state.hostedRepairUsed) &&
         (reconcile ||
           userFeedback ||
-          pendingFixes(state, phase, requestedAction)),
+          pendingFixes(state, phase, requestedAction) ||
+          (combined &&
+            !state.repairs.implementation &&
+            pendingFixes(state, "implementation", "finish"))),
       "One repair per review round or hosted batch, for applicable fixes, user feedback, or a moved target base",
     );
     requireThat(
       !unresolvedWriters(state).length,
       "A repair cannot start while another writer is unresolved",
     );
-    const snapshot = (await createSnapshots(path, { "brief.md": brief }))[
+    const fixes = combined
+      ? [
+          ...(!state.repairs.implementation
+            ? unwaivedFixes(state, "implementation", "finish")
+            : []),
+          ...unwaivedFixes(state, "hosted", "finish"),
+        ]
+      : [];
+    const repairBrief = fixes.length
+      ? `${brief}\n\n## Triaged fixes for ${baseline.head}\n${fixes.map(({ id, reason }) => `- ${id}: ${reason}`).join("\n")}\n`
+      : brief;
+    const snapshot = (await createSnapshots(path, { "brief.md": repairBrief }))[
       "brief.md"
     ];
+    if (combined) state.repairRounds = (state.repairRounds ?? 0) + 1;
     state.repairs[phase] = {
       status: "started",
       ...(reconcile ? { targetBase: input.targetBase } : {}),
@@ -1698,10 +1793,18 @@ type Cooldown = NonNullable<Workflow["providerCooldown"]>;
 type HostedObservation = {
   hosted: Hosted;
   artifactRead: boolean;
+  lightweight?: Record<string, unknown>;
   transient?: { kind: string; retryAt?: string };
 };
 class ProbeIdentityError extends Error {}
-class UnrecordedCooldownError extends Error {}
+class UnrecordedCooldownError extends Error {
+  readonly resumeAt: string;
+
+  constructor(message: string, resumeAt: string, options: ErrorOptions) {
+    super(message, options);
+    this.resumeAt = resumeAt;
+  }
+}
 
 // Match the probe's Date bound so the 60-second safety buffer fits.
 const maxRetryAtMs = 8.64e15 - 60_000;
@@ -1718,6 +1821,7 @@ function hostedOutput(input: unknown, publication: Receipt): HostedObservation {
     findings,
     artifactRead,
     transient,
+    lightweight,
   } = input;
   requireThat(
     nonempty(artifactUrl) &&
@@ -1781,12 +1885,14 @@ function hostedOutput(input: unknown, publication: Receipt): HostedObservation {
   return {
     hosted: { artifactUrl, head, reviewer, ready, status, evidence, findings },
     artifactRead: artifactRead === true,
+    ...(isRecord(lightweight) ? { lightweight } : {}),
     transient,
   };
 }
 
 export const probeCapMs = 30_000;
 export const probeClaimMs = probeCapMs + 30_000;
+const nitroRequestCapMs = 85_000;
 const timestamp = (ms: number) => new Date(ms).toISOString();
 
 function rateLimit(
@@ -1832,23 +1938,86 @@ function timeOutHosted(
   return "hosted: timed-out";
 }
 
-function claimHosted(state: Workflow, started: number) {
+function claimHosted(state: Workflow, started: number, lightweight = false) {
   const { hostedMonitor: monitor, publication } = state;
   if (!monitor || !publication || state.hosted?.status !== "waiting") return;
   if (Date.parse(monitor.deadline) <= started)
-    return timeOutHosted(state, publication, monitor);
+    return lightweight ? undefined : timeOutHosted(state, publication, monitor);
   if (liveProviderProbe(state, started)) return;
   const host = new URL(publication.artifactUrl).hostname;
   const cooldown =
     state.providerCooldown?.host === host ? state.providerCooldown : undefined;
   if (cooldown && Date.parse(cooldown.until) > started) return;
+  const managedNitro =
+    state.deliveryOrder === "overlap" && publication.reviewer === "nitro";
+  const requestState = state.nitroRequests?.[publication.head];
+  if (
+    lightweight &&
+    (!managedNitro ||
+      requestState !== "posted" ||
+      cooldown ||
+      monitor.lastSnapshotAt === undefined ||
+      (monitor.lastLightAt !== undefined &&
+        started < monitor.lastLightAt + gitlabLightweightMs))
+  )
+    return;
+  if (managedNitro && requestState === "started") {
+    (state.nitroRequests ??= {})[publication.head] = "failed";
+    state.hosted = {
+      ...publication,
+      status: "awaiting-user",
+      ready: null,
+      findings: [],
+      evidence:
+        "Nitro request outcome is unknown; inspect the MR before taking any action",
+    };
+    return "hosted: Nitro request outcome is unknown";
+  }
+  if (managedNitro && requestState === "failed") {
+    state.hosted = {
+      ...publication,
+      status: "awaiting-user",
+      ready: null,
+      findings: [],
+      evidence:
+        "Nitro request failed; user disposition is required before retrying",
+    };
+    return "hosted: Nitro request failed";
+  }
+  const recovering = managedNitro && !!cooldown;
+  const requesting = managedNitro && !requestState && !recovering;
+  if (
+    managedNitro &&
+    !lightweight &&
+    !requesting &&
+    !cooldown &&
+    monitor.lastSnapshotAt !== undefined &&
+    !monitor.changed &&
+    started < monitor.lastSnapshotAt + gitlabSnapshotMs
+  )
+    return;
+  if (requesting) (state.nitroRequests ??= {})[publication.head] = "started";
+  if (lightweight || recovering) monitor.lastLightAt = started;
+  else delete monitor.changed;
   const token = randomBytes(8).toString("hex");
   state.providerProbe = {
     host,
     token,
-    expires: timestamp(started + probeClaimMs),
+    expires: timestamp(
+      started + (requesting ? nitroRequestCapMs + probeClaimMs : probeClaimMs),
+    ),
   };
-  return { monitor, publication, host, token, started, cooldown };
+  return {
+    monitor,
+    publication,
+    host,
+    token,
+    started,
+    cooldown,
+    requesting,
+    lightweight: lightweight || recovering,
+    managedNitro,
+  };
 }
 
 async function probeHosted(
@@ -1860,21 +2029,68 @@ async function probeHosted(
   if (typeof reservation === "string") return [reservation];
   if (!reservation) return [];
 
-  const { monitor, publication, host, token, started, cooldown } = reservation;
+  const {
+    monitor,
+    publication,
+    host,
+    token,
+    started,
+    cooldown,
+    requesting,
+    lightweight,
+    managedNitro,
+  } = reservation;
   let observation: HostedObservation | undefined;
   let diagnostic: string | undefined;
   let unsettledGroupId: number | undefined;
-  const atStart = now();
-  const remaining = Math.min(
-    Date.parse(monitor.deadline) - atStart,
-    started + probeCapMs - atStart,
-  );
+  let requestPosted = false;
+  let light: Record<string, unknown> | undefined;
+  let transient: HostedObservation["transient"];
+  let snapshot = false;
   try {
-    if (remaining > 0)
-      observation = hostedOutput(
-        JSON.parse(await probe(monitor.probeCommand, remaining)),
-        publication,
+    if (requesting) {
+      const remaining = Math.min(
+        Date.parse(monitor.deadline) - now(),
+        nitroRequestCapMs,
       );
+      requireThat(
+        remaining > 0,
+        "No time remains to confirm the Nitro request",
+      );
+      const result = JSON.parse(
+        await probe([...monitor.probeCommand, "--request-nitro"], remaining),
+      );
+      transient = result?.transient;
+      requireThat(
+        result?.posted === true,
+        `Nitro request failed: ${result?.error ?? "unknown outcome"}`,
+      );
+      requestPosted = true;
+    }
+    const atStart = now();
+    const remaining = Math.min(
+      Date.parse(monitor.deadline) - atStart,
+      requesting ? probeCapMs : started + probeCapMs - atStart,
+    );
+    if (remaining > 0) {
+      if (lightweight) {
+        const result = JSON.parse(
+          await probe([...monitor.probeCommand, "--lightweight"], remaining),
+        );
+        transient = result?.transient;
+        requireThat(
+          isRecord(result?.lightweight) && nonempty(result.lightweight.head),
+          result?.error ?? "Invalid lightweight MR response",
+        );
+        light = result.lightweight;
+      } else {
+        snapshot = true;
+        observation = hostedOutput(
+          JSON.parse(await probe(monitor.probeCommand, remaining)),
+          publication,
+        );
+      }
+    }
     if (observation?.transient) diagnostic = observation.hosted.evidence;
   } catch (error) {
     if (error instanceof UnsettledProbeError) unsettledGroupId = error.groupId;
@@ -1891,11 +2107,10 @@ async function probeHosted(
       };
     } else diagnostic = String(error);
   }
-  const limited =
-    observation?.transient?.kind === "rate-limited"
-      ? observation.transient
-      : undefined;
-  const artifactRead = observation?.artifactRead === true;
+  const failure = observation?.transient ?? transient;
+  const limited = failure?.kind === "rate-limited" ? failure : undefined;
+  const artifactRead =
+    observation?.artifactRead === true || light !== undefined;
   const commit = () =>
     locked(path, (state) => {
       const at = now();
@@ -1927,6 +2142,15 @@ async function probeHosted(
         state.publication?.artifactUrl === publication.artifactUrl &&
         state.publication.head === publication.head
       ) {
+        if (requesting)
+          (state.nitroRequests ??= {})[publication.head] = requestPosted
+            ? "posted"
+            : "failed";
+        if (snapshot && managedNitro) {
+          current.lastSnapshotAt = at;
+          if (observation?.lightweight)
+            current.lightweight = JSON.stringify(observation.lightweight);
+        }
         if (diagnostic !== undefined) {
           current.lastError = diagnostic.slice(0, 2_000);
           current.errorCount = (current.errorCount ?? 0) + 1;
@@ -1936,7 +2160,24 @@ async function probeHosted(
         }
         if (at >= Date.parse(current.deadline))
           lines.push(timeOutHosted(state, publication, current));
-        else if (diagnostic !== undefined) {
+        else if (requesting && !requestPosted) {
+          state.hosted = {
+            ...publication,
+            ready: null,
+            status: "awaiting-user",
+            findings: [],
+            evidence: diagnostic ?? "Nitro request outcome is unknown",
+          };
+        } else if (lightweight) {
+          if (light) {
+            const value = JSON.stringify(light);
+            if (current.lightweight !== value || cooldown) {
+              current.changed = true;
+              lines.push("hosted: lightweight MR state changed");
+            }
+            current.lightweight = value;
+          }
+        } else if (diagnostic !== undefined) {
           state.hosted = {
             ...publication,
             ready: observation?.hosted.ready ?? null,
@@ -1975,9 +2216,28 @@ async function probeHosted(
       ).until;
       throw new UnrecordedCooldownError(
         `${host}: HTTP 429 cooldown could not be recorded (${limited.retryAt ?? "no reset header"}); resume at ${resume}; ${error}`,
+        resume,
         { cause: error },
       );
     }
+  }
+}
+
+// The watcher's single lightweight read shares the full snapshot's provider claim and cooldown.
+export async function lightweightHosted(
+  path: string,
+  now = Date.now,
+  probe = readProbe,
+) {
+  const reservation = await locked(path, (state) => {
+    if (state.providerCooldown || state.providerProbe) return;
+    return claimHosted(state, now(), true);
+  });
+  try {
+    return (await probeHosted(path, reservation, probe, now)).length > 0;
+  } catch (error) {
+    if (!(error instanceof UnrecordedCooldownError)) throw error;
+    return { resumeAt: error.resumeAt, error: error.message };
   }
 }
 
@@ -2628,7 +2888,7 @@ export async function main(
         );
     }
     process.stdout.write(
-      `${JSON.stringify({ ...state, ...(state.orchestration === "light-v1" ? { notes: workflowNotes(state) } : {}) }, null, 2)}\n`,
+      `${JSON.stringify({ ...state, ...(state.orchestration === "light-v1" ? { notes: workflowNotes(state) } : {}), ...(state.deliveryOrder === "overlap" ? triageTemplates(state) : {}) }, null, 2)}\n`,
     );
     return;
   }
@@ -2678,7 +2938,7 @@ export async function main(
 }
 if (
   process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+  realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   main(process.argv.slice(2)).catch((error) => {
     process.stderr.write(`${error.message}\n`);

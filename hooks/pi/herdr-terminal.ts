@@ -13,7 +13,9 @@ export async function herdrTerminal(
   exec: Exec,
   terminal: string,
   options?: ExecOptions,
-): Promise<{ space?: string; parent?: string | null } | undefined> {
+): Promise<
+  { space?: string; tab?: string; parent?: string | null } | undefined
+> {
   const result = await exec("hc", ["get", terminal, "--json"], options);
   if (result.code !== 0) return undefined;
   let value: { parent?: unknown; labels?: Record<string, unknown> } | null;
@@ -24,8 +26,10 @@ export async function herdrTerminal(
   }
   const text = (field: unknown) =>
     typeof field === "string" && field ? field : undefined;
+  const tab = text(value?.labels?.["herdr.tab"]);
   return {
     space: text(value?.labels?.["herdr.space"]),
+    ...(tab ? { tab } : {}),
     parent: value?.parent === null ? null : text(value?.parent),
   };
 }

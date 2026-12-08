@@ -90,7 +90,7 @@ test("GREEN authority: the managed planner stays read-only in Explore and writes
 test("GREEN authority: managed Pi workflow keeps Ready publication separate from merge", () => {
   const workflow = read("skills/herdr-orchestration/references/workflow.md");
   assert.match(workflow, /Merge requires separate\s+user authority/);
-  assert.match(workflow, /at most one hosted repair/);
+  assert.match(workflow, /Repair up to three times total/);
   assert.match(
     read("rules/git-and-review.md"),
     /Missing, failed, or stale required evidence\s+does not pass\./,
@@ -644,22 +644,30 @@ test("RED authority: no-CI policy is not inferred or enabled for any required re
   assert.match(nitro, /never\s+infer it from a missing pipeline/);
 });
 
+test("RED authority: the Nitro request does not own target-base validation", () => {
+  assert.doesNotMatch(
+    read("skills/finish/scripts/hosted-probe.ts"),
+    /targetBase|--target-base/,
+  );
+});
+
 test("GREEN authority: a no-CI policy still requires exact-head Nitro before Ready delivery completes", () => {
   const workflow = read("skills/herdr-orchestration/references/workflow.md");
   assert.match(
     workflow,
-    /with a\s+required Nitro reviewer, the gate still monitors feedback/i,
+    /with a\s+required Nitro reviewer, the gate\s+still monitors feedback/i,
   );
-  assert.match(
-    workflow,
-    /Publication requires both flags to match the recorded CI policy\s+and reviewer kind/,
-  );
+  assert.match(workflow, /runner builds the probe from the recorded policy/i);
   const finish = read("skills/finish/SKILL.md");
   assert.match(
     finish,
     /use `--ci-policy none` to monitor only exact-head\s+Nitro/,
   );
   assert.match(finish, /Missing Nitro evidence blocks Fast completion/);
+  assert.match(
+    read("skills/finish/scripts/hosted-probe.ts"),
+    /version\?\.head_commit_sha === head/,
+  );
 });
 
 test("RED semantic-delivery: obsolete automatic stack propagation paths remain absent", () => {
@@ -755,7 +763,7 @@ test("GREEN semantic-delivery: stack publication is additive and preserves only-
     implementation,
     /30\s+seconds after one snapshot completes.*different MR's snapshot/is,
   );
-  assert.match(git, /five minutes after the prior snapshot completes/i);
+  assert.match(git, /five minutes\s+after the prior snapshot completes/i);
 });
 
 test("RED authority: workflow pressure cannot return an already-ready MR to draft", () => {

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -7,6 +8,8 @@ import { fileURLToPath } from "node:url";
 import { withoutSessionEnvironment } from "./session-environment.ts";
 import { herdr, terminalNotFound, tickPrompt } from "./workflow-io.ts";
 import {
+  gitlabLightweightMs,
+  gitlabSnapshotMs,
   inFlight,
   locked,
   nonempty,
@@ -392,6 +395,7 @@ export type WatchDeps = {
   writeRequest: (state: Workflow, request: WakeRequest) => Promise<void>;
   now: () => number;
   readState: () => Promise<Workflow>;
+  lightweight?: () => Promise<boolean | { resumeAt: string; error: string }>;
   readStop: () => Promise<number>;
   writeRetiring: (marker: RetiringMarker) => Promise<void>;
   // The watcher's own terminal address, named in its retiring marker.
@@ -413,14 +417,61 @@ export function createWatcher(config: WatchConfig, deps: WatchDeps) {
   let lastSentAt: number | undefined;
   // Requests within this generation; a replacement watcher's newer generation orders after every one of them.
   let requests = 0;
-  let lastPeriodicAt = startedAt;
+  let lastAttemptAt: number | undefined;
+  let lastLightAt = -Infinity;
+  let lastHostedWake: string | undefined;
+  let cooldownWarning: { resumeAt: string; error: string } | undefined;
+  let warned = false;
   let polling = false;
   let lastPollAt = 0;
   const polled = new Map<string, string>();
+  const quietReviews = new Set<string>();
   const markChange = () => {
     changedAt ??= deps.now();
   };
-  const watched = async () => watchedAddresses(await deps.readState());
+  function reviewerSettled(
+    state: Workflow,
+    address: string,
+    terminal: {
+      state?: string;
+      status?: { state?: string } | null;
+      turn?: number;
+    },
+  ) {
+    const entry = workers(state).find(
+      ({ kind, worker }) => kind === "review" && worker.agentId === address,
+    );
+    if (!entry?.phase) return false;
+    const status = terminal.status?.state;
+    if (
+      terminal.state !== "live" ||
+      status === "error" ||
+      status === "blocked" ||
+      entry.worker.status === "ambiguous"
+    ) {
+      markChange();
+      return true;
+    }
+    if (
+      (status === "done" || status === "idle") &&
+      (terminal.turn ?? -1) > (entry.worker.startupTurn ?? -1)
+    )
+      quietReviews.add(address);
+    else quietReviews.delete(address);
+    const current = state.rounds[entry.phase]?.reviews ?? {};
+    if (
+      Object.values(current).every(
+        (worker) =>
+          ["complete", "degraded", "failed"].includes(worker.status) ||
+          (worker.agentId && quietReviews.has(worker.agentId)),
+      )
+    )
+      markChange();
+    return true;
+  }
+
+  const inspect = async (address: string) =>
+    JSON.parse(await deps.hc(["get", "--json", address], 30_000));
 
   async function onLine(line: string) {
     let event: StreamEvent | undefined;
@@ -446,21 +497,41 @@ export function createWatcher(config: WatchConfig, deps: WatchDeps) {
       event.type === "finished" ||
       (event.type === "status" &&
         (state === "done" || state === "blocked" || state === "error"));
-    if (relevant && (await watched()).has(event.terminal)) markChange();
+    if (!relevant) return;
+    const current = await deps.readState();
+    if (!watchedAddresses(current, deps.now()).has(event.terminal)) return;
+    if (event.type === "finished" || state === "error" || state === "blocked") {
+      markChange();
+      return;
+    }
+    if (
+      !workers(current).some(
+        ({ kind, worker }) =>
+          kind === "review" && worker.agentId === event.terminal,
+      )
+    ) {
+      markChange();
+      return;
+    }
+    try {
+      reviewerSettled(current, event.terminal, await inspect(event.terminal));
+    } catch (error) {
+      if (terminalNotFound(error)) markChange();
+    }
   }
 
   // Once the stream is open, a worker that already ended its turn, blocked, errored, or exited before it, for example during the dispatch that started this watcher or while the stream was down, counts as a change.
   async function onOpen() {
-    for (const address of await watched()) {
-      let terminal: { state?: string; status?: { state?: string } | null };
+    const current = await deps.readState();
+    for (const address of watchedAddresses(current, deps.now())) {
+      let terminal;
       try {
-        terminal = JSON.parse(
-          await deps.hc(["get", "--json", address], 30_000),
-        );
+        terminal = await inspect(address);
       } catch (error) {
         if (terminalNotFound(error)) markChange();
         continue;
       }
+      if (reviewerSettled(current, address, terminal)) continue;
       const status = terminal?.status?.state;
       if (
         terminal?.state !== "live" ||
@@ -473,15 +544,19 @@ export function createWatcher(config: WatchConfig, deps: WatchDeps) {
   }
 
   // While the event stream is down, `hc get` on each watched worker detects a changed state, status, or turn.
-  async function poll() {
-    for (const address of await watched()) {
+  async function poll(current: Workflow) {
+    for (const address of watchedAddresses(current, deps.now())) {
       let fingerprint: string;
       try {
-        const terminal = JSON.parse(
-          await deps.hc(["get", "--json", address], 30_000),
-        );
+        const terminal = await inspect(address);
         fingerprint = `${terminal?.state}|${terminal?.status?.state}|${terminal?.turn}`;
+        if (polled.get(address) === fingerprint) continue;
+        if (reviewerSettled(current, address, terminal)) {
+          polled.set(address, fingerprint);
+          continue;
+        }
       } catch (error) {
+        if (terminalNotFound(error)) markChange();
         fingerprint = terminalNotFound(error)
           ? "gone"
           : (polled.get(address) ?? "");
@@ -511,13 +586,15 @@ export function createWatcher(config: WatchConfig, deps: WatchDeps) {
         nonce,
         generation: config.generation,
         n: requests,
-        prompt: tickPrompt(config.state, state),
+        prompt:
+          cooldownWarning && Date.parse(cooldownWarning.resumeAt) > deps.now()
+            ? `AX orchestration tick. Report this error to the user and do not run tick or make host calls before ${cooldownWarning.resumeAt}: ${cooldownWarning.error}`
+            : tickPrompt(config.state, state),
       });
     } catch {
       return false;
     }
     lastSentAt = deps.now();
-    lastPeriodicAt = lastSentAt;
     return true;
   }
 
@@ -525,20 +602,63 @@ export function createWatcher(config: WatchConfig, deps: WatchDeps) {
     if ((await deps.readStop()) > config.generation) return "stopped";
     const now = deps.now();
     if (now - startedAt >= watcherLifetimeMs) return "expired";
+    const state = await deps.readState();
+    if (cooldownWarning && Date.parse(cooldownWarning.resumeAt) > now) {
+      if (!warned && now >= (lastAttemptAt ?? 0) + coalesceMs) {
+        lastAttemptAt = now;
+        warned = await requestTick(state);
+      }
+      return undefined;
+    }
+    cooldownWarning = undefined;
+    warned = false;
     if (polling && now - lastPollAt >= pollMs) {
       lastPollAt = now;
-      await poll();
+      await poll(state);
+    }
+    const monitor = state.hostedMonitor;
+    if (
+      deps.lightweight &&
+      state.deliveryOrder === "overlap" &&
+      state.publication?.reviewer === "nitro" &&
+      state.hosted?.status === "waiting" &&
+      monitor &&
+      !state.providerProbe
+    ) {
+      const cooldownUntil =
+        Date.parse(state.providerCooldown?.until ?? "") || 0;
+      if (cooldownUntil <= now) {
+        const fullDue =
+          monitor.lastSnapshotAt === undefined ||
+          now >= monitor.lastSnapshotAt + gitlabSnapshotMs ||
+          !!state.providerCooldown;
+        const key = `${state.publication.head}:${monitor.lastSnapshotAt}:${cooldownUntil}`;
+        if (fullDue) {
+          if (lastHostedWake !== key) {
+            lastHostedWake = key;
+            markChange();
+          }
+        } else if (
+          now - Math.max(lastLightAt, monitor.lastLightAt ?? -Infinity) >=
+          gitlabLightweightMs
+        ) {
+          lastLightAt = now;
+          const result = await deps.lightweight();
+          if (typeof result === "object") {
+            cooldownWarning = result;
+            return undefined;
+          }
+          if (result) markChange();
+        }
+      }
     }
     const changeDue = changedAt !== undefined && now - changedAt >= coalesceMs;
-    const periodicDue = now - lastPeriodicAt >= watchIntervalMs;
-    if (!changeDue && !periodicDue) return undefined;
-    if (periodicDue) lastPeriodicAt = now;
-    changedAt = undefined;
-    const state = await deps.readState();
     const lastTick = Date.parse(state.lastTickAt ?? "") || 0;
-    // A periodic tick is skipped when a tick ran within the interval.
-    if (!changeDue && !owed && now - lastTick < watchIntervalMs)
-      return undefined;
+    const periodicDue =
+      now >=
+      Math.max(lastTick || startedAt, lastAttemptAt ?? 0) + watchIntervalMs;
+    if (!changeDue && !periodicDue) return undefined;
+    changedAt = undefined;
     // One unconsumed prompt: the queued tick will see this change; after resendMs it counts as dropped.
     if (
       lastSentAt !== undefined &&
@@ -546,6 +666,7 @@ export function createWatcher(config: WatchConfig, deps: WatchDeps) {
       now - lastSentAt < resendMs
     )
       return undefined;
+    lastAttemptAt = now;
     owed = !(await requestTick(state));
     return undefined;
   }
@@ -619,8 +740,12 @@ export async function followEvents(
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === watchScript) {
+async function main() {
   const [statePath, orchestrator, generation] = process.argv.slice(2);
+  requireThat(
+    statePath && orchestrator && generation,
+    "Usage: watch.ts STATE ORCHESTRATOR GENERATION",
+  );
   const readState = async () =>
     JSON.parse(await readFile(statePath, "utf8")) as Workflow;
   const initial = await readState();
@@ -639,6 +764,10 @@ if (process.argv[1] && resolve(process.argv[1]) === watchScript) {
       writeWakeRequest(directory(state), request),
     now: Date.now,
     readState,
+    lightweight: async () => {
+      const { lightweightHosted } = await import("./workflow.ts");
+      return lightweightHosted(statePath);
+    },
     readStop: () => readStopGeneration(stopFileOf(statePath, initial)),
     writeRetiring: (marker) =>
       writeAtomic(
@@ -684,3 +813,10 @@ if (process.argv[1] && resolve(process.argv[1]) === watchScript) {
     () => running,
   );
 }
+
+// The runner imports this module; finish evaluating it before the watcher loads the runner.
+if (process.argv[1] && realpathSync(process.argv[1]) === watchScript)
+  void main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });

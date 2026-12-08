@@ -336,13 +336,18 @@ const runner = fileURLToPath(new URL("./workflow.ts", import.meta.url));
 export type Worktree = WorktreeState;
 export type WorktreeReader = (cwd: string) => Promise<Worktree>;
 // Runs Git against cwd, ignoring any caller Git environment redirects.
-export async function git(cwd: string, args: string[]) {
+export async function git(cwd: string, args: string[], maxBuffer?: number) {
   const env = { ...process.env };
   delete env.GIT_DIR;
   delete env.GIT_WORK_TREE;
   delete env.GIT_INDEX_FILE;
-  return (await execute("git", ["-C", cwd, ...args], { timeout: 30_000, env }))
-    .stdout;
+  return (
+    await execute("git", ["-C", cwd, ...args], {
+      timeout: 30_000,
+      env,
+      ...(maxBuffer !== undefined ? { maxBuffer } : {}),
+    })
+  ).stdout;
 }
 // Reads the workflow worktree's Git identity.
 export const readWorktree: WorktreeReader = async (cwd) => {

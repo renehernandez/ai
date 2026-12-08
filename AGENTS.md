@@ -177,8 +177,9 @@ scoped terminal actions.
 - Ship one coherent final MR for ordinary AI-repo work. The 15-file and
   1,500-changed-line targets are advisory here, not a reason to split or delay
   a coherent change. Other repositories retain their own delivery budgets.
-- The managed Pi light workflow uses one review per phase, one local repair,
-  and Ready publication. See the [light workflow contract](skills/herdr-orchestration/references/workflow.md).
+- The managed Pi light workflow overlaps Ready publication and the single
+  implementation review. It combines local and hosted fixes and allows up to
+  three repair rounds. See the [light workflow contract](skills/herdr-orchestration/references/workflow.md).
 - When a remote has several push URLs, publish only to the selected provider URL
   or a provider-specific remote; never publish to every destination implicitly.
 - Finish inspects only hosted gates required by resolved repository policy; a not-required gate is not passed or waived. For the work profile's Fullscript GitLab route, apply

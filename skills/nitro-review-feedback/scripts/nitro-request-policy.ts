@@ -37,3 +37,24 @@ export function expectedNitroRequest(input: {
   }
   throw new Error("standard_artifact_exceeds_nitro_file_ceiling");
 }
+
+if (import.meta.main) {
+  const [lifecycle, classification, files] = process.argv.slice(2);
+  const artifactLifecycle = nitroArtifactLifecycles.find(
+    (value) => value === lifecycle,
+  );
+  const artifactClassification = nitroArtifactClassifications.find(
+    (value) => value === classification,
+  );
+  if (
+    !artifactLifecycle ||
+    !artifactClassification ||
+    !/^\d+$/u.test(files ?? "")
+  )
+    throw new Error(
+      "Usage: nitro-request-policy.ts LIFECYCLE CLASSIFICATION FILE_COUNT",
+    );
+  process.stdout.write(
+    `${expectedNitroRequest({ artifactLifecycle, artifactClassification, effectiveDiffFiles: Number(files) })}\n`,
+  );
+}

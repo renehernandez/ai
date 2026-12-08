@@ -67,7 +67,7 @@ export function parseContract(value: unknown): Contract {
 export function allowedTools(role: string): string[] {
   if (role.startsWith("review-")) return readTools;
   if (role === "side") return sideTools;
-  if (role === "planner") return [...writeTools, "web_search"];
+  if (role === "planner") return [...writeTools, "web_search", "orchestrate"];
   return role.startsWith("consult-") ? consultTools : writeTools;
 }
 
