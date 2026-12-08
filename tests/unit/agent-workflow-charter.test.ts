@@ -1,6 +1,6 @@
 // charter-contracts: charter-gate, hook-entrypoint
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   copyFileSync,
   mkdirSync,
@@ -134,6 +134,25 @@ test("hook entrypoint paths share one classification across every charter consum
   assert.equal(canonicalOwnerFor("lefthook.yml"), undefined);
 });
 
+test("the pre-commit hook requires vp outside the dispatcher's local bin prefix", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "vp-hook-path-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const localBin = "node_modules/.bin";
+  mkdirSync(join(cwd, localBin), { recursive: true });
+  writeFileSync(join(cwd, localBin, "vp"), "#!/bin/sh\nexit 77\n", {
+    mode: 0o755,
+  });
+  for (const prefix of [`./${localBin}`, join(cwd, localBin)]) {
+    const hook = spawnSync("/bin/sh", [join(root, ".vite-hooks/pre-commit")], {
+      cwd,
+      env: { PATH: `${prefix}:${join(cwd, "missing")}` },
+      encoding: "utf8",
+    });
+    assert.match(hook.stderr, /Install it from https:\/\/viteplus\.dev\//);
+    assert.equal(hook.status, 1);
+  }
+});
+
 test("GREEN canonical-ownership: the charter validation gate runs from the native behavior hook", () => {
   const packageJson = JSON.parse(read("package.json")) as {
     scripts: Record<string, string>;
@@ -150,10 +169,16 @@ test("GREEN canonical-ownership: the charter validation gate runs from the nativ
       `${lifecycle} must not install hooks; mise run setup owns that`,
     );
   }
-  assert.equal(
+  assert.match(
     hook,
-    "#!/usr/bin/env sh\nset -e\n\npnpm exec vp staged\npnpm charter:validate\npnpm skills:validate\nenv -u GIT_INDEX_FILE pnpm test\n",
+    /if ! command -v vp [^\n]*; then\n[^\n]*Install[^\n]*\n {2}exit 1\nfi\n/,
   );
+  assert.deepEqual(hook.trimEnd().split("\n").slice(-4), [
+    "vp staged",
+    "vp run charter:validate",
+    "vp run skills:validate",
+    "env -u GIT_INDEX_FILE vp run test",
+  ]);
   assert.match(
     mise,
     /^\[tasks\.setup\]\ndescription = "[^"\n]*"\nrun = \[\n {2}"pnpm install --frozen-lockfile",\n {2}"pnpm exec vp config",\n\]$/m,
@@ -259,6 +284,22 @@ test("GREEN charter-gate: repository validation executes exact staged, profile, 
     /currentManagedSkillCoverageGaps/,
   );
   assert.deepEqual(validateCharterRepository(root), []);
+});
+
+test("charter gate accepts skill portability evidence from the skill validator suite", () => {
+  assert.deepEqual(
+    validateCharterFixture(
+      root,
+      {
+        "scripts/skill-validate.ts": read("scripts/skill-validate.ts"),
+        "tests/unit/skill-validate.test.ts": read(
+          "tests/unit/skill-validate.test.ts",
+        ),
+      },
+      true,
+    ),
+    [],
+  );
 });
 
 test("charter gate routes skill changes to global and specialist contracts", () => {

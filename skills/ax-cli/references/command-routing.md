@@ -2,14 +2,14 @@
 
 | Need | AI repository | Managed shim |
 | --- | --- | --- |
-| Initialize/switch profile | `pnpm ax sync --profile <name>` | `ax sync --profile <name>` |
-| All runtime surfaces | `pnpm ax sync` | `ax sync` |
-| Skills | `pnpm ax skills sync` | `ax skills sync` |
-| Instructions/rules | `pnpm ax instructions sync` | `ax instructions sync` |
-| Hooks | `pnpm ax hooks sync` | `ax hooks sync` |
-| Managed configs | `pnpm ax configs sync` | `ax configs sync` |
-| Repo-local OpenSpec | `pnpm ax openspec sync` | `ax openspec sync` |
-| Read-only state | `pnpm ax status` / `validate` | `ax status` / `validate` |
+| Initialize/switch profile | `vp run ax sync --profile <name>` | `ax sync --profile <name>` |
+| All runtime surfaces | `vp run ax sync` | `ax sync` |
+| Skills | `vp run ax skills sync` | `ax skills sync` |
+| Instructions/rules | `vp run ax instructions sync` | `ax instructions sync` |
+| Hooks | `vp run ax hooks sync` | `ax hooks sync` |
+| Managed configs | `vp run ax configs sync` | `ax configs sync` |
+| Repo-local OpenSpec | `vp run ax openspec sync` | `ax openspec sync` |
+| Read-only state | `vp run ax status` / `validate` | `ax status` / `validate` |
 
 Run the matching scoped `status` or `validate` where available. Top-level sync
 validates the full candidate before success.
@@ -37,9 +37,9 @@ with `openspec validate`; AX resolves the upstream executable from PATH.
 ## Isolated proof
 
 ```bash
-HOME=<isolated-home> pnpm ax --runtime-root <isolated-runtime-root> status
-HOME=<isolated-home> pnpm ax --runtime-root <isolated-runtime-root> sync
-HOME=<isolated-home> pnpm ax --runtime-root <isolated-runtime-root> validate
+HOME=<isolated-home> vp run ax --runtime-root <isolated-runtime-root> status
+HOME=<isolated-home> vp run ax --runtime-root <isolated-runtime-root> sync
+HOME=<isolated-home> vp run ax --runtime-root <isolated-runtime-root> validate
 ```
 
 If synchronization is interrupted, rerun the same sync; the transaction engine

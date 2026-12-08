@@ -1,14 +1,14 @@
 ---
 name: ax-cli
 description: Use when managing local Agents Experience assets with the ax CLI, including authoritative runtime sync, managed tool configs, shared skills, instructions, hooks, profiles, repo-local OpenSpec scaffolding, or runtime validation.
-allowed-tools: Read, Grep, Bash(ax:*), Bash(git:*), Bash(pnpm:*)
+allowed-tools: Read, Grep, Bash(ax:*), Bash(git:*), Bash(vp:*)
 ---
 
 # AX CLI
 
 Route Agents Experience runtime inspection and authorized synchronization.
 Tracked `ax.config.json` is desired state; one persisted selected profile owns
-installed assets and workflow policy. In this repository use `pnpm ax`; in
+installed assets and workflow policy. In this repository use `vp run ax`; in
 other repositories use the managed `ax` shim.
 
 ## Authority and Safety

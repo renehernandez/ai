@@ -79,7 +79,7 @@ test("eval model selection fails as setup errors with the resolver's own text, n
     );
   assert.throws(
     () => readEvalModel({}, runtimeRoot(t)),
-    /eval_setup_error: .*pnpm ax sync --profile <name>.*AX_EVAL_PROFILE/u,
+    /eval_setup_error: .*vp run ax sync --profile <name>.*AX_EVAL_PROFILE/u,
   );
   // Inherited object names are never profiles.
   for (const profile of ["nope", "constructor", "toString"])

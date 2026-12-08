@@ -21,12 +21,21 @@ test("AX runtime routing keeps one authoritative mutation boundary", () => {
 
 test("AX progressively loads exact command and config mechanics", () => {
   assert.match(skill, /references\/command-routing\.md/);
-  assert.match(commands, /pnpm ax sync --profile <name>/);
-  assert.match(commands, /pnpm ax skills sync/);
-  assert.match(commands, /pnpm ax instructions sync/);
-  assert.match(commands, /pnpm ax hooks sync/);
-  assert.match(commands, /pnpm ax configs sync/);
-  assert.match(commands, /pnpm ax openspec sync/);
+  assert.match(skill, /^allowed-tools: .*Bash\(ax:\*\).*Bash\(vp:\*\)$/m);
+  assert.match(skill, /In this repository use `vp run ax`/);
+  assert.doesNotMatch(skill, /Bash\(pnpm:/);
+  for (const command of [
+    "sync --profile <name>",
+    "skills sync",
+    "instructions sync",
+    "hooks sync",
+    "configs sync",
+    "openspec sync",
+  ]) {
+    assert.ok(
+      commands.includes(`| \`vp run ax ${command}\` | \`ax ${command}\` |`),
+    );
+  }
   assert.match(commands, /^## Managed configs$/m);
   assert.match(commands, /^## OpenSpec$/m);
 });
@@ -42,8 +51,10 @@ test("AX managed configs follow the selected profile and leave omitted tools to 
 });
 
 test("AX feature proof isolates both runtime and tool configuration", () => {
-  assert.match(commands, /HOME=<isolated-home>/);
-  assert.match(commands, /--runtime-root <isolated-runtime-root>/);
+  assert.match(
+    commands,
+    /^HOME=<isolated-home> vp run ax --runtime-root <isolated-runtime-root> validate$/m,
+  );
 });
 
 test("AX excludes retired workflow and mutation surfaces", () => {

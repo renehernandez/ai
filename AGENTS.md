@@ -69,8 +69,9 @@ scoped terminal actions.
 - Ask for narrowly scoped reusable approval prefixes for recurring safe
   commands. Never request broad reusable approval for destructive commands,
   dependency graph changes, publication, credentials, or interpreters.
-- For JavaScript and TypeScript, run project binaries through `pnpm exec`,
-  `pnpm dlx`, or `pnpm run`; never call `node_modules/.bin` directly.
+- Use `vp run <script>`, `vp exec <tool>`, `vp install`, and `vp run ax ...`
+  for this checkout. Do not invoke `node_modules/.bin` directly or use `pnpm`
+  for project commands outside the bootstrap paths in [rules/project-local.md](rules/project-local.md).
 - Across all projects, do not use generic `check` terminology for CI jobs,
   task-runner entries, automation-backed package scripts, or pre-commit hook
   entries. Use behavior-specific names such as `lint`, `format`, `typecheck`, `unit-test`, `integration-test`, `e2e-test`, `build`, `schema-validate`, or
@@ -219,8 +220,8 @@ scoped terminal actions.
 - Tracked `ax.config.json` is authoritative for available profiles, exact managed targets,
   and `runtime.retiredSkills`. Each machine persists one selected profile under
   its AX runtime root; that profile controls installed assets and policy.
-- Initialize or switch with `pnpm ax sync --profile <name>`. Later plain
-  `pnpm ax sync` runs reuse that local selection while replacing declared
+- Initialize or switch with `vp run ax sync --profile <name>`. Later plain
+  `vp run ax sync` runs reuse that local selection while replacing declared
   runtime targets from source, removing explicitly retired skills, and
   converging exact managed tool-config leaves.
   Scoped `skills sync`, `instructions sync`, `hooks sync`, and `configs sync`
@@ -237,7 +238,7 @@ scoped terminal actions.
   `refs/heads/main` with `git worktree list --porcelain`. Require it to be
   clean, run `git pull --ff-only origin main`, and verify its `HEAD` matches
   `origin/main` as the merged default branch source. From that main worktree,
-  run live `pnpm ax sync` and `pnpm ax validate`. If any step fails, report the
+  run live `vp run ax sync` and `vp run ax validate`. If any step fails, report the
   concrete blocker. Never substitute a feature or disposable worktree.
 - Use `ax openspec sync` in the invocation repository for repo-local OpenSpec
   convergence. Headless first setup requires `--context-file <path>`; configured

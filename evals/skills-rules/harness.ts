@@ -352,8 +352,9 @@ export async function assembleRuntime(
   signal?: AbortSignal,
 ): Promise<void> {
   await run(
-    "pnpm",
+    "vp",
     [
+      "run",
       "ax",
       "--config",
       sandbox.configPath,

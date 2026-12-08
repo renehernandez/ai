@@ -7,6 +7,29 @@ import { read, readToml } from "../../scripts/charter-validator-reader.ts";
 
 const root = process.cwd();
 
+test("RED authority: portable instructions do not select a checkout runner", () => {
+  assert.doesNotMatch(
+    read("instructions/AGENTS.md"),
+    /`(?:pnpm|vp (?:exec|run|install))|node_modules\/\.bin/,
+  );
+  assert.doesNotMatch(read("rules/command-and-tools.md"), /(?:pnpm|vp run) ax/);
+});
+
+test("GREEN authority: checkout guidance selects vp without changing portable AX routing", () => {
+  const localRules = read("rules/project-local.md");
+  for (const text of [read("AGENTS.md"), localRules]) {
+    assert.match(text, /`vp run <script>`/);
+    assert.match(text, /`vp exec <tool>`/);
+    assert.match(text, /`vp install`/);
+    assert.match(text, /`vp run ax \.\.\.`/);
+  }
+  assert.match(localRules, /`mise run setup` and `bin\/bootstrap`/);
+  assert.match(localRules, /`vp test` runs Vitest/);
+  const portableAx = read("rules/command-and-tools.md");
+  assert.match(portableAx, /`ax sync --profile <name>`/);
+  assert.match(portableAx, /`ax shim install`/);
+});
+
 test("RED authority: ordinary language is not an OpenSpec adapter invocation", () => {
   const rule = read("rules/docs-and-specs.md");
   assert.match(rule, /Ordinary language routes through the five modes/);

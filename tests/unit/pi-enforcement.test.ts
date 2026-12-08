@@ -416,7 +416,7 @@ test("runtime model and thinking drift and unsupported reviewer tools are denied
   );
 });
 
-test("RED hook-registration: Pi's tool boundary denies a force-push and a deletion outside cwd, for an agent call and a person's own command", () => {
+test("RED hook-registration: Pi denies new-space creation and keeps force-push and deletion guards for both origins", () => {
   assert.match(
     toolDenial(
       "implementer",
@@ -454,10 +454,22 @@ test("RED hook-registration: Pi's tool boundary denies a force-push and a deleti
       "user",
     ) as string,
     /^Deletion policy:/u,
+  );
+  assert.match(
+    toolDenial(
+      "implementer",
+      "bash",
+      {
+        command:
+          "vp env exec node --import tsx skills/herdr-new-space/scripts/new-space.ts ai",
+      },
+      process.cwd(),
+    ) ?? "",
+    /^New-space policy:/u,
   );
 });
 
-test("GREEN hook-registration: Pi's tool boundary allows an ordinary push and a deletion inside cwd", () => {
+test("GREEN hook-registration: Pi allows ordinary pushes, in-scope deletions, and new-space listing", () => {
   assert.ok(
     !toolDenial(
       "implementer",
@@ -471,6 +483,17 @@ test("GREEN hook-registration: Pi's tool boundary allows an ordinary push and a 
       "implementer",
       "bash",
       { command: "rm -rf build" },
+      process.cwd(),
+    ),
+  );
+  assert.ok(
+    !toolDenial(
+      "implementer",
+      "bash",
+      {
+        command:
+          "vp env exec node --import tsx skills/herdr-new-space/scripts/new-space.ts --list",
+      },
       process.cwd(),
     ),
   );

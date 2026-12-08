@@ -815,8 +815,12 @@ test("GREEN skill-rule-evals: docs name the managed 840K GPT window, its compact
   );
   assert.match(docs, /Terra's Codex input cap is not documented\./);
   assert.match(
+    read("rules/command-and-tools.md"),
+    /`ax shim install`,\s+`ax shim status`, and `ax shim uninstall`/,
+  );
+  assert.match(
     docs,
-    /use `pnpm ax configs status` and `pnpm ax configs validate` to detect drift in these leaves/,
+    /use `vp run ax configs status` and `vp run ax configs validate` to detect drift in these leaves/,
   );
 });
 

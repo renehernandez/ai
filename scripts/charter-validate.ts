@@ -271,8 +271,10 @@ export function validateCharterRange(
 }
 
 function runScenarios(root: string): void {
-  const paths = stagedPaths(root).filter((path) =>
-    behaviorTestPattern.test(path),
+  const paths = stagedPaths(root).filter(
+    (path) =>
+      behaviorTestPattern.test(path) &&
+      optionalStagedContent(root, path) !== undefined,
   );
   if (paths.length > 0) {
     execFileSync(process.execPath, ["--import", "tsx", "--test", ...paths], {

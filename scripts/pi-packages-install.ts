@@ -15,7 +15,7 @@ function run(args: string[]): void {
 
 const profile = process.argv[2];
 if (!profile || !/^[a-z0-9-]+$/u.test(profile))
-  throw new Error("Usage: pnpm run pi:packages-install <profile>");
+  throw new Error("Usage: vp run pi:packages-install <profile>");
 const packages = packagesForRoutes(resolvePiRoutes(profile));
 run(["update", "--extensions"]);
 // Listing models loads the extension without credentials or a model request.

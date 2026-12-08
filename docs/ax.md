@@ -1,10 +1,11 @@
 # AX CLI
 
 `ax` synchronizes shared local Agents Experience assets from this durable AI
-repository. Inside this repository, run commands through the package script:
+repository. Inside this repository, put a developer-installed `vp` on `PATH`
+(see [Project Commands](../rules/project-local.md#project-commands)) and run:
 
 ```bash
-pnpm ax <command>
+vp run ax <command>
 ```
 
 From another project, use the managed `~/.local/bin/ax` shim. The shim keeps the
@@ -66,16 +67,16 @@ under `~/.agents/runtime/transactions` and `~/.agents/runtime/backups`.
 Initialize a machine by selecting one available profile:
 
 ```bash
-pnpm ax sync --profile personal
+vp run ax sync --profile personal
 ```
 
 The selection is persisted locally. Later syncs reuse it:
 
 ```bash
-pnpm ax sync
+vp run ax sync
 ```
 
-Switch profiles explicitly with `pnpm ax sync --profile work`. AX builds the
+Switch profiles explicitly with `vp run ax sync --profile work`. AX builds the
 new candidate before mutation, removes paths owned only by the previous
 profile, and commits the new selection last. A failed switch restores the
 previous profile-owned runtime and selection. An uninitialized sync never
@@ -84,10 +85,10 @@ chooses a profile or contacts a profile source.
 Scoped synchronization uses the same config without initialization state:
 
 ```bash
-pnpm ax skills sync
-pnpm ax instructions sync
-pnpm ax hooks sync
-pnpm ax configs sync
+vp run ax skills sync
+vp run ax instructions sync
+vp run ax hooks sync
+vp run ax configs sync
 ```
 
 Each distinct configured source/ref pair resolves once per invocation. Every
@@ -101,8 +102,8 @@ Status and validate are offline, read-only commands. They perform no network
 access, source fetch, or target mutation.
 
 ```bash
-pnpm ax status
-pnpm ax validate
+vp run ax status
+vp run ax validate
 ```
 
 Status reports source/config roots, cache state, the selected profile,
@@ -137,9 +138,9 @@ and machine-specific paths. Do not hand-edit a managed config leaf; change its
 tracked value in `ax.config.json` and run:
 
 ```bash
-pnpm ax configs status
-pnpm ax configs sync
-pnpm ax configs validate
+vp run ax configs status
+vp run ax configs sync
+vp run ax configs validate
 ```
 
 Status reports each missing or differing leaf. Sync starts from the existing
@@ -193,8 +194,8 @@ one turn that adds more than the remaining room can still overflow. Pi attempts
 its single compact-and-retry for a recognized overflow only when automatic
 compaction is enabled. AX manages neither `compaction.enabled` nor
 `compaction.reserveTokens`. Unscoped `ax status` and `ax validate` do not
-compare contents, so use `pnpm ax configs status` and
-`pnpm ax configs validate` to detect drift in these leaves.
+compare contents, so use `vp run ax configs status` and
+`vp run ax configs validate` to detect drift in these leaves.
 
 `runtime.configs.herdrTemplates` owns the `ax-*.md` files in
 `~/.config/herdr-core/templates`: one planner template per planner
@@ -329,12 +330,12 @@ unmanaged `pi` sessions: install it with `pi install` to keep it, or pass
 per package name, so
 launching any Pi session with `-e npm:pi-copy-message@<other version>`
 replaces the preloaded copy. Afterwards, rerun
-`pnpm run pi:packages-install <profile>` and confirm the cached
+`vp run pi:packages-install <profile>` and confirm the cached
 `package.json` `version` is `4.0.16` before the next managed session.
 
 Bootstrap pre-downloads these packages, so a cold download does not consume the
 wrapper's 60-second startup deadline. After changing a pin, run
-`pnpm run pi:packages-install <profile>` before the next managed session.
+`vp run pi:packages-install <profile>` before the next managed session.
 
 On its first start the adapter adds `-builtin:mcp` to `extensions` in
 `~/.pi/agent/settings.json`, so Pi's built-in MCP does not run next to it.
@@ -346,8 +347,8 @@ session. The workflow does not retry a failed launch automatically.
 After the migration is merged, use the clean default-branch source:
 
 ```bash
-pnpm ax sync --profile personal
-pnpm ax validate
+vp run ax sync --profile personal
+vp run ax validate
 ```
 
 Use `work` instead of `personal` for work instructions. Shared role assignments
@@ -475,7 +476,7 @@ instead. A trusted project's `.pi/settings.json` can override them.
 
 In a default-directory session, `Ctrl+T` changes the global preference, not
 only the current session. Later sessions start with the toggled value until the
-next `pnpm ax sync` sets `hideThinkingBlock` back to `true`.
+next `vp run ax sync` sets `hideThinkingBlock` back to `true`.
 
 To roll back, merge the revert. Config sync never deletes a managed leaf, so
 the revert leaves both values in `~/.pi/agent/settings.json`. Remove or change
@@ -511,7 +512,7 @@ Managed sessions register `/side` through the adapter. Plain Pi sessions load
 `~/.agents/hooks/pi/side.ts` from `extensions` in `~/.pi/agent/settings.json`,
 which both the `personal` and `work` profiles append with `append-unique`,
 keeping `-builtin:mcp` and every other entry. `/side` appears in sessions started
-after `pnpm ax sync`.
+after `vp run ax sync`.
 
 To roll back, run no `ax sync` between steps 1 and 3:
 
@@ -520,7 +521,7 @@ To roll back, run no `ax sync` between steps 1 and 3:
 2. Delete the `~/.agents/hooks/pi/side.ts` line from `extensions` in
    `~/.pi/agent/settings.json` by hand. Config sync never removes it.
 3. Fast-forward the clean `main` worktree to the revert, then run
-   `pnpm ax sync` and `pnpm ax validate` from it. Hook sync then removes
+   `vp run ax sync` and `vp run ax validate` from it. Hook sync then removes
    `side.ts` and the `side` route. Keep `web-search.json` if the planner still
    uses it.
 4. Close open side tabs.
@@ -628,9 +629,9 @@ post-sync validation form the activation gate.
 Shim lifecycle is distinct from runtime synchronization:
 
 ```bash
-pnpm ax shim install
-pnpm ax shim status
-pnpm ax shim uninstall
+vp run ax shim install
+vp run ax shim status
+vp run ax shim uninstall
 ```
 
 The shim manages only the `~/.local/bin/ax` executable entrypoint.

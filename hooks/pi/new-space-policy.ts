@@ -66,17 +66,41 @@ function newSpaceForm(words: ShellWord[], index: number | undefined) {
     .trim();
 }
 
-// Options npx, npm exec, and pnpm exec or dlx accept before the program word; `-c` and `--call`
-// run the rest as one shell command.
 const execRunnerOptions: PackageManagerOptions = {
   values: new Set(["--package", "-p"]),
   flags: new Set(["--yes", "-y", "--no", "--quiet", "-q", "--silent", "-s"]),
 };
+const vpExecOptions: PackageManagerOptions = {
+  values: new Set(["--filter", "-F", "--resume-from"]),
+  flags: new Set([
+    "--recursive",
+    "-r",
+    "--transitive",
+    "-t",
+    "--workspace-root",
+    "-w",
+    "--fail-if-no-match",
+    "--parallel",
+    "--reverse",
+    "--report-summary",
+    "--help",
+    "-h",
+  ]),
+};
 const execShellOptions = new Set(["-c", "--call", "--shell-mode"]);
 
-// A dynamic or unclassified runner option fails closed when a later word names the script.
-function execRunnerCreation(words: ShellWord[]): string | undefined {
-  const { values, flags } = execRunnerOptions;
+// For opaque runners or unclassified options, refuse only a visibly named creating form.
+function namedScriptCreation(words: ShellWord[]): string | undefined {
+  return newSpaceForm(
+    words,
+    words.findIndex((word) => basename(word.value) === "new-space.ts"),
+  );
+}
+
+function execRunnerCreation(
+  words: ShellWord[],
+  { values, flags } = execRunnerOptions,
+): string | undefined {
   let index = 0;
   while (index < words.length) {
     const word = words[index];
@@ -97,10 +121,7 @@ function execRunnerCreation(words: ShellWord[]): string | undefined {
       index += 2;
     else break;
   }
-  const script = words.findIndex(
-    (word) => basename(word.value) === "new-space.ts",
-  );
-  return script < 0 ? undefined : newSpaceForm(words, script);
+  return namedScriptCreation(words);
 }
 
 function newSpaceCreation(words: ShellWord[]): string | undefined {
@@ -131,12 +152,25 @@ function newSpaceCreation(words: ShellWord[]): string | undefined {
     const nested = flag >= 0 ? unwrapped[flag + 1] : undefined;
     return nested && !nested.dynamic ? walk(nested.value) : undefined;
   }
-  if (executable === "npx") return execRunnerCreation(unwrapped.slice(1));
+  if (executable === "npx" || executable === "vpx")
+    return execRunnerCreation(unwrapped.slice(1));
+  if (executable === "vpr") return namedScriptCreation(unwrapped.slice(1));
   const options = packageManagerOptions.get(executable);
   if (!options) return undefined;
   const found = packageSubcommand(unwrapped, options);
-  if ("error" in found) return undefined;
+  if ("error" in found)
+    return executable === "vp"
+      ? namedScriptCreation(unwrapped.slice(1))
+      : undefined;
   const subcommand = unwrapped[found.index]?.value;
+  if (executable === "vp") {
+    const args = unwrapped.slice(found.index + 1);
+    if (subcommand === "exec") return execRunnerCreation(args, vpExecOptions);
+    if (subcommand === "dlx") return execRunnerCreation(args);
+    if (subcommand === "node")
+      return newSpaceCreation(unwrapped.slice(found.index));
+    return namedScriptCreation(args);
+  }
   const runs =
     executable === "pnpm"
       ? ["exec", "dlx"].includes(subcommand)
