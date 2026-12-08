@@ -75,6 +75,30 @@ test("GREEN complete-explanations: first-pass answers supply the causal chain", 
   );
 });
 
+test("RED complete-explanations: the length-limit exemption does not leak into confidence", () => {
+  const communication = read("rules/communication.md");
+  const confidence = read("rules/confidence.md");
+
+  assert.doesNotMatch(
+    communication,
+    /^Concision has no arbitrary word, sentence, or length limit\./m,
+  );
+  assert.doesNotMatch(confidence, /\b(?:word|sentence|length) limits?\b/i);
+});
+
+test("GREEN complete-explanations: change-request descriptions keep a word target while other prose has no limit", () => {
+  const communication = read("rules/communication.md");
+
+  assert.match(
+    communication,
+    /change-request descriptions follow the word target/i,
+  );
+  assert.match(
+    communication,
+    /elsewhere,\s+concision has no arbitrary word, sentence, or length limit/i,
+  );
+});
+
 test("clarification repairs the mental model without forcing ceremony", () => {
   const communication = read("rules/communication.md");
 
