@@ -32,5 +32,5 @@ deployment, or cleanup authority. When the user authorizes cleanup, use
 `cleanup`, never shell deletion.
 
 For a second opinion, write a consult brief and run `consult`. Map a model
-name to the planner whose route label shows it. Consults advise without
+name to the consult role whose route label shows it. Consults advise without
 editing, reviewing, or gating the handoff.

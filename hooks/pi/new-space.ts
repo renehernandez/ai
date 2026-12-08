@@ -130,7 +130,7 @@ export async function runNewSpace(request: NewSpaceRequest): Promise<void> {
 }
 
 export function registerNewSpace(pi: NewSpacePi, role: string): void {
-  if (role !== "plan") return;
+  if (role !== "planner") return;
   let running = false;
   pi.registerCommand("new-space", {
     description:

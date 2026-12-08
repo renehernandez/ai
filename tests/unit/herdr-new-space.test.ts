@@ -726,7 +726,7 @@ const exit = (code: number, stdout = "", stderr = "") => ({
   killed: false,
 });
 
-test("command: only plan registers /new-space", () => {
+test("command: only planner registers /new-space", () => {
   const dir = mkdtempSync(join(tmpdir(), "new-space-enforcement-"));
   const saved = {
     contract: process.env.AX_PI_CONTRACT,
@@ -739,7 +739,7 @@ test("command: only plan registers /new-space", () => {
     delete process.env.HC_TERMINAL_ID;
     for (const role of [
       "orchestrator",
-      "plan",
+      "planner",
       "implementer",
       "review-correctness",
       "consult-primary",
@@ -764,7 +764,7 @@ test("command: only plan registers /new-space", () => {
       });
       assert.deepEqual(
         commands,
-        role === "plan" ? ["side", "new-space", "orchestrate"] : ["side"],
+        role === "planner" ? ["side", "new-space", "orchestrate"] : ["side"],
         role,
       );
     }
@@ -887,7 +887,7 @@ test("command: a throwing exec is reported and a second run while one is in flig
   };
   registerNewSpace(pi, "implementer");
   assert.equal(handlers.size, 0);
-  registerNewSpace(pi, "plan");
+  registerNewSpace(pi, "planner");
   const handler = handlers.get("new-space");
   assert.ok(handler);
   const first = handler("ai", ctx);
@@ -908,7 +908,7 @@ test("command: a throwing exec is reported and a second run while one is in flig
 const SCRIPT = "skills/herdr-new-space/scripts/new-space.ts";
 const denial = (role: string, command: string, origin?: "agent" | "user") =>
   toolDenial(role, "bash", { command }, process.cwd(), origin);
-const shellRoles = ["orchestrator", "plan", "implementer"];
+const shellRoles = ["orchestrator", "planner", "implementer"];
 
 test("policy: agents may not execute the creating form of new-space.ts", () => {
   for (const command of [

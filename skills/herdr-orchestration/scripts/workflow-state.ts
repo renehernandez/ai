@@ -23,8 +23,8 @@ export type Role =
   | "review-architecture"
   | "review-simplification"
   | "review-contract"
-  | PlannerRole;
-export type PlannerRole = "consult-primary" | "consult-secondary";
+  | ConsultRole;
+export type ConsultRole = "consult-primary" | "consult-secondary";
 export type Lens = { id: string; objective: string; [key: string]: unknown };
 export type Route = { provider: string; model: string; thinking: string };
 export type Outcome = {
@@ -42,7 +42,7 @@ export type ImplementerReport = {
   risks: string[];
   uncommitted: string[];
 };
-// A consult planner's parsed advice envelope.
+// A consult's parsed advice envelope.
 export type Advice = {
   summary: string;
   recommendation: string;
@@ -54,8 +54,7 @@ export type Advice = {
 export type Consult = {
   fingerprint: string;
   brief: Snapshot;
-  planners: PlannerRole[];
-  sessions: Partial<Record<PlannerRole, Review>>;
+  sessions: Partial<Record<ConsultRole, Review>>;
 };
 export type LaunchInspection = {
   cwd: string;
@@ -301,7 +300,7 @@ export type Workflow = {
   decisions: Partial<Record<Phase | "hosted", Decision[]>>;
   waivers: Waiver[];
   handoff?: Review & { brief: Snapshot; planResolution: Snapshot };
-  // Advisory planner consults; they never gate phase progression.
+  // Consults are advisory; they never gate phase progression.
   consult?: Consult;
   priorConsults?: Consult[];
   repairs: Partial<Record<"implementation" | "hosted", Repair>>;
@@ -361,7 +360,7 @@ export type Transport = (
   timeoutMs: number,
   env?: Record<string, string>,
 ) => Promise<string>;
-export const plannerRoles: PlannerRole[] = [
+export const consultRoles: ConsultRole[] = [
   "consult-primary",
   "consult-secondary",
 ];
@@ -372,7 +371,7 @@ export const roles: Role[] = [
   "review-architecture",
   "review-simplification",
   "review-contract",
-  ...plannerRoles,
+  ...consultRoles,
 ];
 const focusedReviewRoles: Role[] = [
   "review-correctness",
@@ -568,12 +567,12 @@ export function workers(state: Workflow): Worker[] {
         worker: session,
       });
   }
-  // Session keys, not the current roster, so a consult recorded under a retired planner name still settles.
+  // Session keys are canonical; legacy rosters and retired consult IDs do not affect settlement.
   for (const [role, session] of Object.entries(state.consult?.sessions ?? {}))
     if (session)
       entries.push({
         name: `consult:${role}`,
-        role: role as PlannerRole,
+        role: role as ConsultRole,
         kind: "consult",
         worker: session,
       });
@@ -1110,6 +1109,9 @@ async function withLock<T>(path: string, body: () => Promise<T>): Promise<T> {
 async function readLocked(path: string) {
   const state: Workflow = JSON.parse(await readFile(path, "utf8"));
   requireThat(state.version === 1, "Unsupported workflow state");
+  // Accept older consults, but never write their redundant roster back.
+  for (const consult of [state.consult, ...(state.priorConsults ?? [])])
+    if (consult) Reflect.deleteProperty(consult, "planners");
   return state;
 }
 export function locked<T>(

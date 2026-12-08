@@ -16,7 +16,7 @@ import { findNewSpaceCreation } from "./new-space-policy.ts";
 import type { Route } from "./provider-route.ts";
 
 export const roles = [
-  "plan",
+  "planner",
   "orchestrator",
   "implementer",
   "review-correctness",
@@ -39,7 +39,7 @@ export type Contract = {
 };
 export const readTools = ["read", "grep", "find", "ls"];
 export const writeTools = [...readTools, "bash", "edit", "write", "mcp"];
-// Consult planners get no shell, edit, or write tools; their user-configured MCP stays available.
+// Consult roles get no shell, edit, or write tools; their user-configured MCP stays available.
 export const consultTools = [...readTools, "mcp"];
 // Side sessions read only inside their worktree and search the web through pi-web-search; no shell, edits, or MCP.
 export const sideTools = [...readTools, "web_search"];
@@ -67,6 +67,7 @@ export function parseContract(value: unknown): Contract {
 export function allowedTools(role: string): string[] {
   if (role.startsWith("review-")) return readTools;
   if (role === "side") return sideTools;
+  if (role === "planner") return [...writeTools, "web_search"];
   return role.startsWith("consult-") ? consultTools : writeTools;
 }
 
@@ -323,7 +324,7 @@ export function runtimeDenial(
 ): string | undefined {
   if (
     !model ||
-    !(c.role === "plan" && c.routes ? c.routes : [c]).some(
+    !(c.role === "planner" && c.routes ? c.routes : [c]).some(
       (route) =>
         model.provider === route.provider &&
         model.id === route.model &&

@@ -36,6 +36,34 @@ test("GREEN authority: explicitly invoking a Pi OpenSpec prompt selects the matc
   }
 });
 
+test("RED authority: starting a managed planner does not grant Plan writes in Explore", () => {
+  const instructions =
+    read("instructions/AGENTS.md")
+      .split("## Managed Pi delivery")[1]
+      ?.split("## Provider policy")[0] ?? "";
+  assert.doesNotMatch(instructions, /New Herdr spaces start `plan`/);
+  assert.doesNotMatch(
+    read("skills/herdr-orchestration/references/workflow.md"),
+    /templates start `plan`|It does discovery,\s+writes `\.agents\/plans/,
+  );
+});
+
+test("GREEN authority: the managed planner stays read-only in Explore and writes a plan only in Plan", () => {
+  assert.match(
+    read("instructions/AGENTS.md"),
+    /start `planner`, a session role, not a lifecycle mode\.\s+Use it for read-only exploration and web research/,
+  );
+  const workflow = read("skills/herdr-orchestration/references/workflow.md");
+  assert.match(
+    workflow,
+    /In Explore it\s+reports findings in chat without writing/,
+  );
+  assert.match(
+    workflow,
+    /writes `\.agents\/plans\/<slug>\.md` only in Plan, after\s+settling material decisions in conversation/,
+  );
+});
+
 test("GREEN authority: managed Pi workflow keeps Ready publication separate from merge", () => {
   const workflow = read("skills/herdr-orchestration/references/workflow.md");
   assert.match(workflow, /Merge requires separate\s+user authority/);

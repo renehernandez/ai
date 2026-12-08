@@ -1,6 +1,6 @@
 {
-  "plan": {
-    "label": "Plan",
+  "planner": {
+    "label": "Planner",
     "routes": ["opus:medium", "fable:medium"]
   },
   "orchestrator": {
