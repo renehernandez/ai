@@ -37,6 +37,19 @@ test("delegated Finish lanes cannot acquire repository or terminal authority", (
   assert.match(finish, /revoked generation becomes\s+read-only/i);
 });
 
+test("managed Finish delegates Nitro posting and keeps the three-round gate", () => {
+  const workflow = readFileSync(
+    "skills/herdr-orchestration/references/workflow.md",
+    "utf8",
+  );
+  assert.match(workflow, /posts\s+Nitro requests on Finish's behalf/);
+  assert.match(workflow, /three times total/);
+  assert.match(
+    workflow,
+    /Timeouts, missing or stale evidence,[\s\S]*do not authorize automatic repair or\s+completion/,
+  );
+});
+
 test("Finish preserves exact-head semantic review and draft readiness", () => {
   assert.match(finish, /complete\s+Nitro response/i);
   assert.match(finish, /hostedFeedbackSemanticReview/);

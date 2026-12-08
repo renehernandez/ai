@@ -222,9 +222,11 @@ scoped terminal actions.
 
 New Herdr spaces start `planner`, a session role, not a lifecycle mode.
 Use it for read-only exploration and web research, or to write a plan once
-Plan decisions are settled. `/orchestrate` opens the light workflow on a
-chosen plan: one review per phase, one local repair, and Ready publication.
-The active managed contract overrides generic draft and re-review defaults.
+Plan decisions are settled. After the user authorizes delivery, the planner
+calls `orchestrate` with the plan and verbatim acceptance; people can still
+use `/orchestrate`. The light workflow overlaps Ready publication with the
+single implementation review and allows up to three repair rounds. The
+active managed contract overrides generic draft and re-review defaults.
 The AI repository ships one coherent final MR; its size targets are advisory.
 
 ## Provider policy

@@ -205,7 +205,7 @@ test("managed workflow keeps phase-neutral feedback guidance outside the hosted 
     .split("\n\n")
     .find((paragraph) =>
       paragraph.startsWith(
-        "Triage hosted findings and run at most one hosted repair.",
+        "Triage hosted findings and combine the first exact-head hosted fixes",
       ),
     );
   assert.ok(hostedRepairs);
@@ -238,6 +238,14 @@ test("GREEN skill-rule-evals: managed hosted errors stay visible and recovery re
     /transient read\s+failure keeps the monitor `waiting`/,
   );
   assert.match(workflow, /report the first probe error/);
+  assert.match(
+    workflow,
+    /Use the exact target-base SHA and record the observed artifact through\s+`publication`/,
+  );
+  assert.match(
+    workflow,
+    /waits up\s+to 60 seconds for the latest GitLab diff version to show the head, then\s+requests Nitro once/,
+  );
   assert.match(
     workflow,
     /blocks `finish` unless an exact\s+waiver covers `hosted:awaiting-user` or `hosted:failed`/,
@@ -648,6 +656,13 @@ test("GREEN skill-rule-evals: OpenSpec task parsing and auditing keep their docu
   );
 });
 
+test("GREEN skill-rule-evals: managed delivery keeps eval coverage for the watcher and hosted probe owners", () => {
+  assert.deepEqual(
+    currentManagedSkillCoverageGaps(["herdr-orchestration", "finish"]),
+    [],
+  );
+});
+
 test("GREEN skill-rule-evals: the documented raw Nitro evidence command keeps its hosted-probe process entry", () => {
   assert.match(
     read("skills/nitro-review-feedback/SKILL.md"),
@@ -745,7 +760,10 @@ test("GREEN skill-rule-evals: the planner supplies the file, then handoff checks
     contract,
     /Handoff checks that the plan still matches the reviewed digest/,
   );
-  assert.match(skill, /plan\s+path supplied by the user in `\/orchestrate`/);
+  assert.match(
+    skill,
+    /planner tool's plan path, carried acceptance and standing orders/,
+  );
   assert.match(
     contract,
     /Do not edit or commit\s+while an implementer or repair is in flight/,
@@ -1198,7 +1216,7 @@ test("GREEN skill-rule-evals: no-CI Nitro monitoring requires explicit policy ev
   const workflow = read("skills/herdr-orchestration/references/workflow.md");
   const nitro = read("rules/fullscript/nitro-review.md");
 
-  assert.match(workflow, /`--ci-policy`/);
+  assert.match(workflow, /runner builds the probe from the recorded policy/i);
   assert.match(
     workflow,
     /CI `none` means GitLab with required Nitro and verified absence of CI/,
@@ -2343,7 +2361,10 @@ test("GREEN skill-rule-evals: session handoff, worker handoff, and orchestration
   assert.doesNotMatch(workflow, /PASEO_AGENT_ID|workspace archive/);
   assert.doesNotMatch(workflow, /must therefore live outside the workflow/);
   assert.match(workflow, /with\s+`worker-handoff`/);
-  assert.match(workflow, /Only the user's statements in this session create/);
+  assert.match(
+    workflow,
+    /Only the user's statements in this session or verbatim sources carried by\s+its initiating planner tool call create orders/,
+  );
 });
 
 test("GREEN skill-rule-evals: the OpenSpec config exposes only Pi entrypoints", () => {

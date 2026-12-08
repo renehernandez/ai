@@ -163,6 +163,7 @@ export type DeliveryPolicy = {
   ci: GatePolicy;
   reviewer: Exclude<GatePolicy, "none">;
   reviewerKind?: "genie" | "nitro";
+  botLogin?: string;
   source: string;
   sourceFingerprint: string;
 };
@@ -171,6 +172,7 @@ export type Receipt = {
   head: string;
   targetBase?: string;
   reviewer?: "genie" | "nitro";
+  classification?: "standard" | "removal-only";
   ready: true;
   evidence: string;
 };
@@ -213,6 +215,7 @@ export type Round = {
   lenses: Snapshot;
   lensAssignments: Record<string, { lensIds: string[]; snapshot: Snapshot }>;
   head?: string;
+  targetBase?: string;
   // Uncommitted worktree files observed at dispatch; evidence only, never reviewed.
   uncommitted?: string[];
   // The plan digest seen by the planning round.
@@ -245,6 +248,11 @@ export type Workflow = {
   planPath?: string;
   notes?: string[];
   hostedRepairUsed?: boolean;
+  // New workflows overlap review and publication. Existing in-flight workflows keep their order.
+  deliveryOrder?: "overlap";
+  carriedAcceptance?: { statement: string; planSha: string };
+  repairRounds?: number;
+  nitroRequests?: Record<string, "started" | "posted" | "failed">;
   // States without this marker were written by the Paseo runner and refuse every action except `status`.
   transport?: "herdr-core";
   // Labels every launched terminal `ax.workflow=<id>`.
@@ -269,6 +277,10 @@ export type Workflow = {
     deadline: string;
     lastError?: string;
     errorCount?: number;
+    lastSnapshotAt?: number;
+    lastLightAt?: number;
+    lightweight?: string;
+    changed?: boolean;
   };
   providerProbe?: {
     host: string;
@@ -699,6 +711,14 @@ export function workflowNotes(state: Workflow) {
               `Hosted follow-up after the one repair: ${id}: ${reason}`,
           )
       : []),
+    ...(repairLimitReached(state)
+      ? (state.decisions.hosted ?? [])
+          .filter(({ action }) => action === "fix")
+          .map(
+            ({ id, reason }) =>
+              `Hosted follow-up after three repairs: ${id}: ${state.hosted?.findings.find((finding) => finding.id === id)?.evidence ?? reason}`,
+          )
+      : []),
   ];
 }
 export function consulting(state: Workflow, now = Date.now()) {
@@ -737,7 +757,7 @@ function missingReviewers(state: Workflow, phase: Phase) {
     return status === undefined || status === "degraded" || status === "failed";
   });
 }
-function unwaivedFixes(
+export function unwaivedFixes(
   state: Workflow,
   phase: Phase | "hosted",
   requestedAction: string,
@@ -869,12 +889,54 @@ function hostedSignals(state: Workflow, now: number) {
 }
 
 export function nextStep(state: Workflow, now = Date.now()) {
-  return { ...workflowStep(state, now), ...hostedSignals(state, now) };
+  return {
+    ...workflowStep(state, now),
+    ...hostedSignals(state, now),
+    ...(state.deliveryOrder === "overlap" ? triageTemplates(state) : {}),
+  };
+}
+
+export const maxRepairRounds = 3;
+export const gitlabSnapshotMs = 5 * 60_000;
+export const gitlabLightweightMs = 60_000;
+export function repairLimitReached(state: Workflow) {
+  return (
+    state.deliveryOrder === "overlap" &&
+    !state.repairs.hosted &&
+    state.hosted?.status === "completed" &&
+    (state.repairRounds ?? 0) >= maxRepairRounds &&
+    pendingFixes(state, "hosted", "finish")
+  );
+}
+
+export function carriedResolution(state: Workflow, materialChange = false) {
+  const acceptance = state.carriedAcceptance;
+  if (
+    !materialChange &&
+    acceptance?.planSha === state.rounds.planning?.planSha &&
+    !state.decisions.planning?.some(({ action }) => action === "question")
+  )
+    return acceptance?.statement;
 }
 
 function workflowStep(state: Workflow, now: number): Step {
   if (state.finished) return { result: "finished" };
   const pending = blockingInFlight(state, now);
+  if (
+    pending.length &&
+    state.deliveryOrder === "overlap" &&
+    state.handoff?.status === "complete" &&
+    !unresolvedWriters(state).length
+  ) {
+    const phase = phaseStep(state);
+    if (
+      phase.result === "changed" &&
+      ["review", "publication", "triage", "retry-launch"].includes(
+        phase.next.action,
+      )
+    )
+      return phase;
+  }
   if (pending.length) return { result: "unchanged", inFlight: pending };
   const step = phaseStep(state);
   const running = consulting(state, now);
@@ -968,7 +1030,9 @@ function phaseStep(state: Workflow): Step {
       reviewed("planning", "handoff") ??
       changed(
         "handoff",
-        "After user acceptance, pass the planning resolutions in the handoff brief",
+        carriedResolution(state)
+          ? "Carry planning resolutions in the handoff brief; recorded acceptance can be used unless there is a material change"
+          : "After user acceptance, pass the planning resolutions in the handoff brief",
       )
     );
   if (state.handoff.status === "failed")
@@ -981,6 +1045,63 @@ function phaseStep(state: Workflow): Step {
       "review",
       "Dispatch the implementation review round on the worktree head",
     );
+  if (state.deliveryOrder === "overlap") {
+    const publish = () =>
+      changed(
+        "publication",
+        "Publish Ready and record the observed head and reviewed target base",
+      );
+    if (!state.publication) return publish();
+    if (repairNeedingRepublication(state.repairs.hosted, state.publication))
+      return publish();
+    if (roundSettled(state.rounds.implementation)) {
+      const implementation = reviewed("implementation", "finish");
+      if (implementation) return implementation;
+    }
+    if (state.hosted?.status === "waiting")
+      return { result: "unchanged", inFlight: ["hosted"] };
+    const activeRepair = repair("hosted", "finish");
+    if (state.repairs.hosted && activeRepair) return activeRepair;
+    const statusGate = unwaivedHostedStatus(state, "finish");
+    if (statusGate && !repairLimitReached(state))
+      return awaiting(hostedStatusMessage(statusGate));
+    if (!state.decisions.hosted && state.hosted?.findings.length)
+      return changed("triage", "Triage the hosted feedback batch");
+    if (openQuestions(state, "hosted", "finish").length)
+      return awaiting(gates.questions("hosted"));
+    if (statusGate)
+      return awaiting(
+        "Three repair rounds used; remaining findings need user feedback or an exact hosted:awaiting-user waiver",
+      );
+    if (
+      state.hosted?.status === "completed" &&
+      !state.repairs.hosted &&
+      !repairLimitReached(state) &&
+      (pendingFixes(state, "hosted", "finish") ||
+        (!state.repairs.implementation &&
+          pendingFixes(state, "implementation", "finish")))
+    )
+      return changed(
+        "repair",
+        "Dispatch one hosted repair brief with all applicable local and exact-head hosted fixes",
+      );
+    if (unresolvedCiFailures(state).length)
+      return awaiting(
+        "Required CI failed without an applicable fix or exact waiver",
+      );
+    if (
+      state.hosted?.status !== "completed" &&
+      !state.repairs.implementation &&
+      pendingFixes(state, "implementation", "finish")
+    )
+      return awaiting(
+        "Local fixes remain open; automatic repair needs settled hosted evidence",
+      );
+    return changed(
+      "finish",
+      "Record the observed final Ready state through Finish; merge needs separate user authority",
+    );
+  }
   if (!state.publication) {
     const implementation =
       reviewed("implementation", "publication") ??
@@ -1242,10 +1363,32 @@ export async function initialize(
     routesPath?: string;
     timeoutSeconds?: number;
     additionalLenses?: Partial<Record<Phase, Lens[]>>;
+    carriedAcceptance?: Workflow["carriedAcceptance"];
+    standingOrders?: Omit<StandingOrderChange, "op">[];
   },
 ) {
   requireThat(nonempty(input.cwd), "cwd is required");
   const planPath = await workflowPlan(input.cwd, input.planPath);
+  const acceptance = input.carriedAcceptance;
+  requireThat(
+    acceptance === undefined ||
+      (nonempty(acceptance?.statement) &&
+        /^[a-f0-9]{64}$/.test(acceptance.planSha)),
+    "Carried acceptance needs a verbatim statement and plan SHA-256",
+  );
+  const orders = input.standingOrders ?? [];
+  requireThat(
+    Array.isArray(orders) &&
+      orders.every(
+        (order) =>
+          order &&
+          nonempty(order.id) &&
+          nonempty(order.constraint) &&
+          nonempty(order.authorizationSource),
+      ) &&
+      new Set(orders.map(({ id }) => id)).size === orders.length,
+    "Carried standing orders need distinct IDs, constraints, and authorization sources",
+  );
   const lensesByPhase = await loadReviewCatalog();
   for (const phase of ["planning", "implementation"] as Phase[]) {
     const lenses = [
@@ -1286,7 +1429,14 @@ export async function initialize(
     transport: "herdr-core",
     workflowId: randomBytes(4).toString("hex"),
     launcher: resolve(dirname(routesPath), "launch.ts"),
-    standingOrders: [],
+    standingOrders: orders.map(({ id, constraint, authorizationSource }) => ({
+      op: "add",
+      id,
+      constraint,
+      authorizationSource,
+    })),
+    deliveryOrder: "overlap",
+    ...(acceptance ? { carriedAcceptance: acceptance } : {}),
     cwd: resolve(input.cwd),
     scratch: dirname(resolve(path)),
     routes: routesFromTable(table),
@@ -1331,6 +1481,12 @@ export const reservedHostedGateIds: ReadonlySet<string> = new Set([
 
 function hostedStatusGate(state: Workflow) {
   const status = state.hosted?.status;
+  if (state.deliveryOrder === "overlap") {
+    if (repairLimitReached(state)) return "hosted:awaiting-user";
+    if (!status || state.hosted?.head !== state.publication?.head)
+      return "hosted:missing";
+    if (status === "timed-out") return "hosted:timed-out";
+  }
   if (status && status !== "completed" && status !== "timed-out")
     return hostedStatusGateId(status);
 }
@@ -1342,6 +1498,52 @@ function unwaivedHostedStatus(state: Workflow, requestedAction: string) {
 }
 const hostedStatusMessage = (gate: string) =>
   `${gate} needs user input or an exact scoped \`waiver\``;
+
+export function unresolvedCiFailures(state: Workflow) {
+  if (state.deliveryOrder !== "overlap") return [];
+  return (state.hosted?.findings ?? []).filter(
+    ({ id }) =>
+      /^(ci|pipeline|job|bridge):/.test(id) &&
+      !waiverFor(state, "hosted", "finish", id) &&
+      !(state.decisions.hosted ?? []).some(
+        (decision) =>
+          decision.id === id &&
+          decision.action === "fix" &&
+          !repairLimitReached(state),
+      ),
+  );
+}
+
+function roundSettled(round?: Round) {
+  return (
+    round &&
+    Object.values(round.reviews).every(({ status }) =>
+      ["complete", "degraded", "failed"].includes(status),
+    )
+  );
+}
+
+export function triageTemplates(state: Workflow) {
+  const triage = (["planning", "implementation", "hosted"] as const).flatMap(
+    (phase) => {
+      const ready =
+        phase === "hosted"
+          ? state.hosted?.status === "completed"
+          : roundSettled(state.rounds[phase]);
+      if (!ready || state.decisions[phase]) return [];
+      const gate = phase === "hosted" ? hostedStatusGate(state) : undefined;
+      return [
+        {
+          phase,
+          decisions: reviewGates(state, phase)
+            .filter((id) => id !== gate)
+            .map((id) => ({ id, action: "", reason: "" })),
+        },
+      ];
+    },
+  );
+  return triage.length ? { triage } : {};
+}
 
 function reviewGates(state: Workflow, phase: Phase | "hosted") {
   if (phase === "hosted") {
@@ -1401,10 +1603,16 @@ export function settled(
   state: Workflow,
   phase: Phase | "hosted",
   requestedAction: string,
+  explicitRepair = false,
 ) {
   const gates = reviewGates(state, phase);
   const statusGate =
-    phase === "hosted"
+    phase === "hosted" &&
+    !(
+      explicitRepair &&
+      state.hosted?.status === "completed" &&
+      repairLimitReached(state)
+    )
       ? unwaivedHostedStatus(state, requestedAction)
       : undefined;
   if (statusGate) throw new Error(hostedStatusMessage(statusGate));
@@ -1436,7 +1644,15 @@ function verdict(
   requireThat(
     !pendingFixes(state, phase, requestedAction) ||
       state.repairs[phase]?.status === "complete" ||
-      (phase === "hosted" && state.hostedRepairUsed),
+      (phase === "hosted" &&
+        (state.hostedRepairUsed ||
+          (repairLimitReached(state) &&
+            waiverFor(
+              state,
+              "hosted",
+              requestedAction,
+              "hosted:awaiting-user",
+            )))),
     `${phase} repairs require completed verification or an exact scoped waiver`,
   );
 }
@@ -1518,6 +1734,7 @@ export function receipt(
     head: input.head,
     ...(input.targetBase ? { targetBase: input.targetBase } : {}),
     ...(input.reviewer ? { reviewer: input.reviewer } : {}),
+    ...(input.classification ? { classification: input.classification } : {}),
     ready: true,
     evidence: input.evidence,
   };
@@ -1667,6 +1884,14 @@ export async function transition(
         "Delivery policy must be resolved before publication",
       );
       const policy = validatedPolicy(input.deliveryPolicy);
+      if (state.deliveryOrder === "overlap")
+        requireThat(
+          policy.reviewer !== "required" ||
+            (policy.reviewerKind === "nitro"
+              ? policy.botLogin === "nitro"
+              : nonempty(policy.botLogin)),
+          "Required reviewer policy needs its botLogin",
+        );
       requireThat(
         !state.deliveryPolicy || state.currentAuthorization,
         "Delivery policy is already recorded",
@@ -1749,6 +1974,7 @@ export async function transition(
           `Continuation left read-only work in flight: ${pending.join(", ")}`,
         );
       delete state.hostedRepairUsed;
+      delete state.repairRounds;
       const reopened = (phase: Phase | "hosted") =>
         phase === "hosted" ||
         (phase === "planning" ? planning : implementation);
@@ -1791,14 +2017,27 @@ export async function transition(
     } else if (action === "triage") {
       const phase = input.phase === "hosted" ? "hosted" : phaseOf(input.phase);
       const publishedRound = state.publication !== undefined;
+      if (phase === "hosted" && state.deliveryOrder === "overlap")
+        requireThat(
+          state.hosted?.head === state.publication?.head &&
+            state.hosted?.status === "completed",
+          "Hosted triage needs a settled exact-head snapshot",
+        );
       requireThat(
         !(phase === "planning"
           ? state.handoff
           : phase === "implementation"
-            ? publishedRound || state.repairs.implementation
+            ? (state.deliveryOrder !== "overlap" && publishedRound) ||
+              state.repairs.implementation ||
+              state.repairs.hosted
             : state.repairs.hosted),
         "Triage is already consumed by the next phase",
       );
+      if (phase !== "hosted")
+        requireThat(
+          roundSettled(state.rounds[phase]),
+          "Triage requires a settled review round",
+        );
       const statusGate =
         phase === "hosted" ? hostedStatusGate(state) : undefined;
       const ids = reviewGates(state, phase).filter((id) => id !== statusGate);
@@ -1817,11 +2056,28 @@ export async function transition(
           new Set(supplied.map(({ id }) => id)).size === supplied.length,
         "Every finding needs one explicit decision and reason",
       );
-      const decisions = supplied.filter(
-        ({ id, action }) => id !== statusId || action !== "dismiss",
-      );
+      if (phase === "hosted" && state.deliveryOrder === "overlap")
+        requireThat(
+          !supplied.some(
+            ({ id, action }) =>
+              action === "fix" && id.startsWith("stale-review-thread:"),
+          ),
+          "Older-head discussion evidence needs explicit user disposition, not an automatic fix",
+        );
+      const decisions = supplied
+        .filter(({ id, action }) => id !== statusId || action !== "dismiss")
+        .map((decision) => {
+          if (phase === "hosted" || ids.includes(decision.id)) return decision;
+          const matches = ids.filter(
+            (id) => id.split(":").at(-1) === decision.id,
+          );
+          return matches.length === 1
+            ? { ...decision, id: matches[0] }
+            : decision;
+        });
       requireThat(
         decisions.length === ids.length &&
+          new Set(decisions.map(({ id }) => id)).size === ids.length &&
           decisions.every(
             ({ id, action }) =>
               ids.includes(id) &&
@@ -1909,11 +2165,25 @@ export async function transition(
             : state.publication?.head;
         if (input.head === previous)
           (state.notes ??= []).push(`The ${phase} repair reported no new head`);
-        Object.assign(state.repairs[phase], {
-          status: "complete",
+        const completed = {
+          status: "complete" as const,
           head: input.head,
           verification: input.verification,
-        });
+        };
+        Object.assign(state.repairs[phase], completed);
+        if (state.deliveryOrder === "overlap" && phase === "hosted") {
+          if (
+            input.head === previous &&
+            !state.repairs.hosted?.targetBase &&
+            state.hosted
+          ) {
+            state.hosted.status = "awaiting-user";
+            state.hosted.evidence =
+              "Repair reported no new head; exact-head fixes remain open";
+          } else if (pendingFixes(state, "implementation", "finish")) {
+            state.repairs.implementation ??= completed;
+          }
+        }
       }
     } else if (action === "publication") {
       const republication = state.publication !== undefined;
@@ -1922,10 +2192,16 @@ export async function transition(
           state.repairs.implementation?.status !== "started",
         "Publication waits for the active implementation repair to complete",
       );
-      verdict(state, "implementation", "publication");
+      const overlap = state.deliveryOrder === "overlap";
+      if (overlap)
+        requireThat(
+          input.probeCommand === undefined,
+          "Publication builds the probe from recorded delivery policy; omit probeCommand",
+        );
+      if (!overlap) verdict(state, "implementation", "publication");
       if (republication)
         requireThat(
-          !state.hostedRepairUsed &&
+          (overlap || !state.hostedRepairUsed) &&
             repairNeedingRepublication(state.repairs.hosted, state.publication),
           "Republication requires a completed hosted repair and a changed head or target base",
         );
@@ -1941,6 +2217,10 @@ export async function transition(
       const previousPublication = state.publication ?? archived?.publication;
       const reconciledBase =
         state.repairs.hosted?.targetBase ??
+        (overlap
+          ? (state.publication?.targetBase ??
+            state.rounds.implementation?.targetBase)
+          : undefined) ??
         repairNeedingRepublication(
           archived?.repairs.hosted,
           archived?.publication,
@@ -1948,7 +2228,12 @@ export async function transition(
         archived?.publication?.targetBase;
       requireThat(
         !reconciledBase || input.targetBase === reconciledBase,
-        "Republication target base differs from the reconciled base",
+        !republication &&
+          overlap &&
+          state.rounds.implementation?.targetBase &&
+          !previousPublication
+          ? "Publication target base differs from the reviewed base"
+          : "Publication target base differs from the reconciled base",
       );
       const policy = validatedPolicy(state.deliveryPolicy);
       requireThat(
@@ -1963,7 +2248,11 @@ export async function transition(
       const expectedHead = republication
         ? state.repairs.hosted?.head
         : (state.repairs.implementation?.head ??
-          state.rounds.implementation?.head);
+          state.rounds.implementation?.head ??
+          (overlap && state.handoff?.status === "complete"
+            ? (state.currentAuthorization?.expectedHead ??
+              state.handoff.report?.head)
+            : undefined));
       requireThat(
         observed.head === expectedHead,
         "Publication head differs from the reviewed or verified repair head",
@@ -1980,7 +2269,11 @@ export async function transition(
           "Republication artifact differs from publication",
         );
       if (republication && state.publication) {
-        state.hostedRepairUsed = true;
+        if (overlap)
+          (state.notes ??= []).push(
+            `Repair ${state.repairRounds}: ${state.publication.head} → ${observed.head}; ${state.repairs.hosted?.verification}`,
+          );
+        else state.hostedRepairUsed = true;
         delete state.decisions.hosted;
         delete state.repairs.hosted;
         delete state.hosted;
@@ -1990,34 +2283,66 @@ export async function transition(
       if (state.orchestration && !unmonitored) {
         const deadlineMs = input.deadlineMs ?? 30 * 60_000;
         requireThat(
-          Array.isArray(input.probeCommand) &&
-            input.probeCommand.length > 0 &&
-            input.probeCommand.every(nonempty) &&
-            Number.isInteger(deadlineMs) &&
+          Number.isInteger(deadlineMs) &&
             deadlineMs > 0 &&
             deadlineMs <= 3_600_000,
-          "Orchestrated publication needs the Finish-owned read-only probe argv and a deadline of at most 1h",
+          "Orchestrated publication needs a positive deadline of at most 1h",
         );
-        const { values } = parseArgs({
-          args: input.probeCommand.slice(1),
-          options: {
-            "ci-policy": { type: "string" },
-            reviewer: { type: "string" },
-          },
-          strict: false,
-        });
-        for (const [flag, expected] of [
-          ["ci-policy", policy.ci],
-          ["reviewer", policy.reviewerKind ?? "none"],
-        ] as const) {
-          const actual = values[flag];
+        let probeCommand = input.probeCommand;
+        if (overlap) {
+          probeCommand = [
+            process.execPath,
+            await realpath(
+              fileURLToPath(
+                new URL(
+                  "../../finish/scripts/hosted-probe.ts",
+                  import.meta.url,
+                ),
+              ),
+            ),
+            "--artifact-url",
+            observed.artifactUrl,
+            "--head",
+            observed.head,
+            "--ci-policy",
+            policy.ci,
+            "--reviewer",
+            policy.reviewerKind ?? "none",
+            "--policy-evidence",
+            policy.source,
+            ...(policy.botLogin ? ["--bot-login", policy.botLogin] : []),
+            ...(observed.classification
+              ? ["--classification", observed.classification]
+              : []),
+          ];
+        } else {
           requireThat(
-            actual === expected,
-            `Finish probe --${flag} ${actual || "(missing)"} does not match recorded policy ${expected}`,
+            Array.isArray(probeCommand) &&
+              probeCommand.length > 0 &&
+              probeCommand.every(nonempty),
+            "Orchestrated publication needs the Finish-owned read-only probe argv",
           );
+          const { values } = parseArgs({
+            args: probeCommand.slice(1),
+            options: {
+              "ci-policy": { type: "string" },
+              reviewer: { type: "string" },
+            },
+            strict: false,
+          });
+          for (const [flag, expected] of [
+            ["ci-policy", policy.ci],
+            ["reviewer", policy.reviewerKind ?? "none"],
+          ] as const) {
+            const actual = values[flag];
+            requireThat(
+              actual === expected,
+              `Finish probe --${flag} ${actual || "(missing)"} does not match recorded policy ${expected}`,
+            );
+          }
         }
         state.hostedMonitor = {
-          probeCommand: input.probeCommand,
+          probeCommand,
           deadline: new Date(Date.now() + deadlineMs).toISOString(),
         };
         state.hosted = { ...observed, status: "waiting", findings: [] };
@@ -2047,9 +2372,25 @@ export async function transition(
       );
       requireThat(
         state.hosted?.status !== "waiting" &&
-          !liveProviderProbe(state, Date.now()),
-        "Finish needs the current hosted probe to settle",
+          !liveProviderProbe(state, Date.now()) &&
+          !(
+            state.deliveryOrder === "overlap" &&
+            state.providerCooldown &&
+            Date.parse(state.providerCooldown.until) > Date.now()
+          ),
+        "Finish needs the current hosted probe and cooldown to settle",
       );
+      if (state.deliveryOrder === "overlap") {
+        requireThat(
+          state.decisions.implementation && !unresolvedWriters(state).length,
+          "Finish waits for local implementation triage and all repairs",
+        );
+        verdict(state, "implementation", "finish");
+        requireThat(
+          !unresolvedCiFailures(state).length,
+          "Required CI failed without an applicable fix or exact waiver",
+        );
+      }
       verdict(state, "hosted", "finish");
       requireThat(
         !state.repairs.hosted ||
@@ -2066,6 +2407,11 @@ export async function transition(
         "Final artifact differs from publication",
       );
       const expectedHead = state.publication.head;
+      if (state.deliveryOrder === "overlap")
+        requireThat(
+          readTree && (await readTree(state.cwd)).head === expectedHead,
+          "Finish head differs from the workflow worktree head",
+        );
       requireThat(
         final.head === expectedHead,
         "Final observed head differs from reviewed or repaired head",

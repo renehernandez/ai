@@ -579,7 +579,11 @@ test("GREEN nitro-raw-evidence: derives an exact-head completion receipt without
   );
   const result = runNitroGate(
     "validate-gitlab-evidence",
-    rawGitLabEvidence({ completionBody: page.items[0].body }),
+    rawGitLabEvidence({
+      changesCount: 50,
+      headVersionCreatedAt: "2026-07-30T12:01:00Z",
+      completionBody: page.items[0].body,
+    }),
   );
 
   assert.equal(result.status, 0);
@@ -636,7 +640,12 @@ test("RED nitro-raw-evidence: unresolved Nitro discussions block even without a 
   );
   const result = runNitroGate(
     "validate-gitlab-evidence",
-    rawGitLabEvidence({ unresolved: true, completionBody: page.items[0].body }),
+    rawGitLabEvidence({
+      unresolved: true,
+      noteLevelDiscussionStateOnly: true,
+      headVersionCreatedAt: "2026-07-30T12:01:00Z",
+      completionBody: page.items[0].body,
+    }),
   );
 
   assert.equal(result.status, 0);

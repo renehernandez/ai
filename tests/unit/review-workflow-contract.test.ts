@@ -1381,6 +1381,21 @@ test("technical readiness requires every phase review type", () => {
   );
 });
 
+test("GitLab monitoring takes early snapshots only when the lightweight MR state changes", () => {
+  const rule = read("rules/git-and-review.md");
+  const nitro = read("rules/fullscript/nitro-review.md");
+  assert.match(rule, /lightweight\s+MR read at most every 60 seconds/);
+  assert.match(
+    rule,
+    /full snapshot immediately when that\s+read shows a change/,
+  );
+  assert.match(
+    rule,
+    /Otherwise start the next full snapshot no sooner than\s+five minutes/,
+  );
+  assert.match(nitro, /latest diff\s+version shows the published source head/);
+});
+
 test("Nitro raw receipt cannot yield readiness without Finish semantic review", () => {
   const checkpoint: TechnicalReadinessCheckpoint = {
     ...passingCheckpoint(),

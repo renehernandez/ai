@@ -21,6 +21,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseRoute } from "../../hooks/pi/provider-route.ts";
 import { resolvePiRoutes } from "../../scripts/ax/pi-routes.ts";
+import { gitRepositoryEnv } from "../../scripts/charter-validator-git.ts";
 import { read } from "../../scripts/charter-validator-reader.ts";
 import { snapshotBudgetMs } from "../../skills/finish/scripts/hosted-probe.ts";
 import {
@@ -48,6 +49,7 @@ import {
   envelopeContracts,
   followEvents,
   initialize,
+  lightweightHosted,
   main,
   parseConsult,
   parseReport,
@@ -260,6 +262,7 @@ async function fixture(
     reviewer: "required",
   },
   throughMain = false,
+  overlap = false,
 ) {
   const dir = await mkdtemp(join(tmpdir(), "herdr-workflow-"));
   const path = join(dir, "state.json");
@@ -277,6 +280,10 @@ async function fixture(
     );
     assert.equal(actionOf(started), "review");
   } else await initialize(path, init);
+  if (!overlap)
+    await locked(path, (state) => {
+      delete state.deliveryOrder;
+    });
   const provider = gates.provider ?? "github";
   await fixtureTransition(path, "policy", {
     deliveryPolicy: {
@@ -285,7 +292,10 @@ async function fixture(
       ci: gates.ci,
       reviewer: gates.reviewer,
       ...(gates.reviewer === "required"
-        ? { reviewerKind: provider === "gitlab" ? "nitro" : "genie" }
+        ? {
+            reviewerKind: provider === "gitlab" ? "nitro" : "genie",
+            botLogin: provider === "gitlab" ? "nitro" : "genie[bot]",
+          }
         : {}),
       source: "fixture policy",
       sourceFingerprint: policySourceFingerprint,
@@ -562,6 +572,389 @@ const hostedReceipt = {
     "genie",
   ],
 };
+test("the verified handoff head may be published before local triage", async () => {
+  const f = await fixture(undefined, false, true);
+  await f.review("planning");
+  await f.accept();
+  const { probeCommand: _, ...receipt } = hostedReceipt;
+  await fixtureTransition(f.path, "publication", receipt);
+  const state = await f.read();
+  assert.equal(state.publication?.head, heads.first);
+  assert.equal(actionOf(nextStep(state)), "review");
+  assert.deepEqual(state.hostedMonitor?.probeCommand.slice(-2), [
+    "--bot-login",
+    "genie[bot]",
+  ]);
+  assert.match(
+    state.hostedMonitor?.probeCommand[1] ?? "",
+    /finish\/scripts\/hosted-probe\.ts$/u,
+  );
+});
+
+test("carried acceptance works only for the reviewed digest without questions or material change", async () => {
+  const f = await fixture(undefined, false, true);
+  const plan = await readFile(f.artifactPath);
+  const statement = "Ship it, but do not merge.";
+  const matching = createHash("sha256").update(plan).digest("hex");
+  // Init records the planner tool's two independently attributed inputs.
+  const initPath = join(f.dir, "carried.json");
+  await initialize(initPath, {
+    cwd: f.dir,
+    planPath: f.artifactPath,
+    routesPath: f.routesPath,
+    carriedAcceptance: { statement, planSha: matching },
+    standingOrders: [
+      {
+        id: "merge",
+        constraint: "Do not merge",
+        authorizationSource: statement,
+      },
+    ],
+  });
+  const carried = JSON.parse(await readFile(initPath, "utf8")) as Workflow;
+  assert.equal(carried.standingOrders?.[0].authorizationSource, statement);
+  await dispatchFixtureReview(
+    f.path,
+    { phase: "planning", artifactPath: f.artifactPath },
+    f.transport,
+  );
+  await f.step(
+    withReviewOutcome(f.transport, "code-simplifier", {
+      status: "finding",
+      findings: [
+        { id: "simplify", evidence: "Remove the duplicate mechanism." },
+      ],
+      evidence: "One question.",
+    }),
+  );
+  const assign = { briefPath: f.repairBrief };
+  const triage = (action: "question" | "fix") =>
+    fixtureTransition(f.path, "triage", {
+      phase: "planning",
+      decisions: [
+        {
+          id: "simplify",
+          action,
+          reason: "Grounded in the accepted objective",
+        },
+      ],
+    });
+  await locked(f.path, (state) => {
+    state.carriedAcceptance = carried.carriedAcceptance;
+  });
+  await triage("question");
+  await assert.rejects(handoff(f.path, assign, f.transport), /User acceptance/);
+  await triage("fix");
+  await assert.rejects(
+    handoff(f.path, { ...assign, materialChange: true }, f.transport),
+    /User acceptance/,
+  );
+  await locked(f.path, (state) => {
+    state.carriedAcceptance = { statement, planSha: "0".repeat(64) };
+  });
+  await assert.rejects(handoff(f.path, assign, f.transport), /User acceptance/);
+  await locked(f.path, (state) => {
+    state.carriedAcceptance = carried.carriedAcceptance;
+  });
+  await handoff(f.path, assign, f.transport);
+  const state = await f.read();
+  assert.ok(state.handoff);
+  assert.equal(
+    await readFile(state.handoff.planResolution.path, "utf8"),
+    statement,
+  );
+});
+
+async function exactFixtureDiff(
+  f: Awaited<ReturnType<typeof fixture>>,
+  contents = "visible to shell-less reviewers\n",
+) {
+  // A native hook exports the caller's Git directory and index. Use neither for the fixture.
+  const env = gitRepositoryEnv(f.dir, "");
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      [
+        "-C",
+        f.dir,
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.test",
+        "-c",
+        "commit.gpgsign=false",
+        ...args,
+      ],
+      { encoding: "utf8", env },
+    ).trim();
+  git("init", "--quiet");
+  git("commit", "--quiet", "--allow-empty", "-m", "Base");
+  const base = git("rev-parse", "HEAD");
+  await writeFile(join(f.dir, "change.txt"), contents);
+  git("add", "change.txt");
+  git("commit", "--quiet", "-m", "Change");
+  return { targetBase: base, head: git("rev-parse", "HEAD") };
+}
+
+test("implementation review embeds diffs above 1 MiB and rejects diffs above 8 MiB", async () => {
+  for (const size of [2, 9]) {
+    const f = await fixture(undefined, false, true);
+    const pair = await exactFixtureDiff(
+      f,
+      `${"x".repeat(size * 1024 * 1024)}\nend of diff fixture\n`,
+    );
+    await f.review("planning");
+    f.reportHead(pair.head);
+    await f.accept();
+    const review = dispatchReview(
+      f.path,
+      { phase: "implementation", artifactPath: f.artifactPath, ...pair },
+      f.transport,
+      worktrees.get(f.path),
+    );
+    if (size === 9) {
+      await assert.rejects(review, /Effective review diff exceeds 8 MiB/u);
+      assert.equal((await f.read()).rounds.implementation, undefined);
+    } else {
+      await review;
+      const artifact = (await f.read()).rounds.implementation?.artifact;
+      assert.ok(artifact);
+      assert.match(
+        await readFile(artifact.path, "utf8"),
+        /\+end of diff fixture/u,
+      );
+    }
+  }
+});
+
+test("overlapped implementation triage waits for an ambiguous reviewer to settle", async () => {
+  const f = await fixture(undefined, false, true);
+  const pair = await exactFixtureDiff(f);
+  const { probeCommand: _, ...receipt } = hostedReceipt;
+  await f.review("planning");
+  f.reportHead(pair.head);
+  await f.accept();
+  await fixtureTransition(f.path, "publication", { ...receipt, ...pair });
+  await dispatchReview(
+    f.path,
+    { phase: "implementation", artifactPath: f.artifactPath, ...pair },
+    f.transport,
+    worktrees.get(f.path),
+  );
+  await f.step();
+  const mark = (status: "ambiguous" | "complete") =>
+    locked(f.path, (state) => {
+      const review = Object.values(
+        state.rounds.implementation?.reviews ?? {},
+      )[0];
+      if (!review) throw new Error("Missing implementation reviewer fixture");
+      review.status = status;
+      review.sentAt = new Date().toISOString();
+    });
+  const triage = () =>
+    fixtureTransition(f.path, "triage", {
+      phase: "implementation",
+      decisions: [],
+    });
+  await mark("ambiguous");
+  const pending = nextStep(await f.read());
+  assert.equal(pending.result, "unchanged");
+  assert.ok(!pending.triage?.some(({ phase }) => phase === "implementation"));
+  await assert.rejects(triage(), /settled review round/u);
+  await mark("complete");
+  const settled = nextStep(await f.read());
+  assert.equal(actionOf(settled), "triage");
+  assert.ok(settled.triage?.some(({ phase }) => phase === "implementation"));
+  await triage();
+});
+
+test("early publication and local review share the real diff; the first repair combines fixes and caps at three", async () => {
+  const f = await fixture(undefined, false, true);
+  const pair = await exactFixtureDiff(f);
+  const { probeCommand: _, ...data } = hostedReceipt;
+  let receipt = { ...data, ...pair };
+  await f.review("planning");
+  f.reportHead(pair.head);
+  await f.accept();
+  await dispatchReview(
+    f.path,
+    { phase: "implementation", artifactPath: f.artifactPath, ...pair },
+    f.transport,
+    worktrees.get(f.path),
+  );
+  const artifact = (await f.read()).rounds.implementation?.artifact;
+  assert.ok(artifact);
+  assert.match(
+    await readFile(artifact.path, "utf8"),
+    /\+visible to shell-less reviewers/u,
+  );
+  await assert.rejects(
+    fixtureTransition(f.path, "publication", { ...receipt, targetBase }),
+    /differs from the reviewed base/,
+  );
+  await fixtureTransition(f.path, "publication", receipt);
+  const start = () =>
+    dispatchRepair(
+      f.path,
+      { phase: "hosted", briefPath: f.repairBrief },
+      f.transport,
+    );
+  await assert.rejects(start(), /waits for the current probe/);
+  const hostedFinding = [
+    { id: "review-feedback:1:0", evidence: "Prevent duplicate requests" },
+  ];
+  const probe = async () =>
+    JSON.stringify({
+      ...receipt,
+      status: "completed",
+      findings: hostedFinding,
+    });
+  const reviews = withReviewOutcome(f.transport, "diff-review", regression);
+  const inspected = await f.step(reviews, probe);
+  assert.ok(
+    inspected.triage?.some(({ decisions }) =>
+      decisions.some(({ id }) => id === fixRegression.decisions[0].id),
+    ),
+  );
+  await assert.rejects(start(), /requires recorded implementation triage/);
+  await fixtureTransition(f.path, "triage", {
+    ...fixRegression,
+    decisions: [
+      {
+        ...fixRegression.decisions[0],
+        id: fixRegression.decisions[0].id.replace(/^.*:/u, ""),
+      },
+    ],
+  });
+  const triageHosted = () =>
+    fixtureTransition(f.path, "triage", {
+      phase: "hosted",
+      decisions: [
+        {
+          id: hostedFinding[0].id,
+          action: "fix",
+          reason: "Prevent duplicate requests",
+        },
+      ],
+    });
+  for (const head of [heads.second, heads.repaired, heads.other]) {
+    await triageHosted();
+    assert.equal(actionOf(nextStep(await f.read())), "repair");
+    await start();
+    if (head === heads.second) {
+      const brief = (await f.read()).repairs.hosted?.session?.brief;
+      assert.ok(brief);
+      const text = await readFile(brief.path, "utf8");
+      assert.match(text, /Prevent duplicate requests/);
+      assert.ok(text.includes(fixRegression.decisions[0].id));
+    }
+    f.reportHead(head);
+    await f.step();
+    await fixtureTransition(f.path, "repair", {
+      phase: "hosted",
+      stage: "complete",
+      head,
+      verification: "Native hooks passed",
+    });
+    receipt = { ...receipt, head };
+    await fixtureTransition(f.path, "publication", receipt);
+    await f.step(f.transport, probe);
+  }
+  await triageHosted();
+  const capped = nextStep(await f.read());
+  assert.equal(capped.result, "awaiting-user");
+  await assert.rejects(start(), /awaiting-user.*three repair rounds/);
+  await assert.rejects(
+    fixtureTransition(f.path, "finish", receipt),
+    /hosted:awaiting-user/,
+  );
+  await fixtureTransition(f.path, "waiver", {
+    phase: "hosted",
+    target: receipt.head,
+    requestedAction: "finish",
+    failedGates: ["hosted:awaiting-user"],
+    reason: "User accepted the remaining review finding",
+  });
+  await fixtureTransition(f.path, "finish", receipt);
+  assert.equal((await f.read()).repairRounds, 3);
+});
+
+test("GitLab posts once, probes only after change or five minutes, and shares the 429 cooldown", async () => {
+  const f = await fixture(
+    { ci: "none", reviewer: "required", provider: "gitlab" },
+    false,
+    true,
+  );
+  await f.review("planning");
+  await f.accept();
+  const { probeCommand: _, ...data } = hostedReceipt;
+  const receipt = {
+    ...data,
+    artifactUrl: "https://git.fullscript.io/owner/repo/-/merge_requests/1",
+    reviewer: "nitro" as const,
+  };
+  await fixtureTransition(f.path, "publication", receipt);
+  let now = Date.now();
+  let posts = 0;
+  let reads = 0;
+  let requestArgv: string[] = [];
+  const light = {
+    head: receipt.head,
+    pipelineStatus: null,
+    noteCount: 1,
+    updatedAt: "unchanged",
+  };
+  const probe: Transport = async (argv) => {
+    if (argv.includes("--request-nitro")) {
+      requestArgv = argv;
+      posts++;
+      return JSON.stringify({ posted: true });
+    }
+    reads++;
+    return JSON.stringify({
+      ...receipt,
+      artifactRead: true,
+      status: "waiting",
+      findings: [],
+      lightweight: light,
+    });
+  };
+  const run = () => f.step(f.transport, probe, () => now);
+  await run();
+  assert.equal(requestArgv.includes("--target-base"), false);
+  assert.equal((await f.read()).publication?.targetBase, receipt.targetBase);
+  now += 299_999;
+  await run();
+  assert.deepEqual([posts, reads], [1, 1]);
+  assert.equal(
+    await lightweightHosted(
+      f.path,
+      () => now,
+      async () => JSON.stringify({ lightweight: { ...light, noteCount: 2 } }),
+    ),
+    true,
+  );
+  await run();
+  assert.deepEqual([posts, reads], [1, 2]);
+  now += 60_000;
+  await lightweightHosted(
+    f.path,
+    () => now,
+    async () =>
+      JSON.stringify({
+        error: "HTTP 429",
+        transient: { kind: "rate-limited" },
+      }),
+  );
+  const fail = async () => {
+    assert.fail("must not read during a cooldown");
+  };
+  assert.equal(await lightweightHosted(f.path, () => now, fail), false);
+  assert.equal((await f.read()).providerCooldown?.host, "git.fullscript.io");
+  await f.step(f.transport, fail, () => now);
+  assert.deepEqual([posts, reads], [1, 2]);
+});
+
 const probeReturning =
   (status: string, findings: { id: string; evidence: string }[] = []) =>
   async () =>

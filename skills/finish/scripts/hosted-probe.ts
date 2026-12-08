@@ -1,6 +1,7 @@
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { realpathSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { array, assertArtifact, github, object } from "./github-feedback.ts";
 
@@ -28,6 +29,7 @@ export type ProbeResult = {
   evidence: string;
   findings: RecordValue[];
   artifactRead: boolean;
+  lightweight?: LightState;
   transient?: Transient;
 };
 
@@ -103,7 +105,7 @@ export function classifyRead(
   const provider = program === "gh" || program === "glab";
   const fail = (transient?: Transient, httpStatus?: number) =>
     new ReadFailure(
-      `Read-only command failed: ${program} ${args.slice(0, 2).join(" ")}; ${result.error?.message || result.stderr?.trim() || result.signal || `exit ${result.status}`}`,
+      `${args.includes("POST") ? "Nitro request command" : "Read-only command"} failed: ${program} ${args.slice(0, 2).join(" ")}; ${result.error?.message || result.stderr?.trim() || result.signal || `exit ${result.status}`}`,
       transient,
       code,
       result.status,
@@ -235,25 +237,171 @@ export function probeHosted(
   return result;
 }
 
-function gitlab(
-  options: ProbeOptions,
-  url: URL,
-  run: Command,
-  result: ProbeResult,
-): void {
+function gitlabEndpoint(options: ProbeOptions, url: URL) {
   const match = url.pathname.match(/^\/(.+)\/-\/merge_requests\/(\d+)\/?$/);
-  const noCi = options.ciPolicy === "none";
   if (
     !match ||
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
     url.hostname !== "git.fullscript.io" ||
+    options.reviewer !== "nitro" ||
     options.botLogin !== "nitro" ||
+    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(options.head) ||
     !["required", "none"].includes(options.ciPolicy)
   )
     throw new Error(
       "Nitro requires explicit Fullscript GitLab policy and exact nitro identity",
     );
   const project = encodeURIComponent(match[1]);
-  const endpoint = `projects/${project}/merge_requests/${match[2]}`;
+  return {
+    project,
+    endpoint: `projects/${project}/merge_requests/${match[2]}`,
+  };
+}
+
+type LightState = {
+  head: unknown;
+  pipelineStatus: unknown;
+  noteCount: unknown;
+  updatedAt: unknown;
+};
+function lightState(mr: RecordValue): LightState {
+  return {
+    head: mr.sha,
+    pipelineStatus: mr.head_pipeline ? object(mr.head_pipeline).status : null,
+    noteCount: mr.user_notes_count,
+    updatedAt: mr.updated_at,
+  };
+}
+
+function includedJson(output: string): unknown {
+  return JSON.parse(
+    output.startsWith("HTTP/")
+      ? output.replace(/^HTTP\/[^]*?\r?\n\r?\n/u, "")
+      : output,
+  );
+}
+
+function providerError(error: unknown) {
+  return {
+    error: error instanceof Error ? error.message : String(error),
+    ...(error instanceof ProbeError && error.transient
+      ? { transient: error.transient }
+      : {}),
+  };
+}
+
+export function probeLightweight(
+  options: ProbeOptions,
+  run: Command = snapshotCommand(),
+) {
+  try {
+    const url = new URL(options.artifactUrl);
+    const { endpoint } = gitlabEndpoint(options, url);
+    const lightweight = lightState(
+      object(
+        includedJson(
+          run("glab", [
+            "api",
+            "--hostname",
+            url.hostname,
+            "--include",
+            endpoint,
+          ]),
+        ),
+      ),
+    );
+    if (
+      typeof lightweight.head !== "string" ||
+      typeof lightweight.updatedAt !== "string" ||
+      !Number.isSafeInteger(lightweight.noteCount) ||
+      (lightweight.pipelineStatus !== null &&
+        typeof lightweight.pipelineStatus !== "string")
+    )
+      throw new Error("Incomplete lightweight GitLab MR evidence");
+    return { lightweight };
+  } catch (error) {
+    return providerError(error);
+  }
+}
+
+export const nitroVersionWaitMs = 60_000;
+export async function requestNitro(
+  options: ProbeOptions,
+  run: Command = snapshotCommand(nitroVersionWaitMs + snapshotBudgetMs),
+  now = () => performance.now(),
+  wait = delay,
+) {
+  try {
+    const url = new URL(options.artifactUrl);
+    const { endpoint } = gitlabEndpoint(options, url);
+    const args = ["api", "--hostname", url.hostname, "--include"];
+    const { head } = options;
+    const policyScript = fileURLToPath(
+      new URL(
+        "../../nitro-review-feedback/scripts/nitro-request-policy.ts",
+        import.meta.url,
+      ),
+    );
+    const deadline = now() + nitroVersionWaitMs;
+    while (now() < deadline) {
+      const [version] = array(
+        includedJson(run("glab", [...args, `${endpoint}/versions?per_page=1`])),
+      );
+      // The target tip can advance without changing the published source head.
+      if (version?.head_commit_sha === head && now() < deadline) {
+        const mr = object(includedJson(run("glab", [...args, endpoint])));
+        if (mr.sha !== head || mr.draft !== false || mr.state !== "opened")
+          throw new Error(
+            "Published head is no longer the exact Ready MR head",
+          );
+        const files =
+          mr.changes_count === "1000+"
+            ? 1001
+            : /^\d+$/u.test(String(mr.changes_count))
+              ? Number(mr.changes_count)
+              : NaN;
+        const body = run(process.execPath, [
+          ...process.execArgv,
+          policyScript,
+          "final_implementation",
+          options.classification ?? "standard",
+          String(files),
+        ]).trim();
+        if (!body || body.includes("\n"))
+          throw new Error("Nitro request policy returned no single note body");
+        run("glab", [
+          ...args,
+          "--method",
+          "POST",
+          `${endpoint}/notes`,
+          "--raw-field",
+          `body=${body}`,
+        ]);
+        return { posted: true };
+      }
+      const remaining = deadline - now();
+      if (remaining > 0) await wait(Math.min(2_000, remaining));
+    }
+    throw new Error(
+      "Latest GitLab diff version did not show the published head within 60 seconds",
+    );
+  } catch (error) {
+    return providerError(error);
+  }
+}
+
+function gitlab(
+  options: ProbeOptions,
+  url: URL,
+  run: Command,
+  result: ProbeResult,
+): void {
+  const { endpoint, project } = gitlabEndpoint(options, url);
+  const noCi = options.ciPolicy === "none";
   const api = (path: string, first = false) => {
     const output = run("glab", ["api", "--hostname", url.hostname, path]);
     if (first) result.artifactRead = true;
@@ -328,6 +476,7 @@ function gitlab(
     return pipeline;
   };
   const mr = api(endpoint, true);
+  result.lightweight = lightState(mr);
   assertArtifact(mr.sha, mr.draft, mr.state === "opened", options, result);
   const headPipeline = expectedPipeline(mr);
   const notePages = pages(`${endpoint}/notes`);
@@ -402,24 +551,34 @@ function gitlab(
   );
   expectedPipeline(final, headPipeline);
   const notes = notePages.flatMap((page) => page.items);
-  result.findings = notes
-    .filter((note) => object(note.author).username === "nitro")
-    .map((note) => ({
-      kind: "review-feedback",
-      ...note,
-      semanticTriageRequired: true,
-    }));
+  const request = notes.find((note) => note.id === receipt.request_note_id);
+  const requestAt = Date.parse(String(request?.created_at));
+  const currentReviewNote = (note: RecordValue) =>
+    object(note.author).username === "nitro" &&
+    Date.parse(String(note.created_at)) > requestAt &&
+    (!note.position || object(note.position).head_sha === options.head);
+  const unresolvedIds = receipt.unresolved_nitro_discussions;
+  if (!Array.isArray(unresolvedIds))
+    throw new Error("Incomplete Nitro discussion receipt");
+  const unresolvedDiscussions = new Set(unresolvedIds);
+  result.findings = notes.filter(currentReviewNote).map((note) => ({
+    kind: "review-feedback",
+    ...note,
+    semanticTriageRequired: true,
+  }));
   result.findings.push(
     ...discussionPages
       .flatMap((page) => page.items)
-      .filter((discussion) =>
-        array(discussion.notes).some(
-          (note) => object(note.author).username === "nitro",
-        ),
+      .filter(
+        (discussion) =>
+          unresolvedDiscussions.has(discussion.id) ||
+          array(discussion.notes).some(currentReviewNote),
       )
       .map((discussion) => ({
-        kind: "review-thread",
         ...discussion,
+        kind: array(discussion.notes).some(currentReviewNote)
+          ? "review-thread"
+          : "stale-review-thread",
         semanticTriageRequired: true,
       })),
   );
@@ -473,7 +632,7 @@ function gitlab(
   });
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const { values } = parseArgs({
     options: {
       "artifact-url": { type: "string" },
@@ -483,6 +642,8 @@ function main(): void {
       classification: { type: "string" },
       "ci-policy": { type: "string" },
       "policy-evidence": { type: "string" },
+      lightweight: { type: "boolean" },
+      "request-nitro": { type: "boolean" },
     },
     strict: true,
   });
@@ -497,14 +658,30 @@ function main(): void {
       !["standard", "removal-only"].includes(values.classification))
   )
     throw new Error(
-      "Required: --artifact-url URL --head SHA --ci-policy required|not-required|none --reviewer none|genie|nitro --policy-evidence SOURCE [--bot-login POLICY_LOGIN] [--classification standard|removal-only]",
+      "Required: --artifact-url URL --head SHA --ci-policy required|not-required|none --reviewer none|genie|nitro --policy-evidence SOURCE [--bot-login POLICY_LOGIN] [--classification standard|removal-only] [--request-nitro]",
     );
-  process.stdout.write(
-    `${JSON.stringify(probeHosted({ artifactUrl: values["artifact-url"], head: values.head, ciPolicy: values["ci-policy"] as ProbeOptions["ciPolicy"], ...(values.reviewer === "none" ? {} : { reviewer: values.reviewer as ProbeOptions["reviewer"] }), ...(values["bot-login"] ? { botLogin: values["bot-login"] } : {}), policyEvidence: values["policy-evidence"], classification: values.classification as ProbeOptions["classification"] }))}\n`,
-  );
+  if (values.lightweight && values["request-nitro"])
+    throw new Error("Choose only one probe mode");
+  const options: ProbeOptions = {
+    artifactUrl: values["artifact-url"],
+    head: values.head,
+    ciPolicy: values["ci-policy"] as ProbeOptions["ciPolicy"],
+    ...(values.reviewer === "none"
+      ? {}
+      : { reviewer: values.reviewer as ProbeOptions["reviewer"] }),
+    ...(values["bot-login"] ? { botLogin: values["bot-login"] } : {}),
+    policyEvidence: values["policy-evidence"],
+    classification: values.classification as ProbeOptions["classification"],
+  };
+  const result = values.lightweight
+    ? probeLightweight(options)
+    : values["request-nitro"]
+      ? await requestNitro(options)
+      : probeHosted(options);
+  process.stdout.write(`${JSON.stringify(result)}\n`);
 }
 if (
   process.argv[1] &&
-  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+  realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
 )
-  main();
+  await main();

@@ -1,7 +1,13 @@
 // charter-contracts: pi-hosted
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -11,7 +17,9 @@ import {
   type Command,
   type ProbeOptions,
   probeHosted,
+  probeLightweight,
   ReadFailure,
+  requestNitro,
   snapshotCommand,
 } from "../../skills/finish/scripts/hosted-probe.ts";
 
@@ -31,6 +39,37 @@ test("native Node workflow CLI prints usage without a TypeScript loader", () => 
   assert.equal(stderr, "Usage: workflow.ts STATE ACTION [INPUT.json]\n");
 });
 
+test("the hosted probe prints structured JSON through a symlink", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "probe-link-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const link = join(dir, "probe.ts");
+  symlinkSync(
+    fileURLToPath(
+      new URL("../../skills/finish/scripts/hosted-probe.ts", import.meta.url),
+    ),
+    link,
+  );
+  const result = spawnSync(
+    process.execPath,
+    [
+      link,
+      "--artifact-url",
+      "https://example.invalid/pull/1",
+      "--head",
+      head,
+      "--ci-policy",
+      "required",
+      "--reviewer",
+      "none",
+      "--policy-evidence",
+      "fixture",
+    ],
+    { encoding: "utf8" },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).status, "awaiting-user");
+});
+
 const head = "a".repeat(40);
 const options: ProbeOptions = {
   artifactUrl: "https://github.com/owner/repo/pull/1",
@@ -41,6 +80,110 @@ const options: ProbeOptions = {
   policyEvidence: "fixture policy",
 };
 const bot = { login: options.botLogin, type: "Bot", id: 22 };
+
+test("lightweight GitLab mode uses one MR read and reports the change fields", () => {
+  const calls: string[][] = [];
+  const mr = {
+    sha: head,
+    head_pipeline: { status: "running" },
+    user_notes_count: 2,
+    updated_at: "2026-09-14T12:00:00Z",
+  };
+  const result = probeLightweight(nitroOptions, (program, args) => {
+    calls.push([program, ...args]);
+    return `HTTP/2 200\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(mr)}`;
+  });
+  assert.deepEqual(calls, [
+    [
+      "glab",
+      "api",
+      "--hostname",
+      "git.fullscript.io",
+      "--include",
+      "projects/team%2Frepo/merge_requests/1",
+    ],
+  ]);
+  assert.deepEqual(result, {
+    lightweight: {
+      head,
+      pipelineStatus: "running",
+      noteCount: 2,
+      updatedAt: mr.updated_at,
+    },
+  });
+});
+
+test("Nitro waits for the published head and posts even if the target tip moved", async () => {
+  const older = "b".repeat(40);
+  const targetTip = "c".repeat(40);
+  const newerTarget = "d".repeat(40);
+  for (const scenario of [
+    "moved-target",
+    "visible",
+    "timeout",
+    "too-large",
+    "unknown",
+  ] as const) {
+    let now = 0;
+    let reads = 0;
+    const posts: { versionReads: number; body?: string }[] = [];
+    const result = await requestNitro(
+      nitroOptions,
+      (program, args) => {
+        if (program === process.execPath)
+          return execFileSync(program, args, {
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "pipe"],
+          });
+        if (program !== "glab")
+          throw new Error(`Unexpected command: ${program}`);
+        if (args.at(-1)?.includes("/versions")) {
+          reads++;
+          // A matching historical version is not enough.
+          return JSON.stringify([
+            {
+              head_commit_sha:
+                reads === 1 || scenario === "timeout" ? older : head,
+              start_commit_sha:
+                scenario === "moved-target" ? newerTarget : targetTip,
+              base_commit_sha: older,
+            },
+            { head_commit_sha: head, start_commit_sha: targetTip },
+          ]);
+        }
+        if (args.includes("POST")) {
+          posts.push({ versionReads: reads, body: args.at(-1) });
+          if (scenario === "unknown") throw new Error("Connection lost");
+          return "{}";
+        }
+        return JSON.stringify({
+          sha: head,
+          draft: false,
+          state: "opened",
+          changes_count: scenario === "too-large" ? 51 : 3,
+        });
+      },
+      () => now,
+      async (ms) => {
+        now += ms;
+      },
+    );
+    const shouldPost = scenario === "visible" || scenario === "moved-target";
+    assert.deepEqual(
+      posts,
+      shouldPost || scenario === "unknown"
+        ? [{ versionReads: 2, body: "body=/request_review @nitro" }]
+        : [],
+      scenario,
+    );
+    if (shouldPost) assert.deepEqual(result, { posted: true });
+    else
+      assert.match(
+        "error" in result ? result.error : "",
+        /60 seconds|ceiling|Connection lost/u,
+      );
+  }
+});
 
 function github(
   overrides: {
@@ -229,6 +372,7 @@ function nitroFixture(
     | "disappears"
     | "moved",
   completion = true,
+  discussions: unknown[] = [],
 ) {
   const calls: string[] = [];
   const run: Command = (program, args, input) => {
@@ -265,6 +409,8 @@ function nitroFixture(
       return JSON.stringify({
         web_url: nitroOptions.artifactUrl,
         changes_count: "3",
+        user_notes_count: 3,
+        updated_at: "2026-09-14T12:00:03Z",
         sha: race === "moved" && reread ? "b".repeat(40) : head,
         draft: false,
         state: "opened",
@@ -308,17 +454,21 @@ function nitroFixture(
         ]
       : path.includes("/versions?")
         ? [{ id: 1, head_commit_sha: head, created_at: "2026-09-14T12:00:00Z" }]
-        : [];
+        : path.includes("/discussions?")
+          ? discussions
+          : [];
     return `HTTP/2 200\nx-page: ${second ? 2 : 1}\nx-next-page: ${notes && !second ? "2" : ""}\n\n${JSON.stringify(items)}`;
   };
   return { run, calls };
 }
 
-test("Nitro delegates chronology to canonical evidence validator and retrieves all CI graph pages", () => {
+test("GREEN pi-hosted: Nitro binds the full snapshot to the first lightweight fingerprint and retrieves all CI graph pages", () => {
   const { run, calls } = nitroFixture();
   const result = probeHosted(nitroOptions, run);
   assert.equal(result.status, "completed");
   assert.equal(result.findings.length, 2);
+  assert.equal(result.lightweight?.head, head);
+  assert.equal(result.lightweight?.noteCount, 3);
   assert.ok(calls.some((call) => call.includes("/bridges?")));
   for (const kind of ["missing", "changed", "helper"] as const) {
     const observation = probeHosted(nitroOptions, nitroFixture(kind).run);
@@ -334,6 +484,26 @@ test("Nitro delegates chronology to canonical evidence validator and retrieves a
     );
     assert.deepEqual(observation.findings, []);
   }
+});
+
+test("Nitro surfaces stale feedback unresolved at the discussion level for triage", () => {
+  const discussion = {
+    id: "older-thread",
+    resolvable: true,
+    resolved: false,
+    notes: [
+      { author: { username: "nitro" }, created_at: "2026-09-14T12:00:00Z" },
+    ],
+  };
+  const { run } = nitroFixture(undefined, true, [discussion]);
+  const result = probeHosted(nitroOptions, run);
+  assert.equal(result.status, "completed", result.evidence); // Collected, not approved.
+  assert.equal(JSON.parse(result.evidence).receipt.gate_outcome, "blocked");
+  const stale = result.findings.find(({ id }) =>
+    String(id).startsWith("stale-review-thread:"),
+  );
+  assert.ok(stale);
+  assert.equal(JSON.parse(String(stale.evidence)).id, discussion.id);
 });
 
 test("GREEN pi-hosted: Nitro with required CI treats a pipeline lost on the final read as changed", () => {
@@ -390,10 +560,11 @@ test("Nitro without CI rejects any head pipeline on either MR read", () => {
   }
 });
 
-test("Nitro without CI still rejects a changed source head on the MR re-read", () => {
+test("RED pi-hosted: Nitro cannot complete from an earlier lightweight fingerprint after the source head moves", () => {
   const { run, calls } = nitroFixture("moved");
   const result = probeHosted({ ...nitroOptions, ciPolicy: "none" }, run);
   assert.equal(result.status, "awaiting-user");
+  assert.equal(result.lightweight?.head, head);
   assert.equal(result.transient, undefined);
   assert.deepEqual(result.findings, []);
   assert.equal(calls.filter((call) => call === nitroMr).length, 2);

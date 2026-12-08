@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { launchArguments } from "../../hooks/pi/launch.ts";
 import { parseRoute } from "../../hooks/pi/provider-route.ts";
 import {
@@ -100,9 +108,18 @@ test("a tick request the watcher writes is accepted and delivered once by the Pi
         terminal: "w1",
       },
     );
-    now += watchIntervalMs;
+    now += watchIntervalMs - 1_000;
+    state.lastTickAt = new Date(now).toISOString();
+    now += 1_000;
     await watcher.step();
-    assert.ok(watcher.lastSentAt(), "the watcher wrote a periodic request");
+    assert.equal(watcher.lastSentAt(), undefined);
+    now += watchIntervalMs - 1_000;
+    await watcher.step();
+    assert.equal(
+      watcher.lastSentAt(),
+      now,
+      "the watcher wrote exactly five minutes after the last tick",
+    );
     wake.scan();
     wake.scan();
     await settle();
@@ -111,6 +128,148 @@ test("a tick request the watcher writes is accepted and delivered once by the Pi
     wake.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("native Node starts the watcher with runner arguments, including through a symlink", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ax-watch-main-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const state = join(dir, "state.json");
+  const script = fileURLToPath(
+    new URL(
+      "../../skills/herdr-orchestration/scripts/watch.ts",
+      import.meta.url,
+    ),
+  );
+  const link = join(dir, "watch.ts");
+  symlinkSync(script, link);
+  writeFileSync(state, "{}");
+  writeFileSync(join(dir, "watcher-stop"), "2");
+  writeFileSync(
+    join(dir, "hc"),
+    '#!/bin/sh\nprintf "%s\\n" "$*" >> "$EVENT_LOG"\n',
+    {
+      mode: 0o700,
+    },
+  );
+  for (const entry of [script, link]) {
+    const log = join(dir, entry === script ? "direct.log" : "symlink.log");
+    const result = spawnSync(process.execPath, [entry, state, "t1", "1"], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: dir, NODE_OPTIONS: "", EVENT_LOG: log },
+      timeout: 5_000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(readFileSync(log, "utf8"), /^events --json$/mu);
+  }
+});
+
+test("the watcher coalesces reviewer completions but wakes on a terminal failure", async () => {
+  for (const fail of [false, true]) {
+    let now = 1_000_000;
+    let requests = 0;
+    const addresses = ["r1", "r2"];
+    const state = {
+      workflowId: "wf1",
+      timeoutSeconds: 600,
+      repairs: {},
+      rounds: {
+        implementation: {
+          reviews: Object.fromEntries(
+            addresses.map((agentId, index) => [
+              ["review-correctness", "review-quality"][index],
+              { agentId, status: "running", startupTurn: 1 },
+            ]),
+          ),
+        },
+      },
+    } as unknown as Workflow;
+    const watcher = createWatcher(
+      { state: "/tmp/state.json", orchestrator: "t0", generation: 1 },
+      {
+        hc: async () =>
+          JSON.stringify({ state: "live", status: { state: "done" }, turn: 2 }),
+        readNonce: async () => "nonce",
+        writeRequest: async () => {
+          requests++;
+        },
+        now: () => now,
+        readState: async () => state,
+        readStop: async () => 0,
+        writeRetiring: async () => {},
+        terminal: "w1",
+      },
+    );
+    const event = (terminal: string, status: string) =>
+      watcher.onLine(
+        JSON.stringify({
+          method: "event",
+          params: {
+            terminal,
+            type: "status",
+            data: { status: { state: status } },
+          },
+        }),
+      );
+    await event("r1", "done");
+    now += 5_000;
+    await watcher.step();
+    assert.equal(requests, 0);
+    await event("r2", fail ? "error" : "done");
+    now += 5_000;
+    await watcher.step();
+    assert.equal(requests, 1);
+  }
+});
+
+test("GitLab lightweight updates wake within a minute plus coalescing and skip cooldowns", async () => {
+  let now = 1_000_000;
+  let requests = 0;
+  let reads = 0;
+  const state = {
+    deliveryOrder: "overlap",
+    workflowId: "wf1",
+    rounds: {},
+    repairs: {},
+    publication: { reviewer: "nitro", head: "head" },
+    hosted: { status: "waiting" },
+    hostedMonitor: { lastSnapshotAt: now },
+  } as unknown as Workflow;
+  const watcher = createWatcher(
+    { state: "/tmp/state.json", orchestrator: "t0", generation: 1 },
+    {
+      hc: async () =>
+        JSON.stringify({ state: "live", status: { state: "idle" } }),
+      readNonce: async () => "nonce",
+      writeRequest: async () => {
+        requests++;
+      },
+      now: () => now,
+      readState: async () => state,
+      readStop: async () => 0,
+      writeRetiring: async () => {},
+      terminal: "w1",
+      lightweight: async () => ++reads === 2,
+    },
+  );
+  await watcher.step();
+  now += 59_999;
+  await watcher.step();
+  assert.deepEqual([reads, requests], [1, 0]);
+  now++;
+  await watcher.step();
+  now += 5_000;
+  await watcher.step();
+  assert.deepEqual([reads, requests], [2, 1]);
+  state.providerCooldown = {
+    host: "git.fullscript.io",
+    until: new Date(now + 300_000).toISOString(),
+    consecutive: 1,
+    recordedAt: new Date(now).toISOString(),
+  };
+  now += 65_000;
+  await watcher.step();
+  assert.deepEqual([reads, requests], [2, 1]);
 });
 
 test("the runner reads every routes.json route as the launcher does, and the launcher accepts each worker launch argv", () => {

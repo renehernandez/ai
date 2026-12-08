@@ -753,6 +753,7 @@ test("command: only planner registers /new-space", () => {
         nonce: "n",
       });
       const commands: string[] = [];
+      const tools: string[] = [];
       enforcement({
         on: () => {},
         getThinkingLevel: () => "medium",
@@ -760,6 +761,7 @@ test("command: only planner registers /new-space", () => {
         setActiveTools: () => {},
         sendUserMessage: () => {},
         registerCommand: (name) => commands.push(name),
+        registerTool: ({ name }) => tools.push(name),
         exec: async () => ({ code: 1, stdout: "", stderr: "" }),
       });
       assert.deepEqual(
@@ -767,6 +769,7 @@ test("command: only planner registers /new-space", () => {
         role === "planner" ? ["side", "new-space", "orchestrate"] : ["side"],
         role,
       );
+      assert.deepEqual(tools, role === "planner" ? ["orchestrate"] : [], role);
     }
   } finally {
     for (const [name, value] of [

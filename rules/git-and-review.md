@@ -222,11 +222,14 @@ consume that owner's current evidence instead of establishing another repeat
 poller.
 
 Allow one immediate snapshot after a relevant push, review request, or provider
-mutation. While state remains pending, start the next snapshot no sooner than
-five minutes after the prior snapshot completes. A status request inside that
-interval reports the latest timestamped snapshot and its age; it does not force
-an early provider read. Use a timer or supported wakeup for the delay. Do not
-poll GitLab or poll the clock to learn whether the delay elapsed. Apply the
+mutation. While state remains pending, the monitor may make one lightweight
+MR read at most every 60 seconds. Take a full snapshot immediately when that
+read shows a change in source head, head pipeline status, note count, or last
+update time. Otherwise start the next full snapshot no sooner than
+five minutes after the prior snapshot completes. A status request reports the
+latest timestamped snapshot and its age; it does not force an early provider
+read. Use a timer or supported wakeup for the delay. Do not poll the clock.
+Apply the
 task-local serialization rule in `investigation-and-implementation.md` when
 several MRs share a GitLab host and credential.
 
@@ -341,8 +344,8 @@ review feedback. `codex-review-feedback` remains retired.
 
 - Ship one coherent final MR for ordinary work. The AI repository's 15-file
   and 1,500-changed-line targets are advisory. The managed Pi light workflow
-  uses one review per phase, one local repair, and Ready publication; the
-  [workflow contract](../skills/herdr-orchestration/references/workflow.md) owns its gates.
+  overlaps one implementation review with Ready publication and allows up to
+  three repair rounds without re-review; the [workflow contract](../skills/herdr-orchestration/references/workflow.md) owns its gates.
 
 - For this repository, the selected `personal` profile uses GitHub `origin` with neither required hosted CI nor an automated hosted reviewer.
 - The selected `work` profile uses GitLab `origin` with Nitro on Fullscript GitLab.

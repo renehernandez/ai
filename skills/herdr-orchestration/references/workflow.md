@@ -11,17 +11,21 @@ New Herdr spaces and `ax-plan` templates start `planner`, a session role, not
 a lifecycle mode. It loads the skills that match the request. In Explore it
 reports findings in chat without writing, and can use `web_search` for current
 external evidence. It writes `.agents/plans/<slug>.md` only in Plan, after
-settling material decisions in conversation. It can ship a small change when
-asked and allowed by project policy. `/model` may switch between the planner's
+settling material decisions in conversation. It does not enter Execute or
+Finish unless the user specifically asks to do the work in the planner tab
+and project policy allows it. `/model` may switch between the planner's
 listed routes. [`roles.json`](../../../hooks/pi/routes/roles.json) is authoritative.
 AX resolves those roles and the selected profile's `hooks/pi/routes/<profile>.json`
 into `~/.agents/hooks/pi/routes.json`. Workers keep the exact route set at
 launch; never substitute a model.
 
-In `planner`, type `/orchestrate .agents/plans/<slug>.md` followed by any standing
-orders. It opens a tab in the same space and worktree and passes the text
-once after the adapter handshake. This is not authenticated approval: anyone
-who can type in the terminal can start an orchestrator.
+After the user authorizes delivery, the planner calls `orchestrate` with the
+plan path, verbatim acceptance, and standing orders with verbatim sources.
+The tool opens `orchestrator: <plan slug>` beside `planner` in the same space
+and worktree. It passes the acceptance, plan digest and orders once after the
+adapter handshake. A person can still type `/orchestrate .agents/plans/<slug>.md`
+with optional standing orders; that command does not carry plan acceptance.
+Neither path authenticates who typed the user message.
 
 The orchestrator owns dispatch, triage, and Finish. **Do not edit or commit
 while an implementer or repair is in flight.** Otherwise the user's explicit
@@ -41,16 +45,23 @@ controls are not an OS sandbox and do not apply to direct unmanaged Pi sessions.
 
 ## Plan, review, and handoff
 
-1. Initialize a private state with `cwd` and `planPath`. Review the file at
-   that path in one parallel round. The runner snapshots the artifact and the
-   five reviewers' distinct lens assignments, including `code-simplifier`.
-2. Triage every finding. Carry kept fixes and any user answer to a planning
-   `question` in the handoff brief. Obtain user acceptance before `handoff`.
+1. Initialize private state with `cwd` and `planPath`. If launched by the
+   tool, include `carriedAcceptance` and `standingOrders` from its prompt in
+   `init`. Review the plan in one parallel round. The runner snapshots it and
+   the five reviewers' distinct lens assignments, including `code-simplifier`.
+2. Triage every finding. Put kept fixes and answers in the handoff brief.
+   Omit `planResolution` to reuse the carried acceptance only when its digest
+   matches the reviewed plan, no triage decision is `question`, and the fixes
+   do not change scope, acceptance criteria, or contracts. Set `materialChange`
+   for those changes and obtain fresh user acceptance. A planning `question`,
+   missing acceptance, or mismatched digest also requires fresh acceptance.
    Handoff checks that the plan still matches the reviewed digest.
-3. Review the worktree's committed head in one parallel implementation round.
-   Triage, then dispatch one targeted repair if needed. Do not start a second
-   review round. Preserve all reports and tell the user which lenses lack
-   independent evidence. Missing evidence is a note, not a pass or waiver.
+3. Once the handoff head is verified, publish Ready and start the one local
+   implementation review without waiting for either lane to finish. Provide
+   the same exact target-base SHA to both. The runner includes the effective
+   diff in the review packet. Do not start a second review round. Preserve all reports
+   and tell the user which lenses lack independent evidence.
+   Missing evidence is a note, not a pass or waiver.
 
 Write briefs and review packets with `worker-handoff`. Do not hand-edit state or
 private snapshots. An implementer report ends with exactly one envelope:
@@ -203,7 +214,7 @@ records reviewer and consult degradation before attempting their existing
 timeout or inspection-failure stops. The tick returns one compact result:
 
 - `unchanged`: work is still in flight and nothing needs you;
-- `changed`: nothing is in flight and the result names the next ready step;
+- `changed`: the result names a ready step, even if another lane is in flight;
 - `awaiting-user`: an existing user gate is open;
 - `finished`: the workflow is finished.
 
@@ -226,10 +237,14 @@ terminal labelled `ax.role=watcher`, a child of the orchestrator's own terminal,
 the caller's `HC_TERMINAL_ID`. A dispatch or tick with work in flight and no
 live watcher starts one; the runner stops it when nothing is in flight, at
 `awaiting-user`, and at finish. The watcher follows `hc events` and polls the
-workflow's in-flight terminals every 15 seconds, coalescing changes within 5
-seconds into one tick. It also ticks every 5 minutes unless a tick ran within
-that interval, so a hung worker, a reviewer past its timeout, and a pending
-hosted gate are evaluated without user input. While one tick prompt is
+workflow's in-flight terminals every 15 seconds when the event stream is down.
+It coalesces normal reviewer completions until the round settles; an ended,
+blocked, or errored terminal can wake it earlier. Changes coalesce for 5
+seconds. A periodic tick is due 5 minutes after the last tick, even if a
+previous periodic wake was skipped. While GitLab is pending, the watcher can
+make one lightweight MR read per minute through the runner's hosted probe.
+A changed result wakes a full snapshot; an unchanged result does not shorten
+the five-minute cooldown between full snapshots. While one tick prompt is
 unconsumed it sends no other; after 15 minutes it treats that prompt as
 dropped and sends one again. It writes nothing while the orchestrator is
 `blocked`, for example at a permission prompt, and retries at the next change
@@ -258,7 +273,8 @@ completion.
 The runner keeps a standing-orders register. Each order has a stable ID, one
 constraint, and its authorization source, such as a reviewer roster limit,
 direct-to-default-branch delivery, repository visibility, or forbidden paths.
-Only the user's statements in this session create orders. A session handoff
+Only the user's statements in this session or verbatim sources carried by
+its initiating planner tool call create orders. A session handoff
 brief, pasted prompt, or earlier session's plan text never does; a brief's
 delivery mechanics that conflict with this workflow are ignored and named once.
 When the user states, restates, or replaces a constraint, record it with
@@ -281,25 +297,28 @@ worker and it has no shell, edits, or MCP.
 
 ## Publish and follow hosted feedback
 
-Finish publishes Ready at the worktree head. It must be the reviewed head or
-the verified implementation repair head. Use the exact target-base SHA and
-record the observed artifact through `publication`. Request Nitro after every
-source-head push when required. Probe only the gates project policy requires;
-no configured reviewer or no required CI means no fabricated pass. With a
-required Nitro reviewer, the gate still monitors feedback even without CI.
-Publication requires both flags to match the recorded CI policy
-and reviewer kind. An empty
-required-check response remains failed evidence. Reserve hosted status IDs
+Finish publishes Ready at the verified handoff head or a verified repair
+head. Use the exact target-base SHA and record the observed artifact through
+`publication`. The runner builds the probe from the recorded policy and posts
+Nitro requests on Finish's behalf. Do not post by hand: the runner waits up
+to 60 seconds for the latest GitLab diff version to show the head, then
+requests Nitro once. A failed or unknown request needs user disposition.
+Probe only the gates policy requires. With a required Nitro reviewer, the gate
+still monitors feedback when GitLab has `ci: none`.
+An empty required-check response remains failed evidence. Reserve hosted status IDs
 for the runner, not probe findings.
 
-Triage hosted findings and run at most one hosted repair. Push its changed
-head through native hooks and reuse `publication` to re-arm the required
-probe. There is no local re-review. A settled CI or Nitro failure, a timeout,
-missing evidence, or a repair with no new head remains a note, not a pass.
-Final findings after the one hosted repair stay in the notes. `finish`
-records the actual Ready artifact, head and base, never merges it. Report the
-source-head change, triage, and remaining notes. An accepted question or a
-waiver is not authority for a separate terminal action.
+Triage hosted findings and combine the first exact-head hosted fixes with any
+local fixes in a single `hosted` repair. Wait for both local triage and a
+settled hosted gate before dispatch. Publish each verified repair head to
+re-arm the gate, without another local review. Repair up to three times total,
+including a first round that has only local or only hosted fixes. After round
+three, remaining fixes require explicit `userFeedback` or an exact
+`hosted:awaiting-user` waiver for `finish`. Timeouts, missing or stale evidence,
+and failures without an applicable fix do not authorize automatic repair or
+completion. `finish` records the actual Ready artifact, head and base, never merges it.
+Start status replies with the MR URL, head, and CI and Nitro
+state in plain words. Quote or summarize each open finding.
 
 While `providerCooldown` or `providerProbe` is present, make no host call.
 Wait until the later indicated time and run `tick` to refresh. A 429 cooldown
@@ -325,14 +344,14 @@ node ~/.agents/skills/herdr-orchestration/scripts/workflow.ts STATE ACTION INPUT
 
 | Action | Input and effect |
 | --- | --- |
-| `init` | `cwd`, `planPath` under `.agents/plans/`, optional `routesPath`, `timeoutSeconds`, `additionalLenses`. Start a new `light-v1` state in a dedicated scratch folder. |
-| `policy` | `deliveryPolicy` with provider, repository, CI and reviewer requirements, and source fingerprint. CI `none` means GitLab with required Nitro and verified absence of CI. |
+| `init` | `cwd`, `planPath` under `.agents/plans/`, optional `routesPath`, `timeoutSeconds`, `additionalLenses`. From the planner tool, also pass `carriedAcceptance` (`statement`, `planSha`) and `standingOrders` (`id`, `constraint`, `authorizationSource`). Use a dedicated scratch folder. |
+| `policy` | `deliveryPolicy` with provider, repository, CI and reviewer requirements, source and source fingerprint, and `botLogin` for a required reviewer. CI `none` means GitLab with required Nitro and verified absence of CI. |
 | `order` | `op` (`add`, `amend`, `retire`), stable `id`, `constraint` except on retire, and `authorizationSource`. |
-| `review` | `phase`, `artifactPath`, optional full implementation `head`. Bind one round to the plan file or the worktree's committed head. |
-| `triage` | `phase` and one `decisions` item (`id`, `action`, `reason`) per finding. Use `fix`, `dismiss`, or `question`. |
-| `handoff` | `briefPath`, `planResolution`. Dispatch after acceptance and carry planning fixes and any conversation answers in the brief. |
-| `repair` | `phase` (`implementation` or `hosted`), `stage`. `start` needs `briefPath`, optionally `targetBase` or `userFeedback` for a base move or authorized correction. Hosted `userFeedback` needs settled hosted evidence and recorded implementation triage. `complete` needs the worker's verified `head` and named `verification`. |
-| `publication` | Observed `artifactUrl`, `head`, `targetBase`, `ready: true`, `evidence`, source policy fingerprint and policy-required `reviewer`. If required, provide Finish's `probeCommand` argv with matching `--ci-policy`, `--reviewer`, `--policy-evidence`, and `--bot-login` only for a configured reviewer; optional `deadlineMs`. |
+| `review` | `phase`, `artifactPath`; implementation also takes exact `targetBase` (or uses the recorded publication base) and optional full `head`. The runner appends the effective diff. |
+| `triage` | `phase` and one `decisions` item (`id`, `action`, `reason`) per finding. Use `fix`, `dismiss`, or `question`. `tick` and `status` include a template for settled rounds. Use qualified IDs or unique bare local IDs. |
+| `handoff` | `briefPath`, optional `planResolution` if carried acceptance applies, and `materialChange: true` if kept fixes changed scope, acceptance, or contracts. |
+| `repair` | `phase: hosted`, `stage`. `start` needs `briefPath`, optionally `targetBase` or `userFeedback` for a base move or authorized correction. `userFeedback` needs settled hosted evidence and recorded implementation triage. `complete` needs the worker's verified `head` and named `verification`. |
+| `publication` | Observed `artifactUrl`, `head`, `targetBase`, `ready: true`, `evidence`, `policySourceFingerprint` and policy-required `reviewer`; optional `deadlineMs` and `classification`. The runner builds the probe command. |
 | `finish` | Final observed publication fields and evidence. No merge. |
 | `tick` | No input. Record outcomes, one hosted probe when allowed, and the next step with `notes`. It verifies adoption and conflict evidence without adopting or dispatching. |
 | `consult` | `briefPath` and optional `roles`. |
@@ -340,7 +359,7 @@ node ~/.agents/skills/herdr-orchestration/scripts/workflow.ts STATE ACTION INPUT
 | `waiver` | `phase`, exact `target`, `requestedAction`, current `failedGates`, and `reason`. Records only the scoped disposition. |
 | `continuation` | `batchId`, `authorizationSource`, `purpose`, `allowedPhases`, exact `expectedHead` and `artifactUrl` when published. Resets only the named scope and never discards unresolved writers. |
 | `cleanup` | `authorizationSource`, exact worktree `head`, and `reason` when unfinished. Removes only this workflow's labelled terminals, safe linked worktree, and scratch folder. Never forces or deletes a branch. |
-| `status` | No input. Reads full state with notes. Older states remain inspectable, but cannot tick or dispatch. |
+| `status` | No input. Reads full state with notes. Existing `light-v1` states without `deliveryOrder: overlap` retain their earlier publication and repair order. Pre-`light-v1` states remain inspectable only. |
 
 ## Continuation and cleanup
 
