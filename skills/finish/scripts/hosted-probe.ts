@@ -576,7 +576,11 @@ function gitlab(
           ),
         ),
       )
-    : { completion_received: true, unresolved_nitro_discussions: [] };
+    : {
+        completion_received: true,
+        status_note_ids: [],
+        unresolved_nitro_discussions: [],
+      };
   const ci = headPipeline
     ? gitlabPipeline(run, url.hostname, project, Number(headPipeline.id))
     : [];
@@ -592,14 +596,17 @@ function gitlab(
   const notes = notePages.flatMap((page) => page.items);
   const request = notes.find((note) => note.id === receipt.request_note_id);
   const requestAt = Date.parse(String(request?.created_at));
+  const statusIds = receipt.status_note_ids;
+  const unresolvedIds = receipt.unresolved_nitro_discussions;
+  if (!Array.isArray(statusIds) || !Array.isArray(unresolvedIds))
+    throw new Error("Incomplete Nitro feedback receipt");
+  const statusNotes = new Set(statusIds);
+  const unresolvedDiscussions = new Set(unresolvedIds);
   const currentReviewNote = (note: RecordValue) =>
     object(note.author).username === "nitro" &&
     Date.parse(String(note.created_at)) > requestAt &&
+    !statusNotes.has(note.id) &&
     (!note.position || object(note.position).head_sha === options.head);
-  const unresolvedIds = receipt.unresolved_nitro_discussions;
-  if (!Array.isArray(unresolvedIds))
-    throw new Error("Incomplete Nitro discussion receipt");
-  const unresolvedDiscussions = new Set(unresolvedIds);
   result.findings = notes.filter(currentReviewNote).map((note) => ({
     kind: "review-feedback",
     ...note,

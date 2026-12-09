@@ -258,8 +258,9 @@ export async function waitHosted(
             (last.status !== observation.status ||
               JSON.stringify(last.findings) !==
                 JSON.stringify(observation.findings) ||
-              JSON.stringify(last.lightweight) !==
-                JSON.stringify(observation.lightweight) ||
+              // Note count and timestamps trigger a snapshot, not a gate result.
+              last.lightweight?.pipelineStatus !==
+                observation.lightweight?.pipelineStatus ||
               (target && last.evidence !== observation.evidence));
           last = observation;
           note = observation.lightweight

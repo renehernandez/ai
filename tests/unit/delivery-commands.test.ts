@@ -9,7 +9,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import test from "node:test";
 import { cleanup } from "../../hooks/pi/delivery-cleanup.ts";
 import {
@@ -366,6 +366,48 @@ test("writer slot recognizes live ax-plan launches and checks outside terminals'
   );
 });
 
+test("writer slot ignores missing paths outside the worktree but not missing paths inside it", async (t) => {
+  const { cwd } = await fixture(t);
+  const launcher = join(cwd, "launch.ts");
+  const outside = join(cwd, "..", "another-project", basename(cwd));
+  const inside = join(cwd, "deleted-subdirectory");
+  let terminalCwd = outside;
+  let foregroundCwd: string | undefined;
+  const run: Run = async (_, args) => {
+    const row = {
+      address: "tdeleted",
+      cwd: terminalCwd,
+      state: "live",
+      argv: ["node", launcher, "worker"],
+      foreground: { cwd: foregroundCwd },
+      turn: 1,
+      labels: {},
+    };
+    return JSON.stringify(args[0] === "ls" ? { terminals: [row] } : row);
+  };
+  await requireWriterSlot(run, cwd, launcher);
+  terminalCwd = tmpdir();
+  foregroundCwd = outside;
+  await requireWriterSlot(run, cwd, launcher);
+  foregroundCwd = inside;
+  await assert.rejects(
+    requireWriterSlot(run, cwd, launcher),
+    /Existing writer.*tdeleted/,
+  );
+  terminalCwd = inside;
+  foregroundCwd = undefined;
+  await assert.rejects(
+    requireWriterSlot(run, cwd, launcher),
+    /Existing writer.*tdeleted/,
+  );
+  terminalCwd = tmpdir();
+  foregroundCwd = join(cwd, "routes.json", "not-a-directory");
+  await assert.rejects(
+    requireWriterSlot(run, cwd, launcher),
+    /terminal tdeleted.*ENOTDIR/,
+  );
+});
+
 test("wait reads the MR each minute, snapshots on change, and never accepts stale evidence", async () => {
   let time = 0;
   let snapshots = 0;
@@ -668,9 +710,12 @@ test("cleanup proves exact targets, refuses unrelated tabs and reports a partial
     cleanup({ ...context, caller: "" }, input),
     /Unrelated terminal toutside/,
   );
+  outsideForeground = join(worktree, "deleted-subdirectory");
+  await assert.rejects(
+    cleanup({ ...context, caller: "" }, input),
+    /Unrelated terminal toutside/,
+  );
   outsideForeground = undefined;
-  await assert.rejects(cleanup(context, input), /foreground cwd/);
-  outsideForeground = tmpdir();
   assert.equal(closed, false);
   await assert.rejects(
     cleanup(context, input),

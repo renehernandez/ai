@@ -56,7 +56,7 @@ type Terminal = {
   cwd: string;
   state: "live" | "finished";
   argv: string[];
-  foreground?: { argv?: string[]; cwd?: string } | null;
+  foreground?: { argv?: string[]; cwd?: string | null } | null;
   status?: { state: string; app?: string } | null;
   labels: Record<string, string>;
   parent: string | null;
@@ -102,24 +102,32 @@ export async function liveTerminals(run: Run, cwd: string) {
 }
 
 export async function occupiesWorktree(row: Terminal, cwd: string) {
-  const physical = async (path: string) => {
+  const pathIsInside = async (path: string) => {
     try {
-      return await realpath(path);
+      return within(cwd, await realpath(path));
     } catch (error) {
+      // A deleted path still occupies the worktree if it was lexically inside it.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT")
+        return within(cwd, path);
       throw new Error(
-        `Cannot establish terminal ${row.address} occupancy: ${path}`,
+        `Cannot establish terminal ${row.address} occupancy for ${path}: ${String(error)}`,
         { cause: error },
       );
     }
   };
-  if (within(cwd, await physical(row.cwd))) return true;
-  if (row.state === "finished") return false;
+  if (await pathIsInside(row.cwd)) return true;
   const foreground = row.foreground?.cwd;
+  if (
+    row.state === "finished" ||
+    foreground === undefined ||
+    foreground === null
+  )
+    return false;
   requireThat(
-    foreground && isAbsolute(foreground),
-    `Cannot establish terminal ${row.address} foreground cwd`,
+    typeof foreground === "string" && isAbsolute(foreground),
+    `Cannot establish terminal ${row.address} occupancy: foreground cwd is not an absolute path`,
   );
-  return within(cwd, await physical(foreground));
+  return pathIsInside(foreground);
 }
 
 export const quiet = (row: Terminal) =>
@@ -133,6 +141,7 @@ export const idleShell = (row: Terminal) => {
   );
 };
 const roleOf = (row: Terminal, launcher: string) => {
+  // `hc get` exposes the expanded Node argv as the foreground of shell-wrapped launches.
   for (const argv of [row.foreground?.argv ?? [], row.argv]) {
     if (argv[1] === launcher) return argv[2];
     if (
@@ -143,7 +152,6 @@ const roleOf = (row: Terminal, launcher: string) => {
     )
       return "planner";
   }
-  // `hc get` exposes the expanded Node argv as the foreground of shell-wrapped launches.
   if (row.labels["ax.role"] === "planner") return "planner";
 };
 

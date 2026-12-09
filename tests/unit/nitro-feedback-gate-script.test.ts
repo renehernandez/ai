@@ -1146,6 +1146,9 @@ test("Nitro gate CLI preserves hosted-probe stdin and crash behavior", () => {
   "request_note_id": 11,
   "completion_note_id": 14,
   "completion_received": true,
+  "status_note_ids": [
+    12
+  ],
   "unresolved_nitro_discussions": [],
   "gate_outcome": "passed"
 }

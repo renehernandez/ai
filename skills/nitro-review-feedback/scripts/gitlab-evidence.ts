@@ -120,13 +120,13 @@ export function validateGitLabEvidence(input: string): string {
     );
   }
 
-  const nitroNotesAfterRequest = orderedNotes.filter(
+  const currentNitroNotes = orderedNotes.filter(
     (note) => noteTime(note) > requestTime && note.author?.username === "nitro",
   );
-  const completions = nitroNotesAfterRequest.filter(
-    (note) => !/preparing to review|review is pending/i.test(note.body ?? ""),
+  const statusNotes = new Set(currentNitroNotes.filter(isNitroStatusNote));
+  const completion = currentNitroNotes.findLast(
+    (note) => !statusNotes.has(note),
   );
-  const completion = completions.at(-1);
   if (completion && !/[\p{L}\p{N}]/u.test(completion.body ?? "")) {
     errors.push("raw GitLab Nitro completion must contain substantive prose");
   }
@@ -158,6 +158,7 @@ export function validateGitLabEvidence(input: string): string {
       request_note_id: requestNote?.id,
       completion_note_id: completion?.id,
       completion_received: Boolean(completion),
+      status_note_ids: [...statusNotes].flatMap(({ id }) => id ?? []),
       unresolved_nitro_discussions: unresolvedNitroDiscussions.map(
         (discussion) => discussion.id,
       ),
@@ -166,6 +167,17 @@ export function validateGitLabEvidence(input: string): string {
     null,
     2,
   )}\n`;
+}
+
+function isNitroStatusNote(note: GitLabNote): boolean {
+  if (note.system === true) return true;
+  const text = note.body?.trim() ?? "";
+  if (/(?:^|\n)<!-- nitro-mr-size-warning -->$/u.test(text)) return true;
+  // Progress notices lead with status; a review can quote the same wording.
+  const opening = text.replace(/^(?::[\w+-]+:|[^\p{L}\p{N}\r\n])*/u, "");
+  return /^(?:(?:nitro (?:is )?)?preparing to review|nitro is (?:now |currently )?reviewing|(?:nitro |the )?review (?:is )?(?:pending|queued|in progress))\b/iu.test(
+    opening,
+  );
 }
 
 function hasUnresolvedNitroFeedback(discussion: GitLabDiscussion): boolean {

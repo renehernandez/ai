@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { waitHosted } from "../../hooks/pi/delivery-wait.ts";
 import {
   classifyRead,
   type Command,
@@ -362,6 +363,13 @@ function nitroFixture(
     | "moved",
   completion = true,
   discussions: unknown[] = [],
+  reviewNotes = () =>
+    Array.from({ length: 2 }, (_, index) => ({
+      id: index + 1,
+      body: completion ? "Complete review text" : "Preparing to review",
+      created_at: `2026-09-14T12:00:0${index + 2}Z`,
+      author: { username: "nitro" },
+    })),
 ) {
   const calls: string[] = [];
   const run: Command = (program, args, input) => {
@@ -398,7 +406,7 @@ function nitroFixture(
       return JSON.stringify({
         web_url: nitroOptions.artifactUrl,
         changes_count: "3",
-        user_notes_count: 3,
+        user_notes_count: 1 + reviewNotes().length,
         updated_at: "2026-09-14T12:00:03Z",
         sha: race === "moved" && reread ? "b".repeat(40) : head,
         draft: false,
@@ -432,14 +440,7 @@ function nitroFixture(
                 },
               ]
             : []),
-          {
-            id: second ? 2 : 1,
-            body: completion ? "Complete review text" : "Preparing to review",
-            created_at: second
-              ? "2026-09-14T12:00:03Z"
-              : "2026-09-14T12:00:02Z",
-            author: { username: "nitro" },
-          },
+          ...(second ? reviewNotes().slice(1) : reviewNotes().slice(0, 1)),
         ]
       : path.includes("/versions?")
         ? [{ id: 1, head_commit_sha: head, created_at: "2026-09-14T12:00:00Z" }]
@@ -517,7 +518,7 @@ test("GREEN pi-hosted: Nitro accepts explicit no-CI policy and waits only for th
     assert.equal(result.ready, true);
     assert.equal(result.reviewer, "nitro");
     assert.equal(result.transient, undefined);
-    assert.equal(result.findings.length, 2);
+    assert.equal(result.findings.length, completion ? 2 : 0);
     assert.equal(JSON.parse(result.evidence).ci, "none");
     assert.deepEqual(calls, [
       nitroMr,
@@ -528,6 +529,53 @@ test("GREEN pi-hosted: Nitro accepts explicit no-CI policy and waits only for th
       nitroMr,
     ]);
   }
+});
+
+test("Nitro wait stays pending through size warning and status notes until the review arrives", async () => {
+  const minute = 60_000;
+  let time = 0;
+  const bodies = [
+    "This MR exceeds Nitro's reliable review size.\n\n<!-- nitro-mr-size-warning -->",
+    ":hourglass_flowing_sand: **Nitro is preparing to review this merge request**",
+    "Nitro review is in progress.",
+    [
+      "## Review",
+      "The `<!-- nitro-mr-size-warning -->` note and 'review is pending' message are not completed reviews.",
+    ].join("\n\n"),
+  ];
+  const { run } = nitroFixture("missing", false, [], () =>
+    bodies.slice(0, time / minute + 1).map((body, index) => ({
+      id: 4 + index,
+      body,
+      created_at: `2026-09-14T12:00:0${index + 2}Z`,
+      author: { username: "nitro" },
+    })),
+  );
+  const noCi = { ...nitroOptions, ciPolicy: "none" } as const;
+  const observed: string[] = [];
+  const result = await waitHosted(
+    { ...noCi, deadline: 4 * minute },
+    {
+      now: () => time,
+      sleep: async (ms) => {
+        time += ms;
+      },
+      line: () => {},
+      snapshot: () => {
+        const snapshot = probeHosted(noCi, run);
+        observed.push(snapshot.status);
+        return snapshot;
+      },
+      command: () => run,
+    },
+  );
+  assert.deepEqual(observed, ["waiting", "waiting", "waiting", "completed"]);
+  assert.equal(result.status, "completed");
+  assert.equal(JSON.parse(result.evidence).receipt.completion_note_id, 7);
+  assert.deepEqual(
+    result.findings.map(({ id }) => id),
+    ["review-feedback:7:0"],
+  );
 });
 
 test("Nitro without CI rejects any head pipeline on either MR read", () => {
