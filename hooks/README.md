@@ -131,9 +131,9 @@ prompts direct agents to keep one writer per worktree and leave Standard
 publication to the orchestrator.
 
 Run `node ~/.agents/hooks/pi/delivery.ts --help` for the session commands. Run
-`start` once with a role and brief. `start`, `follow-up` and `wait` return
-within about five minutes so the caller can answer the user: a `working` or
-`waiting` result names the command that observes again. After a lost result, inspect Herdr and Git,
+`start` once with a role and brief. `start`, `follow-up` and `wait` observe in
+15-second slices so the caller can answer the user. A `working` or `waiting`
+result names the command that observes again. After a lost result, inspect Herdr and Git,
 then use `follow-up <terminal> --assignment <id>` with the ID printed before
 sending. It waits for that assignment's reply without sending again. Stop if
 the previous writer's status is unknown. Use `wait` with the exact head and one

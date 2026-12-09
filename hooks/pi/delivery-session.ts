@@ -323,12 +323,12 @@ async function verifyBinding({ run, cwd }: Context, binding?: Binding) {
 }
 
 // A caller's tool call stays blocked while it observes, so each observation is one short slice.
-export const observeSlice = 5 * 60_000;
+export const observeSlice = 15_000;
 
 async function awaitTerminal(context: Context, bound: Terminal, id?: string) {
   const { run, cwd, sleep = delay, now = Date.now } = context;
   const deadline = now() + (id ? observeSlice : 60_000);
-  while (now() < deadline) {
+  while (id || now() < deadline) {
     const row = await terminal(run, bound.address);
     requireThat(
       row.cwd === bound.cwd &&
@@ -337,7 +337,8 @@ async function awaitTerminal(context: Context, bound: Terminal, id?: string) {
     );
     if (!id && row.state === "live" && quiet(row)) return;
     if (id && (quiet(row) || row.state === "finished")) {
-      const result = finalReply(await readSession(row, context), id);
+      const text = await readSession(row, context);
+      const result = finalReply(text, id);
       if (result) {
         await verifyBinding(context, result.binding);
         return {
@@ -347,13 +348,28 @@ async function awaitTerminal(context: Context, bound: Terminal, id?: string) {
           ...result.binding,
         };
       }
+      if (now() >= deadline && quiet(row)) {
+        const notDelivered =
+          (!text || text.endsWith("\n")) &&
+          !messages(text).some((entry) => assignmentOf(entry)?.id === id);
+        return {
+          terminal: row.address,
+          assignment: id,
+          working: false,
+          next: notDelivered
+            ? "Assignment not delivered. Inspect the terminal and Git."
+            : "Terminal is quiet with no final reply. Inspect the terminal and Git.",
+        };
+      }
     }
     requireThat(
       row.state === "live" &&
         !["error", "blocked"].includes(row.status?.state ?? ""),
       `Terminal ${row.address} ${row.status?.state ?? row.state}; no final reply. Inspect it; do not replay or replace an uncertain writer`,
     );
-    await sleep(2000);
+    const remaining = deadline - now();
+    if (id && remaining <= 0) break;
+    await sleep(id ? Math.min(2000, remaining) : 2000);
   }
   if (id)
     return {
@@ -387,19 +403,34 @@ const send = async (
   const instructions = binding
     ? `Exact head ${binding.head}, target base ${binding.base}. Verify both before reviewing and before replying. Use git diff --no-ext-diff --no-textconv ${binding.base}...${binding.head}.\n\n`
     : "";
+  const current = await terminal(context.run, row.address);
+  requireThat(
+    current.state === "live" &&
+      quiet(current) &&
+      current.turn === row.turn &&
+      current.cwd === row.cwd &&
+      JSON.stringify(current.argv) === JSON.stringify(row.argv),
+    `Assignment not delivered: terminal ${row.address} changed or is not quiet`,
+  );
   context.line(`Assignment for ${row.address}: ${id}`);
   try {
     await context.run("hc", [
       "send",
-      "--if",
-      "idle",
+      // hc can enforce idle, but does not accept done as a send condition.
+      ...(current.status?.state === "idle" ? ["--if", "idle"] : []),
       "--json",
       row.address,
       `${header}\n\n${instructions}${brief}`,
     ]);
   } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    // hc documents these as refusal codes, not transport failures.
+    const outcome =
+      typeof code === "number" && [3, 7, 9, 10, 11].includes(code)
+        ? "Assignment not delivered to"
+        : "Delivery is uncertain for";
     throw new Error(
-      `Delivery to ${row.address} is uncertain (assignment ${id}); inspect the existing terminal and Git. Do not resend or start a new writer`,
+      `${outcome} ${row.address} (assignment ${id}); inspect the existing terminal and Git. Do not resend or start a new writer`,
       { cause: error },
     );
   }

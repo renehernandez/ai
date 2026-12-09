@@ -39,7 +39,7 @@ test("description policy is progressively loaded and reviewer-facing", () => {
 test("GREEN change-request-owner: description acceptance owns structure and meaning", () => {
   assert.match(
     policy,
-    /`## Summary`[\s\S]*`## Relevant changes`[\s\S]*`## Review focus`/,
+    /`## Summary`[\s\S]*`## What was asked for`[\s\S]*`## Extras the user approved`[\s\S]*`## Review focus`/,
   );
   assert.match(
     policy,
