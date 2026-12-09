@@ -337,8 +337,7 @@ async function awaitTerminal(context: Context, bound: Terminal, id?: string) {
     );
     if (!id && row.state === "live" && quiet(row)) return;
     if (id && (quiet(row) || row.state === "finished")) {
-      const text = await readSession(row, context);
-      const result = finalReply(text, id);
+      const result = finalReply(await readSession(row, context), id);
       if (result) {
         await verifyBinding(context, result.binding);
         return {
@@ -361,7 +360,7 @@ async function awaitTerminal(context: Context, bound: Terminal, id?: string) {
           terminal: row.address,
           assignment: id,
           working: false,
-          next: "Terminal is quiet with no final reply. Do not resend. Inspect the terminal and Git.",
+          next: `Terminal is quiet with no final reply. Do not resend. To check again: follow-up ${row.address} --assignment ${id}`,
         };
       break;
     }

@@ -163,7 +163,7 @@ test("session log replies require the matching user turn, including wrapped Herd
 
 async function fixture(
   t: { after: (cleanup: () => Promise<void>) => void },
-  lose?: "start" | "send" | "undelivered" | "delayed" | "working",
+  lose?: "start" | "send" | "undelivered" | "delayed" | "late" | "working",
 ) {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), "thin-delivery-")));
   t.after(() => rm(cwd, { recursive: true, force: true }));
@@ -241,7 +241,8 @@ async function fixture(
             message(2 * turn - 1, "user", prompt) +
               message(2 * turn, "assistant", `reply ${turn}`),
           );
-        if (lose === "delayed" && sends === 2) flush = write;
+        if ((lose === "delayed" || lose === "late") && sends === 2)
+          flush = write;
         else await write();
         if (lose === "send" && sends === 2)
           throw new Error("lost follow-up receipt");
@@ -262,7 +263,7 @@ async function fixture(
     now: () => now,
     sleep: async (ms: number) => {
       now += ms;
-      if (flush) {
+      if (flush && (lose !== "late" || now > 15_000)) {
         await flush();
         flush = undefined;
         lateWrites++;
@@ -349,6 +350,22 @@ test("a turn counter advancing before the log cannot return the old reply", asyn
   const repair = await followUp(context, "tchild", { brief: "Repair" });
   assert.equal(repair.reply, "reply 2");
   assert.equal(context.lateWrites(), 1);
+});
+
+test("a quiet terminal can be checked again for a late reply without resending", async (t) => {
+  const context = await fixture(t, "late");
+  await start(context, { role: "implementer", brief: "Initial brief" });
+  const first = await followUp(context, "tchild", { brief: "Repair" });
+  assert.equal(first.working, false);
+  assert.match(first.next ?? "", /Do not resend/u);
+  assert.ok(
+    first.next?.endsWith(`follow-up tchild --assignment ${first.assignment}`),
+  );
+  const next = await followUp(context, "tchild", {
+    assignment: first.assignment,
+  });
+  assert.equal(next.reply, "reply 2");
+  assert.equal(context.sends(), 2);
 });
 
 test("a refused send says not delivered; a quiet terminal with no reply does not say working", async (t) => {
