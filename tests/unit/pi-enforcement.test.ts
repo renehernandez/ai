@@ -1,9 +1,8 @@
 // charter-contracts: hook-registration
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { ChildProcess, spawnSync } from "node:child_process";
 import {
-  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -16,12 +15,14 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import enforcement from "../../hooks/pi/enforcement.ts";
 import {
   encodeSideQuestion,
   launchArguments,
+  main as launchMain,
   projectTrusted,
   validateRoutes,
 } from "../../hooks/pi/launch.ts";
@@ -386,60 +387,84 @@ test("GREEN hook-registration: Pi allows planner handoff, ordinary pushes, in-sc
   );
 });
 
-function fixture(): { root: string; launcher: string; env: NodeJS.ProcessEnv } {
-  const root = mkdtempSync(join(tmpdir(), "pi-enforcement-"));
-  cpSync(resolve("hooks"), join(root, "hooks"), { recursive: true });
-  writeFileSync(join(root, "hooks/pi/routes.json"), JSON.stringify(table));
-  mkdirSync(join(root, "bin"));
-  const fake = join(root, "bin/pi");
-  writeFileSync(
-    fake,
-    `#!${process.execPath}
-const fs = require('node:fs');
-if (process.env.FAKE_PI_MODE === 'no-handshake') { setTimeout(() => process.exit(0), 30); }
-else {
- const c = JSON.parse(process.env.AX_PI_CONTRACT);
- if (process.env.FAKE_PI_ENV_FILE) fs.writeFileSync(process.env.FAKE_PI_ENV_FILE, JSON.stringify(process.env));
- fs.writeSync(3, JSON.stringify({ready:true,nonce:c.nonce})+'\\n');
- setTimeout(() => process.exit(0), 30);
+function fixture() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "pi-enforcement-")));
+  const assetRoot = join(root, "hooks/pi");
+  cpSync(resolve("hooks/pi/prompts"), join(assetRoot, "prompts"), {
+    recursive: true,
+  });
+  for (const file of ["enforcement.ts", "web-search.json"])
+    cpSync(resolve("hooks/pi", file), join(assetRoot, file));
+  writeFileSync(join(assetRoot, "routes.json"), JSON.stringify(table));
+  return { root, assetRoot };
 }
-`,
-  );
-  chmodSync(fake, 0o755);
-  return {
-    root,
-    launcher: join(root, "hooks/pi/launch.ts"),
-    env: {
-      ...process.env,
-      PATH: `${join(root, "bin")}:${process.env.PATH}`,
-      AX_PI_CONTRACT: "untrusted override",
-    },
+
+function driveLaunch(
+  f: ReturnType<typeof fixture>,
+  args: string[],
+  input: {
+    env?: NodeJS.ProcessEnv;
+    handshake?: boolean;
+    labelExit?: number;
+  } = {},
+) {
+  const child = new ChildProcess();
+  const handshake = new PassThrough();
+  Object.defineProperty(child, "stdio", {
+    value: [null, null, null, handshake, null],
+  });
+  const kills: string[] = [];
+  child.kill = (signal) => {
+    kills.push(String(signal));
+    return true;
   };
+  const labels: string[][] = [];
+  let env: NodeJS.ProcessEnv | undefined;
+  let status: number | undefined;
+  let stderr = "";
+  launchMain(args, {
+    env: { AX_PI_CONTRACT: "untrusted override", ...input.env },
+    assetRoot: f.assetRoot,
+    start: (_args, childEnv) => {
+      env = childEnv;
+      return child;
+    },
+    label: (command) => {
+      labels.push(command);
+      return input.labelExit ?? 0;
+    },
+    err: (line) => {
+      stderr += line;
+    },
+    exit: (code) => {
+      status = code;
+    },
+    relay: () => {},
+  });
+  if (env) {
+    if (input.handshake !== false) {
+      const { nonce } = JSON.parse(env.AX_PI_CONTRACT ?? "null");
+      handshake.write(`${JSON.stringify({ ready: true, nonce })}\n`);
+    }
+    child.emit("exit", 0, null);
+  }
+  handshake.end();
+  return { status, stderr, env: env ?? {}, labels, kills };
 }
 
 test("interactive launch waits for the adapter handshake and fails closed without it", () => {
   const f = fixture();
   try {
-    const result = spawnSync(process.execPath, [f.launcher, ...baseArgs], {
-      env: f.env,
-      encoding: "utf8",
-      timeout: 5000,
-    });
+    const result = driveLaunch(f, baseArgs);
     assert.equal(result.status, 0, result.stderr);
-    const missing = spawnSync(process.execPath, [f.launcher, ...baseArgs], {
-      env: { ...f.env, FAKE_PI_MODE: "no-handshake" },
-      encoding: "utf8",
-      timeout: 5000,
-    });
+    const missing = driveLaunch(f, baseArgs, { handshake: false });
     assert.equal(missing.status, 78, missing.stderr);
     assert.match(missing.stderr, /without mandatory adapter/u);
-    rmSync(join(f.root, "hooks/pi/enforcement.ts"));
-    const absent = spawnSync(process.execPath, [f.launcher, ...baseArgs], {
-      env: f.env,
-      encoding: "utf8",
-      timeout: 5000,
-    });
+    assert.deepEqual(missing.kills, ["SIGTERM"]);
+    rmSync(join(f.assetRoot, "enforcement.ts"));
+    const absent = driveLaunch(f, baseArgs);
     assert.equal(absent.status, 78);
+    assert.match(absent.stderr, /enforcement\.ts/u);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }
@@ -448,25 +473,19 @@ test("interactive launch waits for the adapter handshake and fails closed withou
 test("launch drops stale session variables and sets a fresh contract", () => {
   const f = fixture();
   try {
-    const dump = join(f.root, "env.json");
-    const result = spawnSync(process.execPath, [f.launcher, ...baseArgs], {
+    const { status, stderr, env } = driveLaunch(f, baseArgs, {
       env: {
-        ...f.env,
-        FAKE_PI_ENV_FILE: dump,
         PASEO_HOME: "/stale/paseo",
         PI_SESSION_FILE: "/stale/session.jsonl",
         PI_MODEL: "stale",
         HC_TERMINAL_ID: "t8",
       },
-      encoding: "utf8",
-      timeout: 5000,
     });
-    assert.equal(result.status, 0, result.stderr);
-    const env = JSON.parse(readFileSync(dump, "utf8"));
+    assert.equal(status, 0, stderr);
     for (const name of ["PASEO_HOME", "PI_SESSION_FILE", "PI_MODEL"])
       assert.equal(env[name], undefined, name);
     assert.equal(env.HC_TERMINAL_ID, "t8");
-    assert.equal(JSON.parse(env.AX_PI_CONTRACT).role, baseArgs[0]);
+    assert.equal(JSON.parse(env.AX_PI_CONTRACT ?? "null").role, baseArgs[0]);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }
@@ -532,22 +551,29 @@ test("every managed role follows the closest saved Pi trust decision and never l
   }
 });
 
+function adapterIo(
+  env: NodeJS.ProcessEnv,
+): NonNullable<Parameters<typeof enforcement>[1]> {
+  return { env, ready: () => {}, fail: (message) => assert.fail(message) };
+}
+
 test("adapter injects only the fixed role prompt and retains other prompt sections", () => {
   const f = fixture();
-  const savedContract = process.env.AX_PI_CONTRACT;
   try {
-    process.env.AX_PI_CONTRACT = JSON.stringify(contract);
     const handlers = new Map<string, (...args: unknown[]) => unknown>();
-    enforcement({
-      on: (name, handler) =>
-        handlers.set(name, handler as (...args: unknown[]) => unknown),
-      getThinkingLevel: () => "medium",
-      getAllTools: () => [],
-      setActiveTools: () => {},
-      sendUserMessage: () => {},
-      registerCommand: () => {},
-      exec: async () => ({ code: 1, stdout: "", stderr: "" }),
-    });
+    enforcement(
+      {
+        on: (name, handler) =>
+          handlers.set(name, handler as (...args: unknown[]) => unknown),
+        getThinkingLevel: () => "medium",
+        getAllTools: () => [],
+        setActiveTools: () => {},
+        sendUserMessage: () => {},
+        registerCommand: () => {},
+        exec: async () => ({ code: 1, stdout: "", stderr: "" }),
+      },
+      adapterIo({ AX_PI_CONTRACT: JSON.stringify(contract) }),
+    );
     const ctx = {
       cwd: f.root,
       model: { provider: contract.provider, id: contract.model },
@@ -573,8 +599,6 @@ test("adapter injects only the fixed role prompt and retains other prompt sectio
     ) as { block: boolean };
     assert.equal(blocked.block, true);
   } finally {
-    if (savedContract === undefined) delete process.env.AX_PI_CONTRACT;
-    else process.env.AX_PI_CONTRACT = savedContract;
     rmSync(f.root, { recursive: true, force: true });
   }
 });
@@ -864,80 +888,38 @@ test("the side launch is disposable, loads web search without MCP, and keeps its
 test("a side launch sets the AX search config and question, labels its own terminal, and fails closed without the search config", () => {
   const f = fixture();
   try {
-    const calls = join(f.root, "hc-calls.txt");
-    const hc = join(f.root, "bin/hc");
-    writeFileSync(
-      hc,
-      `#!${process.execPath}\nrequire('node:fs').appendFileSync(${JSON.stringify(calls)}, JSON.stringify(process.argv.slice(2)) + '\\n');\n`,
-    );
-    chmodSync(hc, 0o755);
-    const dump = join(f.root, "env.json");
     const question = "ルートはどこ? $(touch /tmp/x)";
-    const result = spawnSync(
-      process.execPath,
-      [
-        f.launcher,
-        ...sideArgs,
-        "--side-question",
-        encodeSideQuestion(question),
-      ],
-      {
-        env: {
-          ...f.env,
-          FAKE_PI_ENV_FILE: dump,
-          HC_TERMINAL_ID: "t8",
-          AX_PI_SIDE_QUESTION: "stale",
-        },
-        encoding: "utf8",
-        timeout: 5000,
-      },
+    const inherited = {
+      HC_TERMINAL_ID: "t8",
+      AX_PI_SIDE_QUESTION: "stale",
+      PI_WEB_SEARCH_CONFIG: "/inherited/planner-search.json",
+    };
+    const result = driveLaunch(
+      f,
+      [...sideArgs, "--side-question", encodeSideQuestion(question)],
+      { env: inherited },
     );
     assert.equal(result.status, 0, result.stderr);
-    const env = JSON.parse(readFileSync(dump, "utf8"));
     assert.equal(
-      env.PI_WEB_SEARCH_CONFIG,
-      join(realpathSync(f.root), "hooks/pi/web-search.json"),
+      result.env.PI_WEB_SEARCH_CONFIG,
+      join(f.assetRoot, "web-search.json"),
     );
-    assert.equal(env.AX_PI_SIDE_QUESTION, question);
-    assert.equal(JSON.parse(env.AX_PI_CONTRACT).role, "side");
-    assert.deepEqual(
-      readFileSync(calls, "utf8")
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line)),
-      [["label", "t8", "ax.role=side"]],
-    );
-    // Other roles never inherit a stale side question, and never label themselves.
-    rmSync(calls);
-    const other = spawnSync(process.execPath, [f.launcher, ...baseArgs], {
-      env: {
-        ...f.env,
-        FAKE_PI_ENV_FILE: dump,
-        HC_TERMINAL_ID: "t8",
-        AX_PI_SIDE_QUESTION: "stale",
-      },
-      encoding: "utf8",
-      timeout: 5000,
-    });
+    assert.equal(result.env.AX_PI_SIDE_QUESTION, question);
+    assert.equal(JSON.parse(result.env.AX_PI_CONTRACT ?? "null").role, "side");
+    assert.deepEqual(result.labels, [["label", "t8", "ax.role=side"]]);
+    const other = driveLaunch(f, baseArgs, { env: inherited });
     assert.equal(other.status, 0, other.stderr);
-    const otherEnv = JSON.parse(readFileSync(dump, "utf8"));
-    assert.equal(otherEnv.AX_PI_SIDE_QUESTION, undefined);
-    assert.equal(otherEnv.PI_WEB_SEARCH_CONFIG, undefined);
-    assert.throws(() => readFileSync(calls));
-    // A failed label does not stop the session.
-    writeFileSync(hc, `#!${process.execPath}\nprocess.exit(3);\n`);
-    const unlabelled = spawnSync(process.execPath, [f.launcher, ...sideArgs], {
-      env: { ...f.env, HC_TERMINAL_ID: "t8" },
-      encoding: "utf8",
-      timeout: 5000,
+    assert.equal(other.env.AX_PI_SIDE_QUESTION, undefined);
+    assert.equal(other.env.PI_WEB_SEARCH_CONFIG, undefined);
+    assert.deepEqual(other.labels, []);
+    const unlabelled = driveLaunch(f, sideArgs, {
+      env: inherited,
+      labelExit: 3,
     });
     assert.equal(unlabelled.status, 0, unlabelled.stderr);
-    rmSync(join(f.root, "hooks/pi/web-search.json"));
-    const missing = spawnSync(process.execPath, [f.launcher, ...sideArgs], {
-      env: f.env,
-      encoding: "utf8",
-      timeout: 5000,
-    });
+    assert.deepEqual(unlabelled.labels, result.labels);
+    rmSync(join(f.assetRoot, "web-search.json"));
+    const missing = driveLaunch(f, sideArgs);
     assert.equal(missing.status, 78);
     assert.match(missing.stderr, /web-search\.json/u);
   } finally {
@@ -967,22 +949,14 @@ test("only planner and side launches load and activate the pinned web search", (
 test("the planner launch sets the AX search config and fails closed if it is missing", () => {
   const f = fixture();
   try {
-    const dump = join(f.root, "env.json");
-    const launchPlanner = () =>
-      spawnSync(process.execPath, [f.launcher, "planner"], {
-        env: { ...f.env, FAKE_PI_ENV_FILE: dump },
-        encoding: "utf8",
-        timeout: 5000,
-      });
-    const result = launchPlanner();
+    const result = driveLaunch(f, ["planner"]);
     assert.equal(result.status, 0, result.stderr);
-    const env = JSON.parse(readFileSync(dump, "utf8"));
     assert.equal(
-      env.PI_WEB_SEARCH_CONFIG,
-      join(realpathSync(f.root), "hooks/pi/web-search.json"),
+      result.env.PI_WEB_SEARCH_CONFIG,
+      join(f.assetRoot, "web-search.json"),
     );
-    rmSync(join(f.root, "hooks/pi/web-search.json"));
-    const missing = launchPlanner();
+    rmSync(join(f.assetRoot, "web-search.json"));
+    const missing = driveLaunch(f, ["planner"]);
     assert.equal(missing.status, 78);
     assert.match(missing.stderr, /web-search\.json/u);
   } finally {
@@ -990,101 +964,99 @@ test("the planner launch sets the AX search config and fails closed if it is mis
   }
 });
 
-// Drives the installed adapter in a child process whose fd 3 is the launcher's handshake pipe.
-function driveSideAdapter(
-  f: ReturnType<typeof fixture>,
-  model: string,
-  question: string | undefined,
-) {
-  const driver = join(f.root, "driver.ts");
-  writeFileSync(
-    driver,
-    `import enforcement from ${JSON.stringify(join(f.root, "hooks/pi/enforcement.ts"))};
-const events = [];
-// Pi's /reload constructs the adapter again in the same process.
-const load = () => {
-const handlers = new Map();
-enforcement({
-  on: (name, handler) => handlers.set(name, handler),
-  getThinkingLevel: () => "medium",
-  getAllTools: () => [],
-  setActiveTools: (names) => events.push("tools:" + names.join(",")),
-  sendUserMessage: (message, options) => events.push(["prompt", message, options ?? null]),
-  registerCommand: (name) => events.push("command:" + name),
-  exec: async () => ({ code: 1, stdout: "", stderr: "" }),
-});
-return handlers;
-};
-const handlers = load();
-const ctx = { cwd: process.cwd(), model: { provider: "claude-bridge", id: ${JSON.stringify(model)} } };
-handlers.get("session_start")({}, ctx);
-events.push("handshake-written");
-setImmediate(() => {
-  handlers.get("session_start")({}, ctx);
-  events.push("reload");
-  load().get("session_start")({}, ctx);
-  setImmediate(() => process.stdout.write(JSON.stringify(events)));
-});
-`,
-  );
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    AX_PI_CONTRACT: JSON.stringify({
-      role: "side",
-      provider: "claude-bridge",
-      model: "claude-opus-5-5",
-      thinking: "medium",
-      nonce: "n1",
-    }),
+async function driveSideAdapter(model: string, question: string | undefined) {
+  const events: unknown[] = [];
+  let handshake = "";
+  const io = {
+    env: {
+      AX_PI_CONTRACT: JSON.stringify({
+        role: "side",
+        provider: "claude-bridge",
+        model: "claude-opus-5-5",
+        thinking: "medium",
+        nonce: "n1",
+      }),
+      AX_PI_SIDE_QUESTION: question,
+    },
+    ready: (text: string) => {
+      handshake += text;
+    },
+    fail: (message: string): never => {
+      throw Object.assign(new Error(message), { status: 78 });
+    },
   };
-  if (question === undefined) delete env.AX_PI_SIDE_QUESTION;
-  else env.AX_PI_SIDE_QUESTION = question;
-  return spawnSync(process.execPath, [driver], {
-    env,
-    encoding: "utf8",
-    timeout: 5000,
-    stdio: ["ignore", "pipe", "pipe", "pipe"],
-  });
+  const ctx = {
+    cwd: process.cwd(),
+    model: { provider: "claude-bridge", id: model },
+  };
+  // Pi's /reload constructs the adapter again against the same environment.
+  const load = () => {
+    const handlers = new Map<string, (...args: unknown[]) => unknown>();
+    enforcement(
+      {
+        on: (name, handler) =>
+          handlers.set(name, handler as (...args: unknown[]) => unknown),
+        getThinkingLevel: () => "medium",
+        getAllTools: () => [],
+        setActiveTools: (names) => events.push("tools:" + names.join(",")),
+        sendUserMessage: (message, options) =>
+          events.push(["prompt", message, options ?? null]),
+        registerCommand: (name) => events.push("command:" + name),
+        exec: async () => ({ code: 1, stdout: "", stderr: "" }),
+      },
+      io,
+    );
+    return () => handlers.get("session_start")?.({}, ctx);
+  };
+  let status = 0;
+  try {
+    const start = load();
+    start();
+    assert.notEqual(handshake, "");
+    events.push("handshake-written");
+    await flush(1);
+    start();
+    events.push("reload");
+    load()();
+    await flush(1);
+  } catch (error) {
+    if ((error as { status?: number }).status !== 78) throw error;
+    status = 78;
+  }
+  return { status, handshake, events };
 }
 
-test("the side adapter registers /side, sends the question as the first prompt only after its handshake, and never on a failed handshake", () => {
-  const f = fixture();
-  try {
-    const question = '$(touch /tmp/x); rm -rf ~ "q" ;';
-    const ok = driveSideAdapter(f, "claude-opus-5-5", question);
-    assert.equal(ok.status, 0, ok.stderr);
-    assert.equal(
-      ok.output[3],
-      `${JSON.stringify({ ready: true, nonce: "n1" })}\n`.repeat(3),
-    );
-    // A second session_start and a /reload never resend the question.
-    assert.deepEqual(JSON.parse(ok.stdout), [
-      "command:side",
-      "tools:read,grep,find,ls,web_search",
-      "handshake-written",
-      ["prompt", question, null],
-      "tools:read,grep,find,ls,web_search",
-      "reload",
-      "command:side",
-      "tools:read,grep,find,ls,web_search",
-    ]);
-    const idle = driveSideAdapter(f, "claude-opus-5-5", undefined);
-    assert.equal(idle.status, 0, idle.stderr);
-    assert.ok(!idle.stdout.includes('"prompt"'));
-    const refused = driveSideAdapter(f, "claude-fable-5-2", question);
-    assert.equal(refused.status, 78);
-    assert.equal(refused.output[3], "");
-    assert.ok(!refused.stdout.includes("touch"));
-  } finally {
-    rmSync(f.root, { recursive: true, force: true });
-  }
+test("the side adapter registers /side, sends the question as the first prompt only after its handshake, and never on a failed handshake", async () => {
+  const question = '$(touch /tmp/x); rm -rf ~ "q" ;';
+  const ok = await driveSideAdapter("claude-opus-5-5", question);
+  assert.equal(ok.status, 0);
+  assert.equal(
+    ok.handshake,
+    `${JSON.stringify({ ready: true, nonce: "n1" })}\n`.repeat(3),
+  );
+  assert.deepEqual(ok.events, [
+    "command:side",
+    "tools:read,grep,find,ls,web_search",
+    "handshake-written",
+    ["prompt", question, null],
+    "tools:read,grep,find,ls,web_search",
+    "reload",
+    "command:side",
+    "tools:read,grep,find,ls,web_search",
+  ]);
+  const idle = await driveSideAdapter("claude-opus-5-5", undefined);
+  assert.equal(idle.status, 0);
+  assert.ok(!JSON.stringify(idle.events).includes('"prompt"'));
+  const refused = await driveSideAdapter("claude-fable-5-2", question);
+  assert.equal(refused.status, 78);
+  assert.equal(refused.handshake, "");
+  assert.ok(!JSON.stringify(refused.events).includes("touch"));
 });
 
 test("the side adapter installs only the short side prompt", () => {
   const f = fixture();
-  const savedContract = process.env.AX_PI_CONTRACT;
   try {
-    process.env.AX_PI_CONTRACT = JSON.stringify({
+    const sideContract = JSON.stringify({
       role: "side",
       provider: "claude-bridge",
       model: "claude-opus-5-5",
@@ -1093,17 +1065,20 @@ test("the side adapter installs only the short side prompt", () => {
     });
     const handlers = new Map<string, (...args: unknown[]) => unknown>();
     const commands: string[] = [];
-    enforcement({
-      on: (name, handler) =>
-        handlers.set(name, handler as (...args: unknown[]) => unknown),
-      getThinkingLevel: () => "medium",
-      getAllTools: () => [],
-      setActiveTools: () => {},
-      sendUserMessage: () => {},
-      registerCommand: (name) => commands.push(name),
-      registerTool: () => {},
-      exec: async () => ({ code: 1, stdout: "", stderr: "" }),
-    });
+    enforcement(
+      {
+        on: (name, handler) =>
+          handlers.set(name, handler as (...args: unknown[]) => unknown),
+        getThinkingLevel: () => "medium",
+        getAllTools: () => [],
+        setActiveTools: () => {},
+        sendUserMessage: () => {},
+        registerCommand: (name) => commands.push(name),
+        registerTool: () => {},
+        exec: async () => ({ code: 1, stdout: "", stderr: "" }),
+      },
+      adapterIo({ AX_PI_CONTRACT: sideContract }),
+    );
     assert.deepEqual(commands, ["side"]);
     const sections: Record<string, string> = { host: "Host original" };
     handlers.get("before_agent_start")?.(
@@ -1128,8 +1103,6 @@ test("the side adapter installs only the short side prompt", () => {
       assert.match(side, rule);
     assert.doesNotMatch(side, /Publish Ready/u);
   } finally {
-    if (savedContract === undefined) delete process.env.AX_PI_CONTRACT;
-    else process.env.AX_PI_CONTRACT = savedContract;
     rmSync(f.root, { recursive: true, force: true });
   }
 });
@@ -1145,27 +1118,20 @@ const roleModels: Record<string, [string, string, string]> = {
 
 // Loads the adapter in process for one role with a fake Herdr and a fake model registry.
 function loadNamingAdapter(role: string, terminal: string | undefined) {
-  const f = fixture();
-  const saved = {
-    contract: process.env.AX_PI_CONTRACT,
-    terminal: process.env.HC_TERMINAL_ID,
-  };
   const [provider, model, thinking] = roleModels[role];
-  process.env.AX_PI_CONTRACT = JSON.stringify({
+  const namingContract = JSON.stringify({
     role,
     provider,
     model,
     thinking,
     nonce: "n",
   });
-  if (terminal === undefined) delete process.env.HC_TERMINAL_ID;
-  else process.env.HC_TERMINAL_ID = terminal;
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
   const execs: string[][] = [];
   const completions: unknown[] = [];
   let release: (() => void) | undefined;
-  try {
-    enforcement({
+  enforcement(
+    {
       on: (name, handler) =>
         handlers.set(name, handler as (...args: unknown[]) => unknown),
       getThinkingLevel: () => thinking,
@@ -1187,16 +1153,9 @@ function loadNamingAdapter(role: string, terminal: string | undefined) {
             }
           : { code: 0, stdout: "", stderr: "" };
       },
-    });
-  } finally {
-    for (const [name, value] of [
-      ["AX_PI_CONTRACT", saved.contract],
-      ["HC_TERMINAL_ID", saved.terminal],
-    ] as const)
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    rmSync(f.root, { recursive: true, force: true });
-  }
+    },
+    adapterIo({ AX_PI_CONTRACT: namingContract, HC_TERMINAL_ID: terminal }),
+  );
   const ctx = {
     cwd: process.cwd(),
     model: { provider, id: model },
@@ -1220,19 +1179,7 @@ function loadNamingAdapter(role: string, terminal: string | undefined) {
     ctx,
     release: () => release?.(),
     // Each session_start builds a fresh namer; only the namer is under test here.
-    start: () => {
-      const saved = process.env.HC_TERMINAL_ID;
-      delete process.env.HC_TERMINAL_ID;
-      try {
-        handlers.get("session_start")?.({}, ctx);
-      } catch (error) {
-        // The launcher's readiness pipe on fd 3 is absent under the test runner; the namer starts first.
-        assert.equal((error as NodeJS.ErrnoException).syscall, "write");
-      } finally {
-        if (saved === undefined) delete process.env.HC_TERMINAL_ID;
-        else process.env.HC_TERMINAL_ID = saved;
-      }
-    },
+    start: () => handlers.get("session_start")?.({}, ctx),
   };
 }
 

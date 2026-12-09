@@ -1,5 +1,4 @@
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { realpathSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -641,8 +640,12 @@ function gitlab(
   });
 }
 
-async function main(): Promise<void> {
+export async function main(
+  args: string[],
+  out: (text: string) => void = (text) => process.stdout.write(text),
+): Promise<void> {
   const { values } = parseArgs({
+    args,
     options: {
       "artifact-url": { type: "string" },
       head: { type: "string" },
@@ -685,10 +688,6 @@ async function main(): Promise<void> {
     : values["request-nitro"]
       ? await requestNitro(options)
       : probeHosted(options);
-  process.stdout.write(`${JSON.stringify(result)}\n`);
+  out(`${JSON.stringify(result)}\n`);
 }
-if (
-  process.argv[1] &&
-  realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
-)
-  await main();
+if (import.meta.main) await main(process.argv.slice(2));

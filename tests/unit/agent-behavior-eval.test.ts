@@ -13,6 +13,9 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import test from "node:test";
 import * as harness from "../../evals/skills-rules/harness.ts";
+import { main as axMain } from "../../scripts/ax.ts";
+import { cliOutput } from "../fixtures/cli.ts";
+import { withProcessScope } from "../fixtures/process-scope.ts";
 
 test("Claude schema output rejects prose-wrapped JSON", () => {
   const valid =
@@ -65,12 +68,14 @@ test("Claude credentials, sandbox permissions, and source integrity are isolated
       filter: (path) => !excluded.includes(relative(source, path)),
     });
     assert.equal(await harness.treeDigest(assemblySource), sourceBefore);
-    await harness.assembleRuntime(
-      sandbox,
-      "personal",
-      undefined,
-      assemblySource,
+    const io = cliOutput();
+    const status = withProcessScope(
+      {
+        env: { ...harness.sandboxEnv(sandbox), AX_SOURCE_ROOT: assemblySource },
+      },
+      () => axMain(harness.runtimeAssemblyArgs(sandbox, "personal"), io),
     );
+    assert.equal(status, 0, io.result.stderr);
     assert.equal(await harness.treeDigest(assemblySource), sourceBefore);
     assert.equal(
       harness.evalProfilesDifferOnlyByRules(sandbox.configPath),

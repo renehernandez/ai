@@ -63,10 +63,24 @@ const sidePrompt = [
   "If a search fails, say so briefly and continue the answer from the repository.",
 ].join("\n");
 
-export default function enforcement(pi: Pi): void {
-  const contract = parseContract(
-    JSON.parse(process.env.AX_PI_CONTRACT ?? "null"),
-  );
+export default function enforcement(
+  pi: Pi,
+  io: {
+    env: NodeJS.ProcessEnv;
+    ready: (text: string) => void;
+    fail: (message: string) => never;
+  } = {
+    env: process.env,
+    ready: (text) => writeSync(3, text),
+    fail: (message) => {
+      process.stderr.write(`${message}\n`);
+      // Pi reports ordinary extension exceptions and may continue; terminate before work.
+      process.exit(78);
+    },
+  },
+): void {
+  const { env, fail } = io;
+  const contract = parseContract(JSON.parse(env.AX_PI_CONTRACT ?? "null"));
   const prompt =
     contract.role === "side"
       ? sidePrompt
@@ -74,11 +88,6 @@ export default function enforcement(pi: Pi): void {
           new URL(`./prompts/${contract.role}.md`, import.meta.url),
           "utf8",
         );
-  function fail(message: string): never {
-    process.stderr.write(`${message}\n`);
-    // Pi reports ordinary extension exceptions and may continue; terminate before work.
-    process.exit(78);
-  }
   function verify(ctx: Context): void {
     const denial = runtimeDenial(contract, ctx.model, pi.getThinkingLevel());
     if (denial) fail(denial);
@@ -88,12 +97,12 @@ export default function enforcement(pi: Pi): void {
   registerNewSpace(pi, contract.role);
   registerOrchestrate(pi, contract.role);
   let question = ["side", "orchestrator", "worker"].includes(contract.role)
-    ? process.env[sideQuestionVariable]
+    ? env[sideQuestionVariable]
     : undefined;
   // Pi's /reload constructs this adapter again in the same process; the question belongs to the first.
-  delete process.env[sideQuestionVariable];
+  delete env[sideQuestionVariable];
   // The planner names its Herdr space through runtime-owned exec.
-  const spaceTerminal = process.env.HC_TERMINAL_ID?.trim();
+  const spaceTerminal = env.HC_TERMINAL_ID?.trim();
   const naming = contract.role === "planner" && spaceTerminal;
   // Each session_start (Pi /new or /resume included) gets a fresh namer with fresh counts.
   let namer: ReturnType<typeof createSpaceNamer<Model>> | undefined;
@@ -141,7 +150,7 @@ export default function enforcement(pi: Pi): void {
     )
       fail("Mandatory MCP adapter did not register its dispatcher");
     pi.setActiveTools(allowedTools(contract.role));
-    writeSync(3, `${JSON.stringify({ ready: true, nonce: contract.nonce })}\n`);
+    io.ready(`${JSON.stringify({ ready: true, nonce: contract.nonce })}\n`);
     // The side question becomes the first prompt only after the verified handshake, and only once.
     if (question?.trim()) {
       const prompt = question;

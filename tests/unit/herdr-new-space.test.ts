@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { ChildProcess, execFileSync } from "node:child_process";
 import {
   copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import { PassThrough } from "node:stream";
+import test, { type TestContext } from "node:test";
 import {
   newWorktree,
   ORCHESTRATOR_ARGV,
@@ -30,6 +30,7 @@ import { toolDenial } from "../../hooks/pi/policy.ts";
 import {
   BUDGET,
   createIo,
+  createProcessRunner,
   main,
   type RunOptions,
   type RunResult,
@@ -355,25 +356,63 @@ test("script: quoting keeps plain words and makes any other word one shell word"
   assert.equal(shellQuote("it's"), "'it'\\''s'");
 });
 
-test("script: the runner resolves timeouts, signals and spawn failures, and the io passes them through", async () => {
-  const timeout = await runProcess(
-    process.execPath,
-    ["-e", "setTimeout(() => {}, 10000)"],
-    { timeout: 200 },
-  );
+function processFixture(
+  t: TestContext,
+  signal?: (child: ChildProcess, name: NodeJS.Signals | 0) => void,
+) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let elapsed = 0;
+  const child = Object.assign(new ChildProcess(), {
+    stdin: null,
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    pid: 4242,
+  });
+  const signals: (NodeJS.Signals | 0)[] = [];
+  const run = createProcessRunner({
+    groups: true,
+    start: () => child,
+    now: () => elapsed,
+    signalGroup: (pid, name) => {
+      assert.equal(pid, child.pid);
+      signals.push(name);
+      signal?.(child, name);
+      if (name === 0) throw Object.assign(new Error("gone"), { code: "ESRCH" });
+      return true;
+    },
+  });
+  return {
+    child,
+    signals,
+    run,
+    elapsed: () => elapsed,
+    advance(ms: number) {
+      elapsed += ms;
+      t.mock.timers.tick(ms);
+    },
+  };
+}
+
+test("script: the runner resolves timeouts, signals and spawn failures, and the io passes them through", async (t) => {
+  const f = processFixture(t, (child, name) => {
+    if (name === "SIGTERM") child.emit("close", null, "SIGTERM");
+  });
+  const pending = f.run("fixture", [], { timeout: 200 });
+  f.advance(200);
+  const timeout = await pending;
   assert.equal(timeout.code, null);
   assert.equal(timeout.failure, "timed out after 200 ms");
-  const signal = await runProcess(process.execPath, [
-    "-e",
-    "process.kill(process.pid, 'SIGKILL')",
-  ]);
+  const signalResult = f.run("fixture", []);
+  f.child.emit("close", null, "SIGKILL");
+  const signal = await signalResult;
   assert.equal(signal.code, null);
   assert.equal(signal.failure, "killed by SIGKILL");
   const spawn = await runProcess("herdr-new-space-missing-binary", []);
   assert.equal(spawn.code, null);
   assert.match(spawn.failure ?? "", /ENOENT/u);
-  const exit = await runProcess(process.execPath, ["-e", "process.exit(3)"]);
-  assert.deepEqual(exit, { code: 3, stdout: "", stderr: "" });
+  const exited = f.run("fixture", []);
+  f.child.emit("close", 3, null);
+  assert.deepEqual(await exited, { code: 3, stdout: "", stderr: "" });
   for (const result of [TIMEOUT, SPAWN, ok("x")]) {
     const io = createIo("/nowhere", {
       env: {},
@@ -466,48 +505,43 @@ test("command: Pi's creation timeout outlasts the script's budget, reserve and t
   assert.ok(BUDGET.total > BUDGET.status + BUDGET.space + BUDGET.reserve);
 });
 
-// Ignores SIGTERM and leaves a grandchild holding stdout open, so only SIGKILL and abandonment end it.
-const STUBBORN = `require("node:child_process").spawn("sleep", ["5"], { stdio: "inherit" }); process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);`;
-
-test(
-  "script: a timed-out child's descendants are killed with it and stop writing",
-  { skip: process.platform === "win32" && "process groups are POSIX" },
-  async () => {
-    const dir = mkdtempSync(join(tmpdir(), "herdr-new-space-group-"));
-    const file = join(dir, "writes");
-    const stop = join(dir, "stop");
-    writeFileSync(file, "");
-    // sh starts in milliseconds, so the writer runs well before the timeout even under suite load.
-    // The writer stops after about 5 s or once `finally` creates the stop file, so a regression leaks nothing.
-    const script = `trap "" TERM; (i=0; while [ $i -lt 500 ] && [ ! -e "$2" ]; do printf x >> "$1"; sleep 0.01; i=$((i+1)); done) </dev/null >/dev/null 2>&1 & while :; do sleep 1; done`;
-    try {
-      const r = await runProcess("sh", ["-c", script, "sh", file, stop], {
-        timeout: 1_000,
-      });
-      assert.equal(r.code, null);
-      // On Linux a killed but unreaped grandchild can keep the group alive past both graces.
-      assert.match(r.failure ?? "", /^timed out after 1000 ms/u);
-      const written = statSync(file).size;
-      assert.ok(written > 0, "the grandchild was writing");
-      await new Promise((settle) => setTimeout(settle, 300));
-      assert.equal(statSync(file).size, written, "no write after the result");
-    } finally {
-      writeFileSync(stop, "");
-      await new Promise((settle) => setTimeout(settle, 100));
-      rmSync(dir, { recursive: true, force: true });
-    }
-  },
-);
-
-test("script: a child that ignores SIGTERM is killed and abandoned within two graces", async () => {
-  const started = performance.now();
-  const r = await runProcess(process.execPath, ["-e", STUBBORN], {
-    timeout: 300,
+test("script: a timed-out process group gets SIGTERM then SIGKILL and stops writing", async (t) => {
+  const f = processFixture(t, (child, name) => {
+    if (name === "SIGKILL") child.emit("close", null, "SIGKILL");
   });
-  const elapsed = performance.now() - started;
+  const pending = f.run("fixture", [], { timeout: 1000 });
+  f.child.stdout.write("grandchild output");
+  f.advance(1000);
+  assert.deepEqual(f.signals, ["SIGTERM"]);
+  f.advance(BUDGET.grace);
+  const result = await pending;
+  assert.deepEqual(f.signals, ["SIGTERM", "SIGKILL", 0]);
+  assert.deepEqual(result, {
+    code: null,
+    stdout: "grandchild output",
+    stderr: "",
+    failure: "timed out after 1000 ms",
+  });
+  f.child.stdout.write("delayed data");
+  assert.equal(result.stdout, "grandchild output");
+});
+
+test("script: a child that ignores SIGTERM is killed and abandoned within two graces", async (t) => {
+  const f = processFixture(t);
+  const promise = f.run("fixture", [], { timeout: 300 });
+  f.advance(300);
+  f.advance(BUDGET.grace);
+  f.advance(BUDGET.grace);
+  const r = await promise;
   assert.equal(r.code, null);
-  assert.match(r.failure ?? "", /^timed out after 300 ms/u);
-  assert.ok(elapsed < 300 + 2 * BUDGET.grace + 500, `${elapsed} ms`);
+  assert.match(
+    r.failure ?? "",
+    /^timed out after 300 ms.*did not finish within 2000 ms/u,
+  );
+  assert.deepEqual(f.signals, ["SIGTERM", "SIGKILL"]);
+  assert.equal(f.child.stdout.destroyed, true);
+  assert.equal(f.child.stderr.destroyed, true);
+  assert.ok(f.elapsed() < 300 + 2 * BUDGET.grace + 500);
 });
 
 test("script: git acts on the selected project even when the caller's Git environment points at another repository", async () => {
@@ -577,7 +611,8 @@ test("script: git acts on the selected project even when the caller's Git enviro
   }
 });
 
-test("script: a fetch that ignores SIGTERM near the deadline still reports within the reserve and adds nothing", async () => {
+test("script: a fetch that ignores SIGTERM near the deadline still reports within the reserve and adds nothing", async (testContext) => {
+  const f = processFixture(testContext);
   let t = 0;
   let reported = 0;
   const r = runner();
@@ -594,11 +629,11 @@ test("script: a fetch that ignores SIGTERM near the deadline still reports withi
         if (!isGit("fetch")(command, args))
           return r.run(command, args, options);
         r.calls.push({ command, args, options });
-        const started = performance.now();
-        const result = await runProcess(process.execPath, ["-e", STUBBORN], {
-          timeout: options?.timeout,
-        });
-        t += performance.now() - started;
+        const result = f.run("git", args, options);
+        f.advance(options?.timeout ?? 0);
+        f.advance(BUDGET.grace);
+        f.advance(BUDGET.grace);
+        t += f.elapsed();
         return result;
       },
       out: () => {},

@@ -5,32 +5,35 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const sourceRoot = dirname(dirname(fileURLToPath(import.meta.url)));
-if (!process.features.typescript) {
-  const { engines } = JSON.parse(
-    readFileSync(join(sourceRoot, "package.json"), "utf8"),
-  );
-  console.error(
-    `AX cannot start: native TypeScript type stripping is unavailable or disabled. AX supports Node.js ${engines.node}; this startup probe only checks type stripping, not version compatibility. From the AI repo, use its pinned Node.js 26.3.0 with type stripping enabled to run vp run ax shim install, then ax sync.`,
-  );
-  process.exit(1);
-}
-const runtimeScript = join(sourceRoot, "scripts", "ax.ts");
 
-const result = spawnSync(
-  process.execPath,
-  [runtimeScript, ...process.argv.slice(2)],
+export function main(
+  args,
   {
-    cwd: process.cwd(),
-    env: {
-      ...process.env,
-      AX_EXECUTABLE_PATH: process.argv[1] ?? "",
+    typescript = process.features.typescript,
+    err = (text) => process.stderr.write(text),
+    execute = spawnSync,
+  } = {},
+) {
+  if (!typescript) {
+    const { engines } = JSON.parse(
+      readFileSync(join(sourceRoot, "package.json"), "utf8"),
+    );
+    err(
+      `AX cannot start: native TypeScript type stripping is unavailable or disabled. AX supports Node.js ${engines.node}; this startup probe only checks type stripping, not version compatibility. From the AI repo, use its pinned Node.js 26.3.0 with type stripping enabled to run vp run ax shim install, then ax sync.\n`,
+    );
+    return 1;
+  }
+  const result = execute(
+    process.execPath,
+    [join(sourceRoot, "scripts", "ax.ts"), ...args],
+    {
+      cwd: process.cwd(),
+      env: { ...process.env, AX_EXECUTABLE_PATH: process.argv[1] ?? "" },
+      stdio: "inherit",
     },
-    stdio: "inherit",
-  },
-);
-
-if (result.error) {
-  throw result.error;
+  );
+  if (result.error) throw result.error;
+  return result.status ?? 1;
 }
 
-process.exit(result.status ?? 1);
+if (import.meta.main) process.exitCode = main(process.argv.slice(2));

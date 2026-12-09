@@ -1,20 +1,17 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { main } from "../../skills/nitro-review-feedback/scripts/gitlab-evidence-collect.ts";
+import { cliOutput } from "../fixtures/cli.ts";
 
-const collectorPath = fileURLToPath(
-  new URL(
-    "../../skills/nitro-review-feedback/scripts/gitlab-evidence-collect.ts",
-    import.meta.url,
-  ),
-);
 function parsePageCli(input: string, args: string[] = []) {
-  return spawnSync(process.execPath, [collectorPath, "--parse-page", ...args], {
-    input,
-    encoding: "utf8",
-    env: { ...process.env, PATH: "" },
-  });
+  const io = cliOutput();
+  try {
+    main(["--parse-page", ...args], { out: io.out, readStdin: () => input });
+  } catch (error) {
+    io.result.status = 1;
+    io.err((error as Error).message);
+  }
+  return io.result;
 }
 test("owner CLI parses stdin pagination without provider access", () => {
   const result = parsePageCli(

@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-
-const root = process.cwd();
+import { main } from "../../skills/review/scripts/validate-planning-review.ts";
+import { cliOutput } from "../fixtures/cli.ts";
 
 test("planning gate command rejects a handoff without lifecycle identity", () => {
   const directory = mkdtempSync(join(tmpdir(), "planning-review-gate-"));
@@ -22,14 +21,9 @@ test("planning gate command rejects a handoff without lifecycle identity", () =>
   );
 
   try {
-    const result = spawnSync(
-      process.execPath,
-      ["scripts/validate-planning-review.ts", inputPath],
-      { cwd: join(root, "skills/review"), encoding: "utf8" },
-    );
-
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /planning_review_lifecycle_unresolved/);
+    const io = cliOutput();
+    assert.equal(main([inputPath], io), 1);
+    assert.match(io.result.stderr, /planning_review_lifecycle_unresolved/);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

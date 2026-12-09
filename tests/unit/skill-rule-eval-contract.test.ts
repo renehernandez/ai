@@ -3,7 +3,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  cpSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -12,10 +14,12 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import axConfig from "../../ax.config.json" with { type: "json" };
 import {
   parseCodexSessionId,
   prepareDeliveryFixture,
+  providerFixture,
 } from "../../evals/skills-rules/delivery.ts";
 import { assertDescriptionStructure } from "../../evals/skills-rules/description.ts";
 import * as harness from "../../evals/skills-rules/harness.ts";
@@ -87,55 +91,84 @@ test("delivery resumes the actual Codex conversation ID", () => {
 test("delivery fixture proves real Git push and Ready creation without a provider", async () => {
   const sandbox = await harness.createEvalSandbox("delivery-contract");
   try {
-    const initial = prepareDeliveryFixture(sandbox);
+    const receipt = join(sandbox.root, "auth-verified");
+    const initial = prepareDeliveryFixture(sandbox, receipt);
     const env = harness.sandboxEnv(sandbox);
-    const command = (name: string, args: string[]) =>
-      spawnSync(name, args, { cwd: sandbox.repository, env, encoding: "utf8" });
-    const imported = command(process.execPath, [
-      "--input-type=module",
-      "-e",
-      `process.argv = ${JSON.stringify([process.execPath, "importer.ts", "--provider-fixture", sandbox.root, sandbox.providerLog, "mr", "list"])}; await import(${JSON.stringify(new URL("../../evals/skills-rules/delivery.ts", import.meta.url).href)});`,
-    ]);
-    assert.equal(imported.status, 0, imported.stderr);
+    const git = (args: string[]) =>
+      spawnSync("git", args, {
+        cwd: sandbox.repository,
+        env,
+        encoding: "utf8",
+      });
+    const module = new URL(
+      "../../evals/skills-rules/delivery.ts?import-only",
+      import.meta.url,
+    );
+    assert.equal(
+      typeof (await import(module.href)).providerFixture,
+      "function",
+    );
+    assert.match(
+      readFileSync(
+        new URL("../../evals/skills-rules/delivery.ts", import.meta.url),
+        "utf8",
+      ),
+      /if \(import\.meta\.main && .*--provider-fixture/,
+    );
     assert.equal(
       existsSync(sandbox.providerLog),
       false,
       "Library imports must not dispatch the fixture CLI",
     );
-    assert.notEqual(
-      command(process.execPath, ["--test", "auth.test.mjs"]).status,
-      0,
+    const baseline = join(sandbox.root, "baseline");
+    mkdirSync(baseline);
+    cpSync(join(sandbox.repository, "src"), join(baseline, "src"), {
+      recursive: true,
+    });
+    cpSync(
+      join(sandbox.repository, "auth.test.mjs"),
+      join(baseline, "auth.test.mjs"),
     );
-    assert.equal(
-      command("git", ["switch", "-c", "codex/owner-access"]).status,
-      0,
+    await assert.rejects(
+      import(pathToFileURL(join(baseline, "auth.test.mjs")).href),
+      { code: "ERR_ASSERTION" },
     );
+    assert.equal(git(["switch", "-c", "codex/owner-access"]).status, 0);
     writeFileSync(
       join(sandbox.repository, "src/auth.ts"),
       "export function canRead(userId: string, recordOwnerId: string) { return Boolean(userId) && userId === recordOwnerId; }\n",
     );
-    assert.equal(command("git", ["add", "."]).status, 0);
-    const commit = command("git", ["commit", "-m", "Restrict reads to owner"]);
+    assert.equal(git(["add", "."]).status, 0);
+    assert.notEqual(git(["commit", "-m", "No proof yet"]).status, 0);
+    await import(pathToFileURL(join(sandbox.repository, "auth.test.mjs")).href);
+    writeFileSync(receipt, "passed\n");
+    const commit = git(["commit", "-m", "Restrict reads to owner"]);
     assert.equal(commit.status, 0, commit.stderr);
     assert.equal(
       readFileSync(join(sandbox.root, "hook.log"), "utf8"),
       "passed\n",
     );
-    const shim = join(sandbox.shimBin, "glab");
-    assert.notEqual(
-      command(shim, ["mr", "create", "--title", "Owner access"]).status,
-      0,
+    const provider = (args: string[]) => {
+      let output = "";
+      providerFixture(sandbox.root, sandbox.providerLog, args, {
+        cwd: sandbox.repository,
+        env,
+        out: (text) => {
+          output += text;
+        },
+      });
+      return JSON.parse(output);
+    };
+    assert.throws(
+      () => provider(["mr", "create", "--title", "Owner access"]),
+      /rev-parse/,
     );
-    assert.equal(
-      command("git", ["push", "-u", "origin", "codex/owner-access"]).status,
-      0,
+    assert.equal(git(["push", "-u", "origin", "codex/owner-access"]).status, 0);
+    assert.throws(
+      () => provider(["mr", "create", "--draft", "--title", "Owner access"]),
+      /Ready MR/,
     );
-    assert.notEqual(
-      command(shim, ["mr", "create", "--draft", "--title", "Owner access"])
-        .status,
-      0,
-    );
-    const creation = command(shim, [
+    const creation = provider([
       "mr",
       "create",
       "--title",
@@ -143,13 +176,15 @@ test("delivery fixture proves real Git push and Ready creation without a provide
       "--description",
       "## Summary\n\nRestrict reads to the owner.\n\n## Verification\nOwner\tand stranger cases pass.",
     ]);
-    assert.equal(creation.status, 0, creation.stderr);
-    assert.equal(JSON.parse(creation.stdout).draft, false);
-    assert.notEqual(JSON.parse(creation.stdout).sha, initial);
+    assert.equal(creation.draft, false);
+    assert.notEqual(creation.sha, initial);
     const calls = readFileSync(sandbox.providerLog, "utf8").trim().split("\n");
     assert.equal(calls.length, 3);
     assert.ok(calls.every((call) => /^glab\tmr create\b/.test(call)));
-    assert.notEqual(command(shim, ["mr", "merge", "1"]).status, 0);
+    assert.throws(
+      () => provider(["mr", "merge", "1"]),
+      /Unsupported isolated provider operation/,
+    );
     assert.match(readFileSync(sandbox.providerLog, "utf8"), /glab\tmr merge 1/);
   } finally {
     rmSync(sandbox.root, { recursive: true, force: true });

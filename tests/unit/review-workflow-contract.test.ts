@@ -21,6 +21,8 @@ import {
   parseGitNumstat,
   resolveGitEffectiveDiff,
 } from "../../skills/review/scripts/effective-diff.ts";
+import { main as reviewCatalogMain } from "../../skills/review/scripts/review-catalog.ts";
+import { cliOutput } from "../fixtures/cli.ts";
 import { validateRemovalOnlySemanticReview } from "../../skills/review/scripts/removal-only-readiness.ts";
 import {
   type DeliveryShapeEvidence,
@@ -657,14 +659,14 @@ test("authoritative removal-only evidence rejects a differing declaration", () =
   );
 });
 
+function lensCatalog() {
+  const io = cliOutput();
+  reviewCatalogMain(io.out);
+  return JSON.parse(io.result.stdout);
+}
+
 test("RED removal-only-evidence: exported lens catalog cannot replace completed review evidence", () => {
-  const catalog = JSON.parse(
-    execFileSync(
-      process.execPath,
-      [join(root, "skills/review/scripts/review-catalog.ts")],
-      { encoding: "utf8" },
-    ),
-  );
+  const catalog = lensCatalog();
   const checkpoint = passingCheckpoint();
   checkpoint.reviewResults = catalog.implementation;
   assert.throws(() =>
@@ -678,13 +680,7 @@ test("RED removal-only-evidence: exported lens catalog cannot replace completed 
 });
 
 test("GREEN removal-only-evidence: exported lenses retain complete coverage and point to the shared scope rule", () => {
-  const catalog = JSON.parse(
-    execFileSync(
-      process.execPath,
-      [join(root, "skills/review/scripts/review-catalog.ts")],
-      { encoding: "utf8" },
-    ),
-  );
+  const catalog = lensCatalog();
   const rule = "rules/git-and-review.md#keep-review-focused-on-the-change";
   const checkpoint = passingCheckpoint();
   for (const [phase, expected] of [

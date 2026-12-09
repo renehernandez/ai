@@ -4,15 +4,21 @@ import {
   reviewerCatalog,
 } from "./review-contract.ts";
 
-process.stdout.write(
-  `${JSON.stringify({
-    planning: planningReviewerCatalog.map((id) => ({
-      id,
-      ...reviewerCatalog[id],
-    })),
-    implementation: finalImplementationReviewerCatalog.map((id) => ({
-      id,
-      ...reviewerCatalog[id],
-    })),
-  })}\n`,
-);
+export function main(
+  out: (text: string) => void = (text) => process.stdout.write(text),
+): void {
+  out(
+    `${JSON.stringify({
+      planning: planningReviewerCatalog.map((id) => ({
+        id,
+        ...reviewerCatalog[id],
+      })),
+      implementation: finalImplementationReviewerCatalog.map((id) => ({
+        id,
+        ...reviewerCatalog[id],
+      })),
+    })}\n`,
+  );
+}
+
+if (import.meta.main) main();

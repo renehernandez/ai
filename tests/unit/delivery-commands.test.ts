@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
 import {
   appendFile,
   mkdtemp,
@@ -11,7 +10,8 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { main as parseGitLabPage } from "../../skills/nitro-review-feedback/scripts/gitlab-evidence-collect.ts";
+import { cliOutput } from "../fixtures/cli.ts";
 import { cleanup } from "../../hooks/pi/delivery-cleanup.ts";
 import {
   finalReply,
@@ -21,7 +21,7 @@ import {
   type Run,
 } from "../../hooks/pi/delivery-session.ts";
 import { waitHosted } from "../../hooks/pi/delivery-wait.ts";
-import { logProblem } from "../../hooks/pi/delivery.ts";
+import { logProblem, main as deliveryMain } from "../../hooks/pi/delivery.ts";
 
 const head = "a".repeat(40);
 const base = "b".repeat(40);
@@ -48,10 +48,7 @@ const message = (
     message: { role, content, stopReason },
   }) + "\n";
 
-test("the delivery CLI requires a managed contract for Herdr dispatch", () => {
-  const script = fileURLToPath(
-    new URL("../../hooks/pi/delivery.ts", import.meta.url),
-  );
+test("the delivery CLI authorizes roles and rejects unexpected flags", async () => {
   // Unexpected options stop allowed callers before the CLI can invoke Herdr.
   const startImplementer = [
     "start",
@@ -70,44 +67,57 @@ test("the delivery CLI requires a managed contract for Herdr dispatch", () => {
       thinking: "high",
       nonce: "test",
     });
-  const attempt = (args: string[], caller?: string, roleContract?: string) => {
-    const result = spawnSync(process.execPath, [script, ...args], {
-      env: {
-        ...process.env,
-        HC_TERMINAL_ID: caller,
-        AX_PI_CONTRACT: roleContract,
-      },
-      encoding: "utf8",
-      timeout: 5000,
-    });
-    assert.equal(result.status, 1, result.error?.message ?? result.stderr);
-    return result.stderr;
+  const attempt = async (
+    args: string[],
+    caller?: string,
+    roleContract?: string,
+  ) => {
+    const io = cliOutput();
+    const cwd = await realpath(process.cwd());
+    assert.equal(
+      await deliveryMain(args, {
+        out: io.out,
+        err: io.err,
+        env: { HC_TERMINAL_ID: caller, AX_PI_CONTRACT: roleContract },
+        run: async (command, flags) => {
+          assert.equal(command, "git");
+          assert.deepEqual(flags, ["-C", cwd, "rev-parse", "--show-toplevel"]);
+          return cwd;
+        },
+      }),
+      1,
+    );
+    assert.equal(io.result.stdout, "");
+    return io.result.stderr;
   };
   for (const args of [startImplementer, followUp]) {
     for (const value of [undefined, "", "null"])
-      assert.match(attempt(args, "timplementer", value), /Pi role contract/u);
+      assert.match(
+        await attempt(args, "timplementer", value),
+        /Pi role contract/u,
+      );
     assert.match(
-      attempt(args, "timplementer", contract("implementer")),
+      await attempt(args, "timplementer", contract("implementer")),
       /cannot dispatch or send follow-ups/u,
     );
-    assert.match(attempt(args), /Unexpected option/u);
+    assert.match(await attempt(args), /Unexpected option/u);
     assert.match(
-      attempt(args, "torchestrator", contract("orchestrator")),
+      await attempt(args, "torchestrator", contract("orchestrator")),
       /Unexpected option/u,
     );
   }
   assert.match(
-    attempt(startImplementer, "tworker", contract("worker")),
+    await attempt(startImplementer, "tworker", contract("worker")),
     /Only the Standard orchestrator/u,
   );
   for (const args of [startReviewer, followUp])
     assert.match(
-      attempt(args, "tworker", contract("worker")),
+      await attempt(args, "tworker", contract("worker")),
       /Unexpected option/u,
     );
   // Each wait call is one short slice, so the caller must carry the overall deadline.
   assert.match(
-    attempt(["wait", artifactUrl, head, "none", "--policy", "fixture"]),
+    await attempt(["wait", artifactUrl, head, "none", "--policy", "fixture"]),
     /--deadline <ISO timestamp>/u,
   );
 });
@@ -681,8 +691,16 @@ test("target wait uses exact GitLab pipeline and finds failed paginated jobs dow
       now: () => 0,
       line: () => {},
       command: () => (program, args, input) => {
-        if (program === process.execPath)
-          return execFileSync(program, args, { input, encoding: "utf8" });
+        if (program === process.execPath) {
+          assert.match(args.at(-2) ?? "", /gitlab-evidence-collect\.ts$/u);
+          assert.equal(args.at(-1), "--parse-page");
+          const io = cliOutput();
+          parseGitLabPage(["--parse-page"], {
+            out: io.out,
+            readStdin: () => input ?? "",
+          });
+          return io.result.stdout;
+        }
         assert.equal(program, "glab");
         const path = args.at(-1) ?? "";
         calls.push(path);

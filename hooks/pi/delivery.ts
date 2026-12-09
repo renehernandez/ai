@@ -36,8 +36,20 @@ export async function logProblem(root: string, problem: string) {
   return { logged: path };
 }
 
-export async function main(args = process.argv.slice(2)) {
-  if (args[0] === "--help" || !args.length) return console.log(usage);
+const cliIo = { env: process.env, out: console.log, err: console.error, run };
+
+export async function main(args: string[], io = cliIo): Promise<number> {
+  try {
+    await execute(args, io);
+    return 0;
+  } catch (error) {
+    io.err((error as Error).message);
+    return 1;
+  }
+}
+
+async function execute(args: string[], { env, out, err, run }: typeof cliIo) {
+  if (args[0] === "--help" || !args.length) return out(usage);
   const {
     positionals: [command, ...params],
     values,
@@ -60,16 +72,16 @@ export async function main(args = process.argv.slice(2)) {
       authorized: { type: "string" },
     },
   });
-  const contract = process.env.AX_PI_CONTRACT?.trim();
+  const contract = env.AX_PI_CONTRACT?.trim();
   const role = contract ? parseContract(JSON.parse(contract)).role : undefined;
   const cwd = await realpath(process.cwd());
   const context = {
     cwd,
-    caller: process.env.HC_TERMINAL_ID?.trim() ?? "",
+    caller: env.HC_TERMINAL_ID?.trim() ?? "",
     run,
     directory: hooks,
     state: stateRoot(),
-    line: console.error,
+    line: err,
   };
   const assertFlags = (...allowed: string[]) =>
     requireThat(
@@ -100,7 +112,7 @@ export async function main(args = process.argv.slice(2)) {
     if (command === "start") {
       assertFlags("route", "head", "base");
       requireThat(params.length === 2, usage);
-      return console.log(
+      return out(
         JSON.stringify(
           await start(context, {
             role: a,
@@ -119,7 +131,7 @@ export async function main(args = process.argv.slice(2)) {
         : params.length === 1,
       usage,
     );
-    return console.log(
+    return out(
       JSON.stringify(
         await followUp(
           context,
@@ -147,7 +159,7 @@ export async function main(args = process.argv.slice(2)) {
       !values.target || (c === "required" && !values.reviewer && !values.draft),
       "Target pipeline observation requires CI and no source reviewer or draft flag",
     );
-    return console.log(
+    return out(
       JSON.stringify(
         await waitHosted(
           {
@@ -176,7 +188,7 @@ export async function main(args = process.argv.slice(2)) {
       "Cleanup runs from a user shell outside the target Herdr space and worktree",
     );
     requireThat(params.length === 4 && values.tab && values.authorized, usage);
-    return console.log(
+    return out(
       JSON.stringify(
         await cleanup(context, {
           cwd: a,
@@ -192,16 +204,9 @@ export async function main(args = process.argv.slice(2)) {
   if (command === "problem") {
     assertFlags();
     requireThat(params.length === 1, usage);
-    return console.log(JSON.stringify(await logProblem(context.state, a)));
+    return out(JSON.stringify(await logProblem(context.state, a)));
   }
   throw new Error(usage);
 }
 
-if (import.meta.main) {
-  try {
-    await main();
-  } catch (error) {
-    console.error((error as Error).message);
-    process.exitCode = 1;
-  }
-}
+if (import.meta.main) process.exitCode = await main(process.argv.slice(2));

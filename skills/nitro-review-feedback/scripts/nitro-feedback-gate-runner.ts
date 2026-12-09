@@ -1,45 +1,32 @@
-import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main } from "./nitro-feedback-gate.ts";
 
-const gateScript = join(import.meta.dirname, "nitro-feedback-gate.ts");
-
 export function runNitroGateCli(
   command: string,
   content = "",
   transport: "file" | "stdin" = "file",
-): SpawnSyncReturns<string> {
-  if (transport === "stdin") {
-    return spawnSync(process.execPath, [gateScript, command], {
-      encoding: "utf8",
-      input: content,
-    });
-  }
-  const args = [gateScript, command];
-  const directory = content
-    ? mkdtempSync(join(tmpdir(), "nitro-feedback-gate-"))
-    : undefined;
+) {
+  if (transport === "stdin" || !content) return runNitroGate(command, content);
+  const directory = mkdtempSync(join(tmpdir(), "nitro-feedback-gate-"));
   try {
-    if (directory) {
-      const path = join(directory, "input.yaml");
-      writeFileSync(path, content, "utf8");
-      args.push("--file", path);
-    }
-    return spawnSync(process.execPath, args, {
-      cwd: process.cwd(),
-      encoding: "utf8",
-    });
+    const path = join(directory, "input.yaml");
+    writeFileSync(path, content, "utf8");
+    return runGate([command, "--file", path], "");
   } finally {
-    if (directory) rmSync(directory, { force: true, recursive: true });
+    rmSync(directory, { force: true, recursive: true });
   }
 }
 
 export function runNitroGate(command: string, content = "") {
+  return runGate([command], content);
+}
+
+function runGate(args: string[], content: string) {
   let stdout = "";
   let stderr = "";
-  const status = main([command], {
+  const status = main(args, {
     out: (text) => {
       stdout += text;
     },

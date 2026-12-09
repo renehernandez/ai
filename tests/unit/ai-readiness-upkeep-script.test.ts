@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { main } from "../../skills/ai-readiness-upkeep/scripts/ai-readiness-upkeep.ts";
+import { cliOutput } from "../fixtures/cli.ts";
 
 function withTempFile(content: string, callback: (path: string) => void): void {
   const directory = mkdtempSync(join(tmpdir(), "ai-readiness-upkeep-"));
@@ -21,29 +22,11 @@ function validateReport(content: string): {
   stderr: string;
   stdout: string;
 } {
-  let result: ReturnType<typeof spawnSync> | undefined;
+  const io = cliOutput();
   withTempFile(content, (path) => {
-    result = spawnSync(
-      process.execPath,
-      [
-        "skills/ai-readiness-upkeep/scripts/ai-readiness-upkeep.ts",
-        "validate-report",
-        "--file",
-        path,
-      ],
-      {
-        cwd: process.cwd(),
-        encoding: "utf8",
-      },
-    );
+    io.result.status = main(["validate-report", "--file", path], io);
   });
-
-  assert.ok(result);
-  return {
-    status: result.status,
-    stderr: result.stderr,
-    stdout: result.stdout,
-  };
+  return io.result;
 }
 
 const checked = `  checked:

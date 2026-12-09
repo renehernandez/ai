@@ -345,33 +345,33 @@ function installProviderShims(bin: string, log: string): void {
   }
 }
 
+export function runtimeAssemblyArgs(
+  sandbox: EvalSandbox,
+  profile: EvalProfile,
+): string[] {
+  return [
+    "--config",
+    sandbox.configPath,
+    "--runtime-root",
+    sandbox.runtimeRoot,
+    "sync",
+    "--profile",
+    profile,
+    "--json",
+  ];
+}
+
 export async function assembleRuntime(
   sandbox: EvalSandbox,
   profile: EvalProfile,
   signal?: AbortSignal,
-  assemblySourceRoot = sourceRoot,
 ): Promise<void> {
-  await run(
-    "vp",
-    [
-      "run",
-      "ax",
-      "--config",
-      sandbox.configPath,
-      "--runtime-root",
-      sandbox.runtimeRoot,
-      "sync",
-      "--profile",
-      profile,
-      "--json",
-    ],
-    {
-      cwd: sourceRoot,
-      env: { ...sandboxEnv(sandbox), AX_SOURCE_ROOT: assemblySourceRoot },
-      signal,
-      label: "AX runtime assembly",
-    },
-  );
+  await run("vp", ["run", "ax", ...runtimeAssemblyArgs(sandbox, profile)], {
+    cwd: sourceRoot,
+    env: sandboxEnv(sandbox),
+    signal,
+    label: "AX runtime assembly",
+  });
 }
 
 async function runAgent(
