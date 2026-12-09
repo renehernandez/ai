@@ -18,6 +18,7 @@ const usage = `node delivery.ts start <implementer|reviewer> '<brief>' [--route 
 node delivery.ts follow-up <terminal> '<brief>'
 node delivery.ts follow-up <terminal> --assignment <id>  # observe without sending
 # start, follow-up and wait observe in 15-second slices; on working or waiting, observe again
+# on quiet with no reply, check the same assignment once more; if still quiet, report unconfirmed delivery and stop
 node delivery.ts wait <artifact-url> <head> <required|not-required|none> --policy '<evidence>' --deadline <ISO timestamp> [--resume-at <ISO timestamp>] [--reviewer nitro|genie --bot <login>] [--draft] [--target <merged-branch>]
 node delivery.ts cleanup <worktree> <branch> <head> <space> --tab <id> [--tab <id> ...] --authorized '<user authorization>'  # user shell outside target space/worktree
 node delivery.ts problem '<short non-sensitive description>'`;

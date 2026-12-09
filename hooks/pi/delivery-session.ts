@@ -360,7 +360,7 @@ async function awaitTerminal(context: Context, bound: Terminal, id?: string) {
           terminal: row.address,
           assignment: id,
           working: false,
-          next: `Terminal is quiet with no final reply. Do not resend. To check again: follow-up ${row.address} --assignment ${id}`,
+          next: `Terminal is quiet with no final reply. Do not resend. If you already checked once after a quiet result, report that delivery could not be confirmed and stop. Otherwise, check once more: follow-up ${row.address} --assignment ${id}`,
         };
       break;
     }

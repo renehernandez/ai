@@ -385,6 +385,12 @@ test("a refused send says not delivered; a quiet terminal with no reply does not
   assert.equal(observed.working, false);
   assert.equal("reply" in observed, false);
   assert.match(observed.next ?? "", /no final reply\. Do not resend/u);
+  const repeated = await followUp(context, "tchild", { assignment: unsent });
+  assert.equal(repeated.working, false);
+  assert.match(
+    repeated.next ?? "",
+    /already checked once after a quiet result, report that delivery could not be confirmed and stop/u,
+  );
   assert.equal(context.sends(), 2);
 });
 
