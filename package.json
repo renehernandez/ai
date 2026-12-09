@@ -8,7 +8,6 @@
   "scripts": {
     "ax": "tsx scripts/ax.ts",
     "charter:validate": "tsx scripts/charter-validate.ts",
-    "charter:validate-range": "tsx scripts/charter-range-validate.ts",
     "eval:skills-rules": "vitest --config vitest.evals.config.ts run",
     "lint-format": "vp check",
     "lint-format:write": "vp check --fix",

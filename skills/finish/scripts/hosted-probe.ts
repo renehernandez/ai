@@ -13,7 +13,7 @@ export type ProbeOptions = {
   reviewer?: "genie" | "nitro";
   botLogin?: string;
   policyEvidence: string;
-  classification?: "standard" | "removal-only";
+  draft?: boolean;
 };
 export type Command = (
   program: string,
@@ -218,7 +218,11 @@ export function probeHosted(
       throw new Error("Invalid artifact URL");
     if (options.ciPolicy === "none" && options.reviewer !== "nitro")
       throw new Error("CI policy `none` requires Nitro on Fullscript GitLab");
-    if (options.reviewer === "nitro") gitlab(options, url, run, result);
+    if (
+      options.reviewer === "nitro" ||
+      (!options.reviewer && url.pathname.includes("/-/merge_requests/"))
+    )
+      gitlab(options, url, run, result);
     else if (url.hostname === "github.com") github(options, url, run, result);
     else throw new Error("Unknown provider or reviewer policy");
   } catch (error) {
@@ -237,7 +241,11 @@ export function probeHosted(
   return result;
 }
 
-function gitlabEndpoint(options: ProbeOptions, url: URL) {
+function gitlabEndpoint(
+  options: ProbeOptions,
+  url: URL,
+  nitro = options.reviewer === "nitro",
+) {
   const match = url.pathname.match(/^\/(.+)\/-\/merge_requests\/(\d+)\/?$/);
   if (
     !match ||
@@ -246,14 +254,17 @@ function gitlabEndpoint(options: ProbeOptions, url: URL) {
     url.password ||
     url.search ||
     url.hash ||
-    url.hostname !== "git.fullscript.io" ||
-    options.reviewer !== "nitro" ||
-    options.botLogin !== "nitro" ||
     !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(options.head) ||
-    !["required", "none"].includes(options.ciPolicy)
+    (nitro &&
+      (url.hostname !== "git.fullscript.io" ||
+        options.reviewer !== "nitro" ||
+        options.botLogin !== "nitro" ||
+        !["required", "none"].includes(options.ciPolicy)))
   )
     throw new Error(
-      "Nitro requires explicit Fullscript GitLab policy and exact nitro identity",
+      nitro
+        ? "Nitro requires explicit Fullscript GitLab policy and exact nitro identity"
+        : "Invalid GitLab artifact or head",
     );
   const project = encodeURIComponent(match[1]);
   return {
@@ -337,7 +348,7 @@ export async function requestNitro(
 ) {
   try {
     const url = new URL(options.artifactUrl);
-    const { endpoint } = gitlabEndpoint(options, url);
+    const { endpoint } = gitlabEndpoint(options, url, true);
     const args = ["api", "--hostname", url.hostname, "--include"];
     const { head } = options;
     const policyScript = fileURLToPath(
@@ -354,22 +365,17 @@ export async function requestNitro(
       // The target tip can advance without changing the published source head.
       if (version?.head_commit_sha === head && now() < deadline) {
         const mr = object(includedJson(run("glab", [...args, endpoint])));
-        if (mr.sha !== head || mr.draft !== false || mr.state !== "opened")
+        if (
+          mr.sha !== head ||
+          mr.draft !== (options.draft === true) ||
+          mr.state !== "opened"
+        )
           throw new Error(
-            "Published head is no longer the exact Ready MR head",
+            "Published head or draft state differs from the requested open MR",
           );
-        const files =
-          mr.changes_count === "1000+"
-            ? 1001
-            : /^\d+$/u.test(String(mr.changes_count))
-              ? Number(mr.changes_count)
-              : NaN;
         const body = run(process.execPath, [
           ...process.execArgv,
           policyScript,
-          "final_implementation",
-          options.classification ?? "standard",
-          String(files),
         ]).trim();
         if (!body || body.includes("\n"))
           throw new Error("Nitro request policy returned no single note body");
@@ -394,6 +400,116 @@ export async function requestNitro(
   }
 }
 
+const gitlabApi = (run: Command, hostname: string, path: string) =>
+  object(JSON.parse(run("glab", ["api", "--hostname", hostname, path])));
+
+function gitlabPages(run: Command, hostname: string, path: string) {
+  const collectorPath = fileURLToPath(
+    new URL(
+      "../../nitro-review-feedback/scripts/gitlab-evidence-collect.ts",
+      import.meta.url,
+    ),
+  );
+  const collected: {
+    page: number;
+    next_page: string;
+    items: RecordValue[];
+  }[] = [];
+  for (let page = 1; page <= 1000; page++) {
+    const rawPage = run("glab", [
+      "api",
+      "--hostname",
+      hostname,
+      "--include",
+      `${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`,
+    ]);
+    const response = object(
+      JSON.parse(
+        run(
+          process.execPath,
+          [...process.execArgv, collectorPath, "--parse-page"],
+          rawPage,
+        ),
+      ),
+    );
+    if (
+      response.page !== page ||
+      typeof response.next_page !== "string" ||
+      !["", String(page + 1)].includes(response.next_page)
+    )
+      throw new Error("Incomplete GitLab pagination");
+    collected.push({
+      page,
+      next_page: response.next_page,
+      items: array(response.items),
+    });
+    if (!response.next_page) return collected;
+  }
+  throw new Error("GitLab pagination limit exceeded");
+}
+
+export function gitlabPipeline(
+  run: Command,
+  hostname: string,
+  project: string,
+  id: number,
+) {
+  const ci: RecordValue[] = [];
+  const seen = new Set<string>();
+  const pages = (path: string) =>
+    gitlabPages(run, hostname, path).flatMap((page) => page.items);
+  const visit = (projectId: string, pipelineId: number): void => {
+    if (
+      !Number.isSafeInteger(pipelineId) ||
+      pipelineId < 1 ||
+      !projectId ||
+      projectId === "undefined"
+    )
+      throw new Error("Incomplete pipeline graph identity");
+    const key = `${projectId}/${pipelineId}`;
+    if (seen.has(key)) return;
+    if (seen.size > 100) throw new Error("Pipeline graph limit exceeded");
+    seen.add(key);
+    const path = `projects/${projectId}/pipelines/${pipelineId}`;
+    ci.push({ kind: "pipeline", ...gitlabApi(run, hostname, path) });
+    ci.push(...pages(`${path}/jobs`).map((job) => ({ kind: "job", ...job })));
+    for (const bridge of pages(`${path}/bridges`)) {
+      ci.push({ kind: "bridge", ...bridge });
+      if (bridge.downstream_pipeline) {
+        const child = object(bridge.downstream_pipeline);
+        visit(String(child.project_id), Number(child.id));
+      }
+    }
+  };
+  visit(project, id);
+  return ci;
+}
+
+const activeCI = new Set([
+  "created",
+  "waiting_for_resource",
+  "preparing",
+  "pending",
+  "running",
+  "scheduled",
+]);
+const failedCI = new Set(["failed", "canceled"]);
+export function summarizeGitLabCI(ci: RecordValue[]) {
+  const required = ci.filter((entry) => entry.allow_failure !== true);
+  let pending = false;
+  const findings = required.filter((entry) => {
+    const status = String(entry.status);
+    if (activeCI.has(status)) pending = true;
+    else if (failedCI.has(status)) return true;
+    else if (status !== "success")
+      throw new Error(
+        "Manual, skipped, or unknown GitLab CI state needs policy disposition",
+      );
+    return false;
+  });
+  return { pending, findings };
+}
+
 function gitlab(
   options: ProbeOptions,
   url: URL,
@@ -402,57 +518,12 @@ function gitlab(
 ): void {
   const { endpoint, project } = gitlabEndpoint(options, url);
   const noCi = options.ciPolicy === "none";
-  const api = (path: string, first = false) => {
-    const output = run("glab", ["api", "--hostname", url.hostname, path]);
-    if (first) result.artifactRead = true;
-    return object(JSON.parse(output));
-  };
-  const collectorPath = fileURLToPath(
-    new URL(
-      "../../nitro-review-feedback/scripts/gitlab-evidence-collect.ts",
-      import.meta.url,
-    ),
-  );
-  const pages = (path: string) => {
-    const collected: {
-      page: number;
-      next_page: string;
-      items: RecordValue[];
-    }[] = [];
-    for (let page = 1; page <= 1000; page++) {
-      const rawPage = run("glab", [
-        "api",
-        "--hostname",
-        url.hostname,
-        "--include",
-        `${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`,
-      ]);
-      const response = object(
-        JSON.parse(
-          run(
-            process.execPath,
-            [...process.execArgv, collectorPath, "--parse-page"],
-            rawPage,
-          ),
-        ),
-      );
-      if (
-        response.page !== page ||
-        typeof response.next_page !== "string" ||
-        !["", String(page + 1)].includes(response.next_page)
-      )
-        throw new Error("Incomplete GitLab pagination");
-      collected.push({
-        page,
-        next_page: response.next_page,
-        items: array(response.items),
-      });
-      if (!response.next_page) return collected;
-    }
-    throw new Error("GitLab pagination limit exceeded");
-  };
+  const nitro = options.reviewer === "nitro";
+  const api = (path: string) => gitlabApi(run, url.hostname, path);
+  const pages = (path: string) => gitlabPages(run, url.hostname, path);
   const expectedPipeline = (read: RecordValue, previous?: RecordValue) => {
     const raw = read.head_pipeline;
+    if (options.ciPolicy === "not-required") return undefined;
     if (noCi) {
       if (raw !== null && raw !== undefined)
         throw new Error(
@@ -475,18 +546,15 @@ function gitlab(
           });
     return pipeline;
   };
-  const mr = api(endpoint, true);
+  const mr = api(endpoint);
+  result.artifactRead = true;
   result.lightweight = lightState(mr);
   assertArtifact(mr.sha, mr.draft, mr.state === "opened", options, result);
   const headPipeline = expectedPipeline(mr);
-  const notePages = pages(`${endpoint}/notes`);
-  const discussionPages = pages(`${endpoint}/discussions`);
-  const versionPages = pages(`${endpoint}/versions`);
+  const notePages = nitro ? pages(`${endpoint}/notes`) : [];
+  const discussionPages = nitro ? pages(`${endpoint}/discussions`) : [];
+  const versionPages = nitro ? pages(`${endpoint}/versions`) : [];
   const raw = {
-    context: {
-      artifact_lifecycle: "final_implementation",
-      artifact_classification: options.classification ?? "standard",
-    },
     mr,
     note_pages: notePages,
     discussion_pages: discussionPages,
@@ -498,49 +566,24 @@ function gitlab(
       import.meta.url,
     ),
   );
-  const receipt = object(
-    JSON.parse(
-      run(
-        process.execPath,
-        [...process.execArgv, gatePath, "validate-gitlab-evidence"],
-        JSON.stringify(raw),
-      ),
-    ),
-  );
-  const ci: RecordValue[] = [];
-  const seen = new Set<string>();
-  const pipeline = (projectId: string | number, id: number): void => {
-    if (
-      !Number.isSafeInteger(id) ||
-      id < 1 ||
-      !projectId ||
-      projectId === "undefined"
-    )
-      throw new Error("Incomplete pipeline graph identity");
-    const key = `${projectId}/${id}`;
-    if (seen.has(key)) return;
-    if (seen.size > 100) throw new Error("Pipeline graph limit exceeded");
-    seen.add(key);
-    const path = `projects/${projectId}/pipelines/${id}`;
-    const info = api(path);
-    ci.push({ kind: "pipeline", ...info });
-    ci.push(
-      ...pages(`${path}/jobs`)
-        .flatMap((page) => page.items)
-        .map((job) => ({ kind: "job", ...job })),
-    );
-    for (const bridge of pages(`${path}/bridges`).flatMap(
-      (page) => page.items,
-    )) {
-      ci.push({ kind: "bridge", ...bridge });
-      if (bridge.downstream_pipeline)
-        pipeline(
-          String(object(bridge.downstream_pipeline).project_id),
-          Number(object(bridge.downstream_pipeline).id),
-        );
-    }
-  };
-  if (headPipeline) pipeline(project, Number(headPipeline.id));
+  const receipt = nitro
+    ? object(
+        JSON.parse(
+          run(
+            process.execPath,
+            [...process.execArgv, gatePath, "validate-gitlab-evidence"],
+            JSON.stringify(raw),
+          ),
+        ),
+      )
+    : {
+        completion_received: true,
+        status_note_ids: [],
+        unresolved_nitro_discussions: [],
+      };
+  const ci = headPipeline
+    ? gitlabPipeline(run, url.hostname, project, Number(headPipeline.id))
+    : [];
   const final = api(endpoint);
   assertArtifact(
     final.sha,
@@ -553,14 +596,17 @@ function gitlab(
   const notes = notePages.flatMap((page) => page.items);
   const request = notes.find((note) => note.id === receipt.request_note_id);
   const requestAt = Date.parse(String(request?.created_at));
+  const statusIds = receipt.status_note_ids;
+  const unresolvedIds = receipt.unresolved_nitro_discussions;
+  if (!Array.isArray(statusIds) || !Array.isArray(unresolvedIds))
+    throw new Error("Incomplete Nitro feedback receipt");
+  const statusNotes = new Set(statusIds);
+  const unresolvedDiscussions = new Set(unresolvedIds);
   const currentReviewNote = (note: RecordValue) =>
     object(note.author).username === "nitro" &&
     Date.parse(String(note.created_at)) > requestAt &&
+    !statusNotes.has(note.id) &&
     (!note.position || object(note.position).head_sha === options.head);
-  const unresolvedIds = receipt.unresolved_nitro_discussions;
-  if (!Array.isArray(unresolvedIds))
-    throw new Error("Incomplete Nitro discussion receipt");
-  const unresolvedDiscussions = new Set(unresolvedIds);
   result.findings = notes.filter(currentReviewNote).map((note) => ({
     kind: "review-feedback",
     ...note,
@@ -582,47 +628,10 @@ function gitlab(
         semanticTriageRequired: true,
       })),
   );
-  result.findings.push(
-    ...ci.filter(
-      (entry) =>
-        entry.allow_failure !== true &&
-        ["failed", "canceled"].includes(String(entry.status)),
-    ),
-  );
-  const required = ci.filter((entry) => entry.allow_failure !== true);
-  if (
-    required.some(
-      (entry) =>
-        ![
-          "success",
-          "failed",
-          "canceled",
-          "created",
-          "waiting_for_resource",
-          "preparing",
-          "pending",
-          "running",
-          "scheduled",
-        ].includes(String(entry.status)),
-    )
-  )
-    throw new Error(
-      "Manual, skipped, or unknown GitLab CI state needs policy disposition",
-    );
+  const { pending, findings } = summarizeGitLabCI(ci);
+  result.findings.push(...findings);
   result.status =
-    !receipt.completion_received ||
-    required.some((entry) =>
-      [
-        "created",
-        "waiting_for_resource",
-        "preparing",
-        "pending",
-        "running",
-        "scheduled",
-      ].includes(String(entry.status)),
-    )
-      ? "waiting"
-      : "completed";
+    !receipt.completion_received || pending ? "waiting" : "completed";
   result.evidence = JSON.stringify({
     raw,
     receipt,
@@ -639,11 +648,11 @@ async function main(): Promise<void> {
       head: { type: "string" },
       reviewer: { type: "string" },
       "bot-login": { type: "string" },
-      classification: { type: "string" },
       "ci-policy": { type: "string" },
       "policy-evidence": { type: "string" },
       lightweight: { type: "boolean" },
       "request-nitro": { type: "boolean" },
+      draft: { type: "boolean" },
     },
     strict: true,
   });
@@ -653,12 +662,10 @@ async function main(): Promise<void> {
     !["required", "not-required", "none"].includes(values["ci-policy"] ?? "") ||
     !["none", "genie", "nitro"].includes(values.reviewer ?? "") ||
     !values["policy-evidence"] ||
-    (values.reviewer !== "none" && !values["bot-login"]) ||
-    (values.classification &&
-      !["standard", "removal-only"].includes(values.classification))
+    (values.reviewer !== "none" && !values["bot-login"])
   )
     throw new Error(
-      "Required: --artifact-url URL --head SHA --ci-policy required|not-required|none --reviewer none|genie|nitro --policy-evidence SOURCE [--bot-login POLICY_LOGIN] [--classification standard|removal-only] [--request-nitro]",
+      "Required: --artifact-url URL --head SHA --ci-policy required|not-required|none --reviewer none|genie|nitro --policy-evidence SOURCE [--bot-login POLICY_LOGIN] [--request-nitro]",
     );
   if (values.lightweight && values["request-nitro"])
     throw new Error("Choose only one probe mode");
@@ -671,7 +678,7 @@ async function main(): Promise<void> {
       : { reviewer: values.reviewer as ProbeOptions["reviewer"] }),
     ...(values["bot-login"] ? { botLogin: values["bot-login"] } : {}),
     policyEvidence: values["policy-evidence"],
-    classification: values.classification as ProbeOptions["classification"],
+    draft: values.draft,
   };
   const result = values.lightweight
     ? probeLightweight(options)

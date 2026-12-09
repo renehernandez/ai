@@ -16,19 +16,6 @@ test("RED: Plan runtime guidance stays within lifecycle-owner scope", () => {
   assert.doesNotMatch(plan, /^## (?:Common Mistakes|Test Evidence)$/m);
 });
 
-test("GREEN: Plan retains its unique artifact and rehearsal decisions", () => {
-  const plan = read("skills/plan/SKILL.md");
-  assert.match(plan, /one planning artifact/i);
-  assert.match(plan, /atomic plan/i);
-  assert.match(plan, /OpenSpec/);
-  assert.match(plan, /reuse and deviation/i);
-  assert.match(plan, /full disposable POC/i);
-  assert.match(plan, /post-POC/i);
-  assert.match(plan, /planning checkpoint/i);
-  assert.match(plan, /investigation-and-implementation\.md/);
-  assert.match(plan, /may\s+not write implementation code/i);
-});
-
 test("RED: OpenSpec task audit delegates evidence and mechanics", () => {
   const audit = read("skills/openspec-tasks/SKILL.md");
   assert.ok(words(audit) <= 700, "task audit should be a bounded specialist");

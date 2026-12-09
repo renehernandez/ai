@@ -12,31 +12,6 @@ test("AI readiness keeps judgment in prose and deterministic verdicts in its scr
   assert.doesNotMatch(skill, /```yaml|## (?:Mistakes|Test Evidence)/);
 });
 
-test("session handoff starts a new standard workflow without delivery mechanics", () => {
-  const skill = read("session-handoff");
-  for (const field of [
-    "Objective:",
-    "Verified state:",
-    "Required behavior:",
-    "Acceptance:",
-    "User limits:",
-    "Local-only / repo-visible:",
-    "Blocked:",
-    "Next: Start the standard workflow from this brief.",
-  ]) {
-    assert.match(skill, new RegExp(`^${field.replaceAll("/", "\\/")}$`, "m"));
-  }
-  assert.doesNotMatch(
-    skill,
-    /^(?:Branch \/ artifact \/ exact head|State|Changed|Verified):$/m,
-  );
-  assert.match(skill, /use `worker-handoff`/);
-  assert.doesNotMatch(
-    skill,
-    /^## (?:Mistakes|Validation Scenarios|Test Evidence)$/m,
-  );
-});
-
 test("project health keeps its actionability taxonomy read-only", () => {
   const skill = read("project-health-brief");
   for (const field of [

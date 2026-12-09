@@ -8,9 +8,11 @@ export const SHELLS = new Set(["bash", "dash", "sh", "zsh"]);
 const WRAPPERS = new Set([
   "command",
   "env",
+  "eval",
   "nice",
   "nohup",
   "setsid",
+  "stdbuf",
   "sudo",
   "timeout",
 ]);
@@ -32,22 +34,35 @@ export function isShellCommandFlag(value: string): boolean {
   return /^-[A-Za-z]*c[A-Za-z]*$/u.test(value);
 }
 
+const runnerValueOptions = new Set([
+  "--import",
+  "--require",
+  "-r",
+  "--loader",
+  "--experimental-loader",
+  "--conditions",
+  "-C",
+]);
+const inlineCodeOptions = new Set(["-e", "--eval", "-p", "--print"]);
+
+// The script word's index after a Node or tsx runner's options; undefined for inline code or no script.
+export function runnerScriptIndex(words: ShellWord[]): number | undefined {
+  let index = 1;
+  while (index < words.length) {
+    const word = words[index];
+    if (word.dynamic || !word.value.startsWith("-")) return index;
+    if (inlineCodeOptions.has(word.value)) return undefined;
+    index +=
+      !word.value.includes("=") && runnerValueOptions.has(word.value) ? 2 : 1;
+  }
+  return undefined;
+}
+
 export function tokenize(command: string): ShellWord[][] {
-  return scan(command).commands;
-}
-
-// True when the command has more than one shell segment: a control operator,
-// background `&`, subshell, command substitution, or a newline between commands.
-export function isCompoundCommand(command: string): boolean {
-  return scan(command.trim()).compound;
-}
-
-function scan(command: string): { commands: ShellWord[][]; compound: boolean } {
   const commands: ShellWord[][] = [];
   let words: ShellWord[] = [];
   let value = "";
   let dynamic = false;
-  let compound = false;
   let quote: "single" | "double" | undefined;
 
   const pushWord = (): void => {
@@ -86,13 +101,9 @@ function scan(command: string): { commands: ShellWord[][]; compound: boolean } {
       continue;
     }
     if (character === "$" || character === "`") dynamic = true;
-    if (character === "`" || (character === "$" && command[index + 1] === "("))
-      compound = true;
     if (!quote && /\s/u.test(character)) {
-      if (character === "\n") {
-        compound = true;
-        pushCommand();
-      } else pushWord();
+      if (character === "\n") pushCommand();
+      else pushWord();
       continue;
     }
     if (!quote && "<>".includes(character)) {
@@ -106,8 +117,6 @@ function scan(command: string): { commands: ShellWord[][]; compound: boolean } {
       continue;
     }
     if (!quote && ";|&()".includes(character)) {
-      // `&>` is a redirection; tokenize still splits there, but it is not a second command.
-      if (character !== "&" || command[index + 1] !== ">") compound = true;
       pushCommand();
       continue;
     }
@@ -115,7 +124,7 @@ function scan(command: string): { commands: ShellWord[][]; compound: boolean } {
   }
   if (quote) dynamic = true;
   pushCommand();
-  return { commands, compound };
+  return commands;
 }
 
 export function basename(command: string): string {
@@ -123,6 +132,7 @@ export function basename(command: string): string {
 }
 
 // `env -S` runs its split string followed by its trailing words: splitCommand and splitArgs.
+// `eval` joins its words and parses them again, so it returns a splitCommand too.
 export function unwrap(words: ShellWord[]): {
   words: ShellWord[];
   ambiguous: boolean;
@@ -151,6 +161,18 @@ export function unwrap(words: ShellWord[]): {
   while (remaining.length > 0 && WRAPPERS.has(basename(remaining[0].value))) {
     const wrapper = basename(remaining[0].value);
     let index = 1;
+    if (wrapper === "eval") {
+      const rest = remaining.slice(1);
+      return {
+        words: [],
+        ambiguous,
+        splitCommand: {
+          value: rest.map(({ value }) => value).join(" "),
+          dynamic: rest.some(({ dynamic }) => dynamic),
+        },
+        splitArgs: [],
+      };
+    }
     if (wrapper === "command") {
       while (remaining[index]?.value.startsWith("-")) index += 1;
     } else if (wrapper === "env") {
@@ -271,6 +293,13 @@ export function unwrap(words: ShellWord[]): {
         if (word.value === "-n" || word.value === "--adjustment") index += 2;
         else if (/^(?:-\d+|-n[+-]?\d+|--adjustment=)/u.test(word.value))
           index += 1;
+        else break;
+      }
+    } else if (wrapper === "stdbuf") {
+      while (index < remaining.length) {
+        const { value } = remaining[index];
+        if (/^(?:-[ioe]|--(?:input|output|error))$/u.test(value)) index += 2;
+        else if (value.startsWith("-")) index += 1;
         else break;
       }
     } else if (wrapper === "nohup" || wrapper === "setsid") {

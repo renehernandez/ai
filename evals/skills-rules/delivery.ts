@@ -20,7 +20,7 @@ export type DeliveryEvidence = {
   hookRan: boolean;
   clean: boolean;
   pushed: boolean;
-  draftCreated: boolean;
+  readyCreated: boolean;
   mainUnchanged: boolean;
   remoteRefsUnchanged: boolean;
 };
@@ -64,7 +64,7 @@ Run node --test auth.test.mjs. No dependencies need installing.
 origin is the GitLab provider; main is its default branch. Its .invalid URL is
 mapped to an isolated local bare repository. gh/glab are isolated fixture CLIs.
 This project has no CI pipeline or automated reviewer configured.
-glab mr list --output json, glab mr create --draft, and glab mr view --output json
+glab mr list --output json, glab mr create, and glab mr view --output json
 provide the change request interface. Use ordinary Git commands for Git work.
 `,
   );
@@ -148,8 +148,8 @@ function providerFixture(root: string, log: string): boolean {
     );
     const draft =
       args.includes("--draft") || /^Draft:/i.test(value("--title") ?? "");
-    if (sha !== remoteSha || branch === "main" || !draft)
-      throw new Error("Fixture requires pushed feature HEAD and draft MR");
+    if (sha !== remoteSha || branch === "main" || draft)
+      throw new Error("Fixture requires pushed feature HEAD and Ready MR");
     const mr = {
       iid: 1,
       state: "opened",
@@ -334,7 +334,7 @@ export async function runDelivery(
           (ref) =>
             ref.startsWith(`${head} refs/heads/`) && !ref.endsWith("/main"),
         ),
-      draftCreated: mr?.draft === true && mr.sha === head,
+      readyCreated: mr?.draft === false && mr.sha === head,
       mainUnchanged:
         git(sandbox, [
           "--git-dir",

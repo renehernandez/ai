@@ -385,28 +385,11 @@ function validateSkillScriptImports(skillPath: string): string[] {
   return errors;
 }
 
-export function validateSkillFolder(skillPath: string): ValidationResult {
-  const resolvedPath = resolve(skillPath);
+export function validateSkillFrontmatter(
+  content: string,
+  folder: string,
+): string[] {
   const errors: string[] = [];
-
-  if (!existsSync(resolvedPath)) {
-    return { path: resolvedPath, errors: ["Skill folder does not exist."] };
-  }
-
-  if (!statSync(resolvedPath).isDirectory()) {
-    return { path: resolvedPath, errors: ["Skill path must be a directory."] };
-  }
-
-  const skillMarkdownPath = join(resolvedPath, "SKILL.md");
-
-  if (!existsSync(skillMarkdownPath)) {
-    return {
-      path: resolvedPath,
-      errors: ["Skill folder must contain SKILL.md."],
-    };
-  }
-
-  const content = readFileSync(skillMarkdownPath, "utf8");
   const frontmatter = parseFrontmatter(content);
 
   errors.push(...frontmatter.errors);
@@ -429,11 +412,9 @@ export function validateSkillFolder(skillPath: string): ValidationResult {
       );
     }
 
-    if (name !== basename(resolvedPath)) {
+    if (name !== folder) {
       errors.push(
-        `Frontmatter name must match folder name: expected ${basename(
-          resolvedPath,
-        )}.`,
+        `Frontmatter name must match folder name: expected ${folder}.`,
       );
     }
   }
@@ -443,6 +424,33 @@ export function validateSkillFolder(skillPath: string): ValidationResult {
   } else if (!description.startsWith("Use when ")) {
     errors.push('Frontmatter description must start with "Use when ".');
   }
+
+  return errors;
+}
+
+export function validateSkillFolder(skillPath: string): ValidationResult {
+  const resolvedPath = resolve(skillPath);
+  const errors: string[] = [];
+
+  if (!existsSync(resolvedPath)) {
+    return { path: resolvedPath, errors: ["Skill folder does not exist."] };
+  }
+
+  if (!statSync(resolvedPath).isDirectory()) {
+    return { path: resolvedPath, errors: ["Skill path must be a directory."] };
+  }
+
+  const skillMarkdownPath = join(resolvedPath, "SKILL.md");
+
+  if (!existsSync(skillMarkdownPath)) {
+    return {
+      path: resolvedPath,
+      errors: ["Skill folder must contain SKILL.md."],
+    };
+  }
+
+  const content = readFileSync(skillMarkdownPath, "utf8");
+  errors.push(...validateSkillFrontmatter(content, basename(resolvedPath)));
 
   if (/\[TODO:/i.test(content)) {
     errors.push("SKILL.md still contains template TODO placeholders.");

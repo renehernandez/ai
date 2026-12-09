@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import {
   mkdirSync,
   mkdtempSync,
   rmSync,
-  statSync,
+  realpathSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,7 +22,6 @@ import {
   registerOrchestrate,
   registerSide,
   sideSlug,
-  type SidePi,
 } from "../../hooks/pi/side.ts";
 import { resolvePiRoutes } from "../../scripts/ax/pi-routes.ts";
 
@@ -71,164 +69,60 @@ function tabNewArguments(calls: Call[]) {
   };
 }
 
-test("/orchestrate is planner-only and opens exactly one tab with the plan and verbatim orders", async () => {
-  const hooks = hooksDirectory();
-  const terminal = process.env.HC_TERMINAL_ID;
-  process.env.HC_TERMINAL_ID = "t8";
-  try {
-    const { calls, exec } = runner(space);
-    const commands = new Map<
-      string,
-      Parameters<SidePi["registerCommand"]>[1]
-    >();
-    const pi: SidePi & OrchestratePi = {
-      exec,
-      registerTool: () => {},
-      registerCommand: (name, cmd) => {
-        commands.set(name, cmd);
-      },
-    };
-    registerOrchestrate(pi, "orchestrator", hooks);
-    assert.equal(commands.size, 0);
-    registerOrchestrate(pi, "planner", hooks);
-    const command = commands.get("orchestrate");
-    assert.ok(command);
-    const ctx = { cwd: "/work/tree", ui: { notify: () => {} } };
-    await command.handler("../outside.md", ctx);
-    assert.equal(calls.length, 0);
-    await command.handler(
-      ".agents/plans/ship.md one MR; no merge\nKeep the notes.",
-      ctx,
-    );
-    assert.equal(
-      calls.filter(({ command }) => command === "herdr-app").length,
-      1,
-    );
-    const tab = tabNewArguments(calls);
-    assert.equal(tab.name, "orchestrator: ship");
-    assert.equal(tab.space, "sp1");
-    assert.equal(tab.folder, ctx.cwd);
-    const launch = launchArguments(
-      tab.argv.slice(2),
-      readRoutes(join(hooks, "routes.json")),
-      false,
-    );
-    assert.equal(launch.contract.role, "orchestrator");
-    assert.equal(
-      launch.question,
-      "Plan: .agents/plans/ship.md\nStanding orders: one MR; no merge\nKeep the notes.",
-    );
-  } finally {
-    if (terminal === undefined) delete process.env.HC_TERMINAL_ID;
-    else process.env.HC_TERMINAL_ID = terminal;
-    rmSync(hooks, { recursive: true, force: true });
-  }
-});
-
-test("planner tool carries verbatim authorization and a digest of the written plan", async (t) => {
-  const hooks = hooksDirectory();
+test("planner starts the named Standard plan or a Fast worker beside it", async (t) => {
+  const hooks = realpathSync(hooksDirectory());
   t.after(() => rmSync(hooks, { recursive: true, force: true }));
-  const terminal = process.env.HC_TERMINAL_ID;
-  process.env.HC_TERMINAL_ID = "t8";
-  t.after(() => {
-    if (terminal === undefined) delete process.env.HC_TERMINAL_ID;
-    else process.env.HC_TERMINAL_ID = terminal;
-  });
   const planPath = ".agents/plans/ship.md";
   mkdirSync(join(hooks, ".agents/plans"), { recursive: true });
-  const plan = "Accepted plan\n";
-  writeFileSync(join(hooks, planPath), plan);
-  const acceptance = "Ship the written plan.";
-  const authorizationSource = "Publish the MR, but do not merge it.";
-  const standingOrders = [
-    { id: "no-merge", constraint: "No merge", authorizationSource },
-  ];
-  const writtenAt = Math.floor(statSync(join(hooks, planPath)).mtimeMs);
+  writeFileSync(join(hooks, planPath), "Accepted plan\n");
+  t.mock.method(process, "cwd", () => hooks);
+  const savedTerminal = process.env.HC_TERMINAL_ID;
+  const savedState = process.env.XDG_STATE_HOME;
+  process.env.HC_TERMINAL_ID = "t8";
+  process.env.XDG_STATE_HOME = hooks;
+  t.after(() => {
+    if (savedTerminal === undefined) delete process.env.HC_TERMINAL_ID;
+    else process.env.HC_TERMINAL_ID = savedTerminal;
+    if (savedState === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = savedState;
+  });
   const { calls, exec } = runner(space);
   const tools: Parameters<OrchestratePi["registerTool"]>[0][] = [];
-  registerOrchestrate(
-    {
-      exec,
-      registerTool: (tool) => tools.push(tool),
-      registerCommand: () => {},
-    },
-    "planner",
-    hooks,
-  );
-  assert.equal(tools.length, 1);
-  const ctx = {
-    cwd: hooks,
-    sessionManager: {
-      getBranch: () =>
-        [
-          { content: "  ok  ", timestamp: writtenAt + 1000 },
-          {
-            content: "Proceed with the old plan.",
-            timestamp: writtenAt - 1000,
-          },
-          {
-            content: `  ${authorizationSource}\n`,
-            timestamp: writtenAt + 1000,
-          },
-          {
-            content: [
-              { type: "text", text: "  Ship the " },
-              { type: "text", text: "written plan.\n" },
-            ],
-            timestamp: writtenAt + 1000,
-          },
-        ].map((message) => ({
-          type: "message",
-          message: { role: "user", ...message },
-        })),
-    },
+  const pi = {
+    exec: (command: string, args: string[]) =>
+      command === "hc" && args[0] === "ls"
+        ? Promise.resolve({ code: 0, stdout: '{"terminals":[]}', stderr: "" })
+        : exec(command, args),
+    registerTool: (tool: (typeof tools)[number]) => tools.push(tool),
+    registerCommand: () => {},
   };
-  for (const [scenario, statement] of [
-    ["made up", "Not in the transcript"],
-    ["short", "ok"],
-    ["substring", "the MR, but do not merge it"],
-    ["one text block", "written plan."],
-    ["stale", "Proceed with the old plan."],
-  ]) {
-    await t.test(
-      `rejects ${scenario} authorization for acceptance and orders`,
-      async () => {
-        for (const input of [
-          { planPath, acceptance: statement },
-          {
-            planPath,
-            acceptance: authorizationSource,
-            standingOrders: [
-              { ...standingOrders[0], authorizationSource: statement },
-            ],
-          },
-        ])
-          await assert.rejects(
-            tools[0].execute("id", input, undefined, undefined, ctx),
-            /user message/,
-          );
-      },
-    );
-  }
-  assert.equal(calls.length, 0);
-  await tools[0].execute(
-    "id",
-    { planPath, acceptance, standingOrders },
-    undefined,
-    undefined,
-    ctx,
+  registerOrchestrate(pi, "orchestrator", hooks);
+  assert.equal(tools.length, 0);
+  registerOrchestrate(pi, "planner", hooks);
+  assert.equal(tools.length, 1);
+  const invoke = (input: Parameters<(typeof tools)[0]["execute"]>[1]) =>
+    tools[0].execute("id", input, undefined, undefined, { cwd: hooks });
+  await assert.rejects(invoke({ planPath, brief: "ambiguous" }), /not both/);
+  await assert.rejects(
+    invoke({ planPath: "../unrelated.md" }),
+    /under .agents/,
   );
-  const tab = tabNewArguments(calls);
-  assert.equal(tab.name, "orchestrator: ship");
-  const question = decodeSideQuestion(tab.argv[7]);
-  assert.deepEqual(JSON.parse(question.slice(question.indexOf("\n") + 1)), {
-    planPath,
-    carriedAcceptance: {
-      statement: acceptance,
-      planSha: createHash("sha256").update(plan).digest("hex"),
-    },
-    standingOrders,
-  });
+  await invoke({ planPath, notes: "No merge" });
+  const standard = tabNewArguments(calls);
+  assert.equal(standard.name, "orchestrator: ship");
+  assert.equal(standard.folder, hooks);
+  assert.equal(
+    decodeSideQuestion(standard.argv[7]),
+    `Accepted Standard plan: ${planPath}\nUser constraints and authority: No merge`,
+  );
+  calls.length = 0;
+  await invoke({ brief: "Fix typo and verify help" });
+  const fast = tabNewArguments(calls);
+  assert.equal(fast.argv[2], "worker");
+  assert.equal(
+    decodeSideQuestion(fast.argv[7]),
+    "Accepted Fast brief: Fix typo and verify help",
+  );
 });
 
 test("side slugs lowercase the first words, cut to 24 characters, and trim dashes", () => {

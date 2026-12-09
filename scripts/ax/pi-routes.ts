@@ -28,6 +28,7 @@ export function resolvePiRoutes(
           role,
           {
             label,
+            ...(role === "reviewer" ? { aliases: routes } : {}),
             routes: routes.map((assignment) =>
               resolveAssignment(profile, role, models, assignment),
             ),

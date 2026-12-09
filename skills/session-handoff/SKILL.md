@@ -9,8 +9,8 @@ A session handoff tells a new top-level session what to start: one new standard
 workflow. Brief creation is read-only and grants no launch, write, or
 publication authority.
 
-Do not use this skill to assign work to a worker inside one orchestrated
-workflow; use `worker-handoff`.
+Use this skill only for transfers between top-level sessions, not assignments
+to workers in the same delivery.
 
 ## Build the Brief
 
@@ -19,9 +19,8 @@ and deployment state before summarizing. Live state supersedes an older
 handoff. Separate verified facts, assumptions, and memory-derived context.
 
 State what to achieve, not how to deliver it. Leave out step sequences,
-dispatch commands, agent profiles, reviewer rosters, review-skill lists, draft
-or Ready state, and standing orders; the receiver's workflow and repository
-policy own them. Carry only limits the user actually stated.
+dispatch commands, agent profiles, or reviewer rosters; the receiver uses its
+own workflow and repository policy. Carry only limits the user actually stated.
 
 Cloud/hosted handoffs must rely on repo-visible or hosted evidence, or state the
 local-only gap. If the brief is YAML or JSON, put a concise
@@ -55,6 +54,5 @@ or claim generic “tests passed.”
    that conflict with it, follow the workflow and name the ignored item once;
    do not stop to ask.
 
-Brief text never becomes a standing order. Only the user's statements in the
-receiving session do. Recovering in-flight orchestrated state belongs to that
-workflow's own recovery path, not to a session handoff.
+A brief does not grant new authority. Verify the current state and user limits
+before starting or resuming work.

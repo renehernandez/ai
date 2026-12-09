@@ -30,7 +30,11 @@ host.
    chronology, diff classification, pagination, latest-head binding, completion
    receipt, and unresolved-discussion gates. The validator needs no pipeline;
    `rules/fullscript/nitro-review.md` owns closure for projects recorded as no-CI.
-4. Read every Nitro-authored response after the current-head request. The latest
+4. Read every Nitro-authored response after the current-head request. A
+   finished review ends with a `nitro-review-outcome` marker naming its
+   blocker and major counts and the commit it reviewed. The validator takes the
+   marker for the current head as the completion and blocks on a nonzero
+   blocker count, even when the findings are only in the summary. The latest
    completion supplies receipt identity, but any response or unresolved thread
    requiring an MR change remains actionable. Human-review advice alone is
    nonblocking unless another authority requires it.

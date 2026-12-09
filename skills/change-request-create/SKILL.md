@@ -5,52 +5,32 @@ description: Use when creating or updating any GitHub pull request or GitLab mer
 
 # Change Request Create
 
-## Authority
+## Select one destination
 
-This bounded Finish specialist is the only selectable PR/MR creation,
-description, and update owner. It does not grant provider, merge, deployment,
-cleanup, ready-state, or disposal authority. Finish supplies the exact
-hook-clean source head, authorized mutation scope, and delivery profile; this skill owns the
-reviewer-facing title/body and delegates only provider mechanics.
+This skill owns provider choice, open-artifact reuse, titles and descriptions.
+It uses existing publication authority; it does not grant merge or other
+terminal authority. Resolve the route in order: explicit user instruction
+(including a named artifact), project policy if present, selected runtime
+profile, then Git remote evidence. Confirm that an existing artifact matches
+this route; do not silently switch. Missing project instructions are normal.
+Unknown or inaccessible CI/reviewer configuration is not verified absence.
 
-Use it for every request to create, open, prepare, or update a PR, MR, change
-request, or draft review. Explicit GitHub, GitLab, `gh`, or `glab` wording
-selects an internal adapter but never bypasses this owner.
+From the repository, run this skill’s `scripts/push-destination.ts <remote>`
+with Node (use the script’s absolute path). If several push URLs exist, pass
+the single policy-selected exact URL as the second argument. If none is selected,
+stop before pushing. Push to that URL only, never to a multi-URL remote name.
+Read hosted state before pushing, reuse the matching open artifact, and do not
+reuse a branch whose only artifact is closed or merged without direction.
 
-## Route
+## Publish
 
-Select exactly one provider in this order:
+Require an exact, clean branch head that passed native hooks. Standard and Fast
+publish Ready; create or change to Draft only on explicit request for that
+artifact. Observe the live head and state after mutation. Use only the selected
+provider mechanics:
 
-1. existing artifact URL in the accepted context;
-2. explicit user host choice;
-3. project or workflow-policy profile;
-4. target push remote for the branch;
-5. a blocking routing question.
-
-Do not infer the host from the first remote when multiple routes remain
-plausible. Reuse an open artifact for the source branch; never create a
-duplicate. Load only the selected adapter:
-
-- [GitHub provider mechanics](references/github-provider.md)
-- [GitLab provider mechanics](references/gitlab-provider.md)
-
-## Publication Gate
-
-Require a native hook-clean commit for the exact branch HEAD before creating or
-updating an artifact that publishes agent-authored work. Missing, stale, or
-different-head evidence blocks publication. Under Standard delivery, local
-Review and technical readiness follow draft publication and hosted review; they
-do not gate creation of the draft. Under explicit eligible Fast delivery,
-create or update the MR as Ready and return its verified live state; do not wait
-for local completed-code Review.
-
-PR/MR titles and descriptions are hosted artifact metadata and do not require
-the destination-bound confirmation used for covered GitLab and Linear
-conversational messages. Once Finish supplies publication authority and this
-skill resolves the route, template, relationships, and hook-clean head, create
-or update the artifact without previewing the title or body for a new permission
-prompt. Standard creates Draft; explicit eligible Fast creates or updates
-Ready. Neither state transition authorizes merge.
+- [GitHub](references/github-provider.md)
+- [GitLab](references/gitlab-provider.md)
 
 ## Reviewer-Facing Description
 
@@ -77,5 +57,5 @@ POC, and relationship rules live in the description-policy reference.
 
 Return the artifact URL, provider, source and target branches, exact source
 head, draft/readiness state, whether an existing artifact was reused, targeted
-review evidence included, relationship disposition or explicit no-issue result,
+review evidence included, each package added/upgraded and why, relationship disposition or explicit no-issue result,
 hosted readback result, and any reviewer-facing or recovery gap.

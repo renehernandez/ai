@@ -173,9 +173,9 @@ const LIFECYCLE_OVERLAYS = {
   explore:
     "This adapter runs only inside Explore. It is read-only and must not create or update OpenSpec artifacts, repository files, trackers, or providers. Return evidence and route any durable artifact to Plan.",
   propose:
-    "This adapter runs only inside Plan. It may create the selected OpenSpec planning artifacts, but it does not implement, publish, merge, deploy, or clean up.",
+    "This adapter runs only inside Plan. It may create the selected OpenSpec planning artifacts, but it does not implement, publish, merge, deploy, or clean up. The proposal owns scope and outcomes; design owns durable decisions; specs own behavior; each top-level task is one independently reviewable final unit. Treat the units as provisional until a complete disposable POC proves the accepted behavior on its real entrypoint and receives review and user acceptance of the exact head. Record what the POC taught, resolve material changes with the user, and only close the draft POC unmerged when explicitly asked or authorized to proceed to final breakdown.",
   apply:
-    "This adapter runs only inside Execute after the OpenSpec proposal and POC checkpoint are accepted. Preserve one repository writer, implement final units independently from POC commits, and return provider or terminal actions to Finish.",
+    "This adapter runs only inside Execute after the OpenSpec proposal and POC checkpoint are accepted. Preserve one repository writer, implement final units independently from POC commits, and return provider or terminal actions to Finish. Verify each unit at its real entrypoint; don't mark tasks complete without proof. In the last unit synchronize verified requirements to the canonical specs and archive the change before committing.",
   archive:
     "This adapter runs only in the last final Execute unit. Incomplete artifacts or tasks hard-block archival. Synchronize delta specs into canonical specs before moving the verified change to the dated archive; Finish does not perform archival as cleanup.",
 } as const;

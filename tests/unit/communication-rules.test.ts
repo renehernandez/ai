@@ -36,9 +36,7 @@ test("RED complete-explanations: claim-level confidence repetition is removed", 
     /Show confidence on every actionable statement/,
   );
 
-  for (const entrypoint of ["AGENTS.md", "instructions/AGENTS.md"]) {
-    assert.match(read(entrypoint), /rules\/communication\.md/);
-  }
+  assert.match(read("instructions/AGENTS.md"), /rules\/communication\.md/);
 });
 
 test("GREEN complete-explanations: Plain English first preserves meaning", () => {

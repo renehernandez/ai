@@ -215,8 +215,8 @@ Do not infer this adapter from ordinary language. Route ordinary work through th
 
 ## AX Lifecycle Overlay
 
-This adapter runs only inside Execute after the OpenSpec proposal and POC checkpoint are accepted. Preserve one repository writer, implement final units independently from POC commits, and return provider or terminal actions to Finish.
+This adapter runs only inside Execute after the OpenSpec proposal and POC checkpoint are accepted. Preserve one repository writer, implement final units independently from POC commits, and return provider or terminal actions to Finish. Verify each unit at its real entrypoint; don't mark tasks complete without proof. In the last unit synchronize verified requirements to the canonical specs and archive the change before committing.
 
 <!-- ax-openspec-lifecycle: Execute -->
 
-<!-- ax-openspec-content-sha256: sha256:b90be1b8e14c83dfe6981a74391a9088ed75cff0437679d8e89209806a5937c3 -->
+<!-- ax-openspec-content-sha256: sha256:e3d187113e95f5c04589d10b10edc85ae421d181d584c66f3bb864bc4d6fd876 -->

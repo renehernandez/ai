@@ -6,6 +6,7 @@ import {
   runNitroGate,
   runNitroGateCli,
 } from "../../skills/nitro-review-feedback/scripts/nitro-feedback-gate-runner.ts";
+import { nitroNotes } from "../fixtures/nitro-review-notes.ts";
 
 test("GitLab evidence collection preserves terminal pagination headers", () => {
   assert.deepEqual(
@@ -144,7 +145,7 @@ function rawGitLabEvidence(
     completionAuthor?: string;
     completionBody?: string;
     paginationComplete?: boolean;
-    requestAuthor?: string | null;
+    requestIsSystem?: boolean;
     headVersionCreatedAt?: string;
     laterCompletionBody?: string;
     nonResolvableNitroSummary?: boolean;
@@ -154,10 +155,6 @@ function rawGitLabEvidence(
   const lifecycle = overrides.lifecycle ?? "final_implementation";
   const classification = overrides.classification ?? "standard";
   const changesCount = overrides.changesCount ?? 12;
-  const routingFileCount = changesCount === "1000+" ? 1_001 : changesCount;
-  const largeCommentRequest =
-    routingFileCount > 50 &&
-    (lifecycle === "poc" || classification === "removal-only");
   const notes = [
     {
       id: 10,
@@ -168,15 +165,10 @@ function rawGitLabEvidence(
     },
     {
       id: 11,
-      body: largeCommentRequest
-        ? "@nitro review"
-        : "requested review from @nitro",
+      body: "requested review from @nitro",
       created_at: "2026-07-30T12:01:00Z",
-      system: !largeCommentRequest,
-      author:
-        overrides.requestAuthor === null
-          ? undefined
-          : { username: overrides.requestAuthor ?? "reviewer" },
+      system: overrides.requestIsSystem ?? true,
+      author: { username: "reviewer" },
     },
     {
       id: 12,
@@ -375,56 +367,7 @@ test("validate requires Nitro request after latest source-head push", () => {
   );
 });
 
-test("validate routes larger POCs through the comment command", () => {
-  const result = runNitroGate(
-    "validate",
-    cleanGate
-      .replace(
-        "artifact_classification: standard",
-        "artifact_classification: poc",
-      )
-      .replace(
-        "artifact_lifecycle: final_implementation",
-        "artifact_lifecycle: poc",
-      )
-      .replace("    files: 12", "    files: 75")
-      .replace("reports 12 files", "reports 75 files")
-      .replace("    body: /request_review @nitro", "    body: @nitro review"),
-  );
-
-  assert.equal(result.status, 0);
-  assert.match(result.stdout, /nitro_feedback_gate valid/);
-});
-
-test("validate routes larger removal-only MRs through the comment command", () => {
-  const result = runNitroGate(
-    "validate",
-    cleanGate
-      .replace(
-        "artifact_classification: standard",
-        "artifact_classification: removal-only",
-      )
-      .replace("    files: 12", "    files: 500")
-      .replace("reports 12 files", "reports 500 files")
-      .replace("    body: /request_review @nitro", "    body: @nitro review"),
-  );
-
-  assert.equal(result.status, 0);
-});
-
-test("validate rejects standard MRs above Nitro's file ceiling", () => {
-  const result = runNitroGate(
-    "validate",
-    cleanGate
-      .replace("    files: 12", "    files: 51")
-      .replace("reports 12 files", "reports 51 files"),
-  );
-
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /standard_artifact_exceeds_nitro_file_ceiling/);
-});
-
-test("validate rejects the slash command for an eligible larger POC", () => {
+test("validate accepts the standard request command on a large POC", () => {
   const result = runNitroGate(
     "validate",
     cleanGate
@@ -440,8 +383,19 @@ test("validate rejects the slash command for an eligible larger POC", () => {
       .replace("reports 12 files", "reports 75 files"),
   );
 
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /request\.body must equal @nitro review/);
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /nitro_feedback_gate valid/);
+});
+
+test("validate accepts the standard request command on a large final MR", () => {
+  const result = runNitroGate(
+    "validate",
+    cleanGate
+      .replace("    files: 12", "    files: 51")
+      .replace("reports 12 files", "reports 51 files"),
+  );
+
+  assert.equal(result.status, 0, result.stderr);
 });
 
 test("validate rejects stale Nitro completion as passed latest-head gate", () => {
@@ -515,21 +469,20 @@ test("normalize-feedback maps findings to a blocked gate", () => {
   assert.match(result.stdout, /gate_outcome: blocked/);
 });
 
-test("normalize-feedback preserves a larger POC request route", () => {
+test("normalize-feedback preserves the request and POC evidence on a large diff", () => {
   const result = runNitroGate(
     "normalize-feedback",
     providerObservation({
       lifecycle: "poc",
       classification: "poc",
       fileCount: 75,
-      requestBody: "@nitro review",
     }),
   );
 
   assert.equal(result.status, 0);
   assert.match(result.stdout, /artifact_classification: poc/);
   assert.match(result.stdout, /files: 75/);
-  assert.match(result.stdout, /body: @nitro review/);
+  assert.match(result.stdout, /body: \/request_review @nitro/);
   assert.doesNotMatch(result.stdout, /artifact_classification: standard/);
 });
 
@@ -655,6 +608,21 @@ test("RED nitro-raw-evidence: unresolved Nitro discussions block even without a 
   assert.match(result.stdout, /"gate_outcome": "blocked"/);
 });
 
+for (const [kind, body] of Object.entries(nitroNotes)) {
+  if (kind === "finished" || kind === "request") continue;
+  test(`validate-gitlab-evidence ignores Nitro's ${kind} notice`, () => {
+    const result = runNitroGate(
+      "validate-gitlab-evidence",
+      rawGitLabEvidence({ completionBody: body }),
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const receipt = JSON.parse(result.stdout);
+    assert.equal(receipt.completion_received, false);
+    assert.deepEqual(receipt.status_note_ids, [12, 14]);
+    assert.equal(receipt.gate_outcome, "pending");
+  });
+}
+
 test("validate-gitlab-evidence accepts note-level resolvability from the provider", () => {
   const result = runNitroGate(
     "validate-gitlab-evidence",
@@ -678,6 +646,29 @@ test("validate-gitlab-evidence ignores non-resolvable historical summary discuss
   assert.equal(result.status, 0);
   assert.match(result.stdout, /"unresolved_nitro_discussions": \[\]/);
   assert.match(result.stdout, /"gate_outcome": "passed"/);
+});
+
+test("validate-gitlab-evidence reads the review outcome marker for the current head", () => {
+  const outcome = (marker: string) =>
+    runNitroGate(
+      "validate-gitlab-evidence",
+      rawGitLabEvidence({
+        completionBody: `## Review\n\nFindings are in this summary.\n\n<!-- nitro-review-outcome:${marker} -->`,
+      }),
+    ).stdout;
+
+  // Summary-only blockers have no unresolved discussion, so the marker must block.
+  const blocked = outcome("blocker=2:major=1:sha=abc123");
+  assert.match(blocked, /"gate_outcome": "blocked"/);
+  assert.match(blocked, /"review_blockers": 2/);
+  assert.match(blocked, /"review_majors": 1/);
+  assert.match(
+    outcome("blocker=0:major=0:sha=abc123"),
+    /"gate_outcome": "passed"/,
+  );
+  const stale = outcome("blocker=0:major=0:sha=def456");
+  assert.match(stale, /"completion_received": false/);
+  assert.match(stale, /"gate_outcome": "pending"/);
 });
 
 test("validate-gitlab-evidence receives completion text without classifying its wording", () => {
@@ -975,7 +966,7 @@ test("validate-gitlab-evidence binds receipt identity to the latest Nitro summar
   assert.match(result.stdout, /"gate_outcome": "passed"/);
 });
 
-test("validate-gitlab-evidence proves the authored comment route for a larger POC", () => {
+test("validate-gitlab-evidence proves the same provider request event for a large POC", () => {
   const result = runNitroGate(
     "validate-gitlab-evidence",
     rawGitLabEvidence({
@@ -986,22 +977,19 @@ test("validate-gitlab-evidence proves the authored comment route for a larger PO
   );
 
   assert.equal(result.status, 0);
-  assert.match(result.stdout, /"request_command": "@nitro review"/);
+  assert.match(result.stdout, /"request_command": "\/request_review @nitro"/);
   assert.match(result.stdout, /"request_note_id": 11/);
 });
 
-test("validate-gitlab-evidence routes a capped removal-only count", () => {
+test("validate-gitlab-evidence preserves an inexact count without blocking a large final MR", () => {
   const result = runNitroGate(
     "validate-gitlab-evidence",
-    rawGitLabEvidence({
-      changesCount: "1000+",
-      classification: "removal-only",
-    }),
+    rawGitLabEvidence({ changesCount: "1000+" }),
   );
 
   assert.equal(result.status, 0);
   assert.match(result.stdout, /"effective_diff_files": "1000\+"/);
-  assert.match(result.stdout, /"request_command": "@nitro review"/);
+  assert.match(result.stdout, /"request_command": "\/request_review @nitro"/);
 });
 
 test("validate-gitlab-evidence requires complete provider pagination", () => {
@@ -1014,19 +1002,14 @@ test("validate-gitlab-evidence requires complete provider pagination", () => {
   assert.match(result.stderr, /pagination must be contiguous and terminate/);
 });
 
-test("validate-gitlab-evidence requires an authored large request identity", () => {
+test("validate-gitlab-evidence requires a provider-generated request event", () => {
   const result = runNitroGate(
     "validate-gitlab-evidence",
-    rawGitLabEvidence({
-      lifecycle: "poc",
-      classification: "poc",
-      changesCount: 51,
-      requestAuthor: null,
-    }),
+    rawGitLabEvidence({ changesCount: 51, requestIsSystem: false }),
   );
 
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /latest @nitro review request event/);
+  assert.match(result.stderr, /latest \/request_review @nitro request event/);
 });
 
 test("validate-gitlab-evidence requires the exact Nitro provider identity", () => {
@@ -1040,14 +1023,13 @@ test("validate-gitlab-evidence requires the exact Nitro provider identity", () =
   assert.doesNotMatch(result.stdout, /"completion_note_id": 14/);
 });
 
-test("validate-gitlab-evidence applies the canonical request policy to raw diff size", () => {
+test("validate-gitlab-evidence rejects a contradictory lifecycle claim when supplied", () => {
   const result = runNitroGate(
     "validate-gitlab-evidence",
-    rawGitLabEvidence({ changesCount: 51 }),
+    rawGitLabEvidence({ classification: "poc" }),
   );
-
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /standard_artifact_exceeds_nitro_file_ceiling/);
+  assert.match(result.stderr, /artifact_lifecycle_classification_mismatch/);
 });
 
 test("validate rejects POC classification on a final implementation", () => {
@@ -1203,6 +1185,9 @@ test("Nitro gate CLI preserves hosted-probe stdin and crash behavior", () => {
   "request_note_id": 11,
   "completion_note_id": 14,
   "completion_received": true,
+  "status_note_ids": [
+    12
+  ],
   "unresolved_nitro_discussions": [],
   "gate_outcome": "passed"
 }

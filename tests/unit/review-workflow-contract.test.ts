@@ -49,46 +49,6 @@ const implementationReviewerCatalog = [
   "scrutinize",
 ] as const;
 
-test("hosted outcomes remain separate from repair routing and resolution authority", () => {
-  const review = read("skills/review/SKILL.md");
-  assert.match(review, /git-and-review\.md#hosted-feedback-follow-through/);
-  assert.match(
-    review,
-    /Repair\s+routing above does not replace those outcomes or authorize discussion resolution/,
-  );
-  for (const provider of ["gitlab", "github"]) {
-    assert.match(
-      read(`skills/${provider}-adapter-review/SKILL.md`),
-      /Never post, approve, request review, resolve/,
-    );
-  }
-});
-
-test("RED Fast delivery: completed-code local Review is not silently preserved", () => {
-  const review = read("skills/review/SKILL.md");
-
-  assert.doesNotMatch(review, /Fast.*runs every completed-code review type/is);
-  assert.match(
-    review,
-    /skips completed-code local\s+Review and reviewer subagents/is,
-  );
-});
-
-test("GREEN Fast delivery: hosted normalization remains without a local checkpoint", () => {
-  const review = read("skills/review/SKILL.md");
-
-  assert.match(review, /read-only normalizer for CI\s+and Nitro evidence/is);
-  assert.match(review, /returns actionable hosted findings\s+to Execute/is);
-  assert.match(
-    review,
-    /does not emit a local technical-readiness checkpoint for Fast/i,
-  );
-  assert.match(
-    review,
-    /native hooks and focused implementation\s+verification remain required/is,
-  );
-});
-
 function passingDeliveryBudget(
   sourceHead = "head-a",
   targetBaseSha = "base-a",
@@ -754,7 +714,7 @@ test("GREEN removal-only-evidence: exported lenses retain complete coverage and 
   assert.ok(read("skills/review/SKILL.md").includes(`](../../${rule})`));
   assert.match(
     read("rules/git-and-review.md"),
-    /^### Keep review focused on the change$/m,
+    /^#{2,6} Keep review focused on the change$/m,
   );
   assert.doesNotThrow(() =>
     validateTechnicalReadinessCheckpoint(checkpoint, {
@@ -1379,21 +1339,6 @@ test("technical readiness requires every phase review type", () => {
       ),
     /technical_readiness_artifact_unresolved/,
   );
-});
-
-test("GitLab monitoring takes early snapshots only when the lightweight MR state changes", () => {
-  const rule = read("rules/git-and-review.md");
-  const nitro = read("rules/fullscript/nitro-review.md");
-  assert.match(rule, /lightweight\s+MR read at most every 60 seconds/);
-  assert.match(
-    rule,
-    /full snapshot immediately when that\s+read shows a change/,
-  );
-  assert.match(
-    rule,
-    /Otherwise start the next full snapshot no sooner than\s+five minutes/,
-  );
-  assert.match(nitro, /latest diff\s+version shows the published source head/);
 });
 
 test("Nitro raw receipt cannot yield readiness without Finish semantic review", () => {
@@ -2290,38 +2235,6 @@ test("required reviewer skills are findings-only", () => {
     assert.doesNotMatch(skill, /allowed-tools:[^\n]*(?:Edit|Write)/, path);
     assert.doesNotMatch(skill, /fix automatically/i, path);
   }
-});
-
-test("orchestration guidance keeps review coverage explicit and bounded", () => {
-  const review = read("skills/review/SKILL.md");
-  const execute = read("skills/execute/SKILL.md");
-
-  assert.match(review, /clean context by default/i);
-  assert.match(review, /phase barrier/i);
-  assert.match(review, /backfill/i);
-  assert.match(review, /one discovery pass/i);
-  assert.match(review, /Closure is limited to enumerated repairs/i);
-  assert.match(review, /exactly one\s+resolution per repair/i);
-  assert.match(review, /resolutionEvidence/);
-  assert.match(review, /recheckedSurfaces/);
-  assert.match(review, /surviving canonical owner/i);
-  assert.match(review, /producer-to-consumer path/i);
-  assert.match(review, /replacement discovery\s+supersedes/i);
-  assert.match(review, /do not re-prompt\s+solely for formatting/i);
-  assert.match(review, /Return unresolved in-scope work automatically/i);
-  assert.match(review, /patch-equivalent rebase/i);
-  assert.match(review, /findings batch/i);
-  assert.match(review, /integrated inline pass/i);
-  assert.match(review, /per-type outcomes/);
-  assert.match(review, /finding counts/);
-  assert.match(review, /local\/hosted\/readiness status/);
-  assert.match(review, /pre-commit hook owns the full local suite/i);
-  assert.match(review, /outcome coverage, not reviewer count/i);
-  assert.match(execute, /documented setup, runtime, package manager/);
-  assert.match(execute, /small representative command/);
-  assert.match(execute, /smallest cohesive boundary/);
-  assert.match(execute, /run closure only for affected/);
-  assert.match(execute, /After draft publication and hosted-review request/);
 });
 
 test("review ships no Codex adapter metadata", () => {

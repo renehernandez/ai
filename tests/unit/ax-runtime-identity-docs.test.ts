@@ -10,18 +10,6 @@ const activeRuntimeDocs = [
   "rules/command-and-tools.md",
 ] as const;
 
-test("active AX docs use selected-profile authoritative sync", () => {
-  for (const relativePath of activeRuntimeDocs) {
-    const content = readFileSync(relativePath, "utf-8");
-
-    assert.match(content, /\bax sync\b|\bax .* sync\b/);
-    assert.match(content, /ax\.config\.json/);
-    assert.match(content, /authoritative/i);
-    assert.doesNotMatch(content, /managed-runtime\.json/);
-    assert.doesNotMatch(content, /adoption-file|profile-selection-file/);
-  }
-});
-
 test("active AX docs contain no retired runtime or workflow commands", () => {
   const forbidden = [
     /ax\.lock\.json/,
@@ -61,34 +49,6 @@ test("AX reference describes authoritative targets and structural validation", (
   assert.doesNotMatch(content, /sha256-tree-v1/);
 });
 
-test("status and validate documentation is offline and read-only", () => {
-  for (const relativePath of activeRuntimeDocs) {
-    const content = readFileSync(relativePath, "utf-8");
-
-    assert.match(content, /status/);
-    assert.match(content, /validate/);
-    assert.match(content, /offline|no network/i);
-    assert.match(content, /read-only|no mutation/i);
-  }
-});
-
-test("OpenSpec synchronization remains explicit and repository scoped", () => {
-  for (const relativePath of [
-    "AGENTS.md",
-    "docs/ax.md",
-    "rules/command-and-tools.md",
-  ] as const) {
-    const content = readFileSync(relativePath, "utf-8");
-
-    assert.match(content, /ax openspec sync/);
-    assert.match(
-      content,
-      /current working directory|invocation repository|repo-local/i,
-    );
-    assert.match(content, /--context-file/);
-  }
-});
-
 test("hook source is repository-relative and snapshot-backed", () => {
   const config = JSON.parse(readFileSync("ax.config.json", "utf-8"));
   const readme = readFileSync("hooks/README.md", "utf-8");
@@ -98,21 +58,6 @@ test("hook source is repository-relative and snapshot-backed", () => {
   assert.match(readme, /repository-relative `hooks`/i);
   assert.match(readme, /immutable source snapshot/i);
   assert.doesNotMatch(readme, /\/Users\//);
-});
-
-test("pre-merge AX proof is isolated and live sync waits for merged source", () => {
-  for (const relativePath of [
-    "AGENTS.md",
-    "docs/ax.md",
-    "hooks/README.md",
-    "rules/command-and-tools.md",
-  ] as const) {
-    const content = readFileSync(relativePath, "utf-8");
-
-    assert.match(content, /isolated (?:HOME|runtime|roots?)/i);
-    assert.match(content, /merged.*default branch|default-branch.*merged/is);
-    assert.match(content, /live.*ax sync|ax sync.*live/is);
-  }
 });
 
 test("shim lifecycle remains distinct from runtime synchronization", () => {

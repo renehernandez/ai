@@ -24,17 +24,15 @@ exists.
 
 - Preserve one total Git order; each open descendant targets its immediate
   predecessor.
-- Publish coherent real-diff draft MRs sequentially. Never create empty
+- Publish coherent real-diff MRs sequentially. Never create empty
   placeholders.
 - Change only the substantive MR while its predecessor is open. Do not restack
   descendants.
 - After predecessor merge, retarget only its immediate child, merge the updated
   target into that child, and publish the additive reconciliation with an
   ordinary push; leave deeper descendants untouched.
-- Technical readiness leaves every MR draft until merge authority marks it
-  ready. Single-MR merge authority is consumed by that merge; bottom-to-top
-  continuation requires user-authored aggregate or sequential scope. Material
-  effective-diff change renews affected authority.
+- Publish Ready unless the user asks for Draft. Merge only the authorized MR;
+  merging more than one requires an explicit sequence or aggregate scope.
 - Once an MR is marked ready, preserve that state through repairs, restacks,
   base movement, gate failures, and revalidation. Only a user request naming
   that exact MR and specifically asking to return it to draft authorizes the
@@ -55,7 +53,7 @@ Agents never run `glab stack sync`: it may force-push rewritten branches,
 rebase later entries, or remove managed entries. Never use it to publish,
 propagate an open predecessor change, or reconcile target movement. A mid-stack
 insertion or unrepresentable topology returns to Plan. A required history
-rewrite is human-owned and blocks agent continuation.
+rewrite is human-owned; stop and report the blocker.
 
 Load only the needed procedure:
 

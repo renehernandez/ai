@@ -5,6 +5,8 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
+  lstatSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -105,6 +107,30 @@ function fixture(root: string): {
   );
   return { sourceRoot, runtimeRoot, installRoot, config };
 }
+
+test("instruction sync removes only declared dangling links", () => {
+  withTempDir((root) => {
+    const input = fixture(root);
+    input.config.runtime.retiredInstructionLinks = [
+      "rules/feature-delivery.md",
+    ];
+    const retired = join(input.installRoot, "codex/rules/feature-delivery.md");
+    const personal = join(
+      input.installRoot,
+      "agents/rules/feature-delivery.md",
+    );
+    const unowned = join(input.installRoot, "codex/rules/other.md");
+    for (const part of ["agents", "codex"])
+      mkdirSync(join(input.installRoot, part, "rules"), { recursive: true });
+    symlinkSync(join(root, "gone"), retired);
+    symlinkSync(join(root, "unrelated-missing"), unowned);
+    writeFileSync(personal, "keep personal file\n");
+    syncRuntime({ ...input, surface: "instructions" });
+    assert.throws(() => lstatSync(retired), { code: "ENOENT" });
+    assert.equal(lstatSync(unowned).isSymbolicLink(), true);
+    assert.equal(readFileSync(personal, "utf8"), "keep personal file\n");
+  });
+});
 
 test("sync authoritatively replaces declared targets using persisted profile state", () => {
   withTempDir((root) => {

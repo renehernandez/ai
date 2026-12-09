@@ -26,6 +26,9 @@ test("allows static deletion targets inside cwd", () => {
       "git clean -fd -- nested",
       "env FOO=bar rm nested/file",
       "{ rm nested/file; }",
+      "eval 'rm -rf nested/file'",
+      "stdbuf -o0 rm nested/file",
+      "git ls-files | xargs grep foo",
     ]) {
       assert.equal(evaluateCommand(command, cwd), undefined, command);
     }
@@ -56,6 +59,13 @@ test("denies direct, wrapped, piped, and nested-shell deletion outside cwd", () 
       "sh -c 'rm ../outside'",
       'bash -xc "rm ../outside"',
       "cd nested && rm file",
+      "cd .. && find . -exec rm -rf {} +",
+      ...["-execdir", "-ok", "-okdir"].map(
+        (action) => `cd .. && find . ${action} true {} \\;`,
+      ),
+      "cd ../outside && sh -c 'rm file'",
+      "cd ../outside && env -S 'rm file'",
+      'cd "$(rm ../outside)"',
       "if true; then rm ../outside; fi",
       "FOO=bar rm ../outside",
       "> command.log rm ../outside",
@@ -101,6 +111,14 @@ test("fails closed for ambiguous deletion targets and traversal", () => {
       "git -c core.worktree=../outside clean -fd",
       "git clean -fd -- :/",
       "env -C nested rm file",
+      "eval 'rm -rf ../outside'",
+      "eval rm -rf ../outside",
+      "stdbuf -o0 rm -rf ../outside",
+      "echo ../outside | xargs rm -rf",
+      "echo ../outside | xargs -n 1 rm -rf",
+      "echo x | xargs -J % rm -rf % ../outside",
+      "echo nested | xargs rm -rf",
+      "echo . | xargs -I % find % -delete",
     ]) {
       assert.ok(evaluateCommand(command, cwd), command);
     }
@@ -129,6 +147,10 @@ test("leaves unrelated commands unaffected", () => {
     for (const command of [
       "printf 'rm ../outside'",
       "git status",
+      "cd ..",
+      "cd .. && git status",
+      "cd .. && find . -name '*.tmp'",
+      "cd .. && git status -- clean",
       "find . -name '*.tmp'",
       'printf "$(printf rm)"',
       'printf "%s" "$(find . -name file)"',

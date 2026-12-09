@@ -15,6 +15,9 @@ type BlockReason = {
 };
 
 const DELETE_COMMANDS = new Set(["rm", "rmdir", "unlink"]);
+const FIND_ACTIONS = new Set(["-delete", "-exec", "-execdir", "-ok", "-okdir"]);
+const hasFindAction = (words: ShellWord[]) =>
+  words.some((word) => FIND_ACTIONS.has(word.value));
 
 function pathWithin(path: string, root: string): boolean {
   const rel = relative(root, path);
@@ -197,6 +200,31 @@ function findDeleteReason(
   return undefined;
 }
 
+function isGitClean(words: ShellWord[]): boolean {
+  for (let index = 1; index < words.length; index += 1) {
+    const value = words[index].value;
+    if (
+      [
+        "-C",
+        "-c",
+        "--git-dir",
+        "--work-tree",
+        "--namespace",
+        "--config-env",
+      ].includes(value)
+    ) {
+      index += 1;
+    } else if (!value.startsWith("-")) {
+      return (
+        value === "clean" ||
+        (words[index].dynamic &&
+          words.slice(index + 1).some((word) => word.value === "clean"))
+      );
+    }
+  }
+  return false;
+}
+
 function gitCleanReason(
   words: ShellWord[],
   cwd: string,
@@ -296,15 +324,29 @@ function commandReason(
         detail: "the split command is dynamic",
       };
     }
-    return evaluateCommand(unwrapped.splitCommand.value, cwd);
+    return evaluateCommand(
+      unwrapped.splitCommand.value,
+      cwd,
+      cwdChanged || unwrapped.ambiguous,
+    );
   }
+  // xargs takes its targets from stdin, so a deletion under it cannot be proven inside cwd.
+  const text = words.map(({ value }) => value).join(" ");
+  if (
+    words.some(({ value }) => basename(value) === "xargs") &&
+    textContainsDeletion(text)
+  )
+    return {
+      operation: "xargs",
+      target: "<stdin>",
+      detail: "deletion targets arrive on stdin",
+    };
   if (unwrapped.words.length === 0) return undefined;
   const executable = basename(unwrapped.words[0].value);
   const deletionBearing =
     DELETE_COMMANDS.has(executable) ||
-    executable === "find" ||
-    (executable === "git" &&
-      unwrapped.words.some((word) => word.value === "clean"));
+    (executable === "find" && hasFindAction(unwrapped.words)) ||
+    (executable === "git" && isGitClean(unwrapped.words));
   if (!deletionBearing) {
     const substitution = unwrapped.words.find(
       (word) => word.dynamic && substitutionContainsDeletion(word.value),
@@ -322,11 +364,13 @@ function commandReason(
       );
       const nested =
         commandIndex === -1 ? undefined : unwrapped.words[commandIndex + 1];
-      if (nested && !nested.dynamic) return evaluateCommand(nested.value, cwd);
-      if (
-        nested?.dynamic &&
-        /\b(rm|rmdir|unlink|find|git)\b/u.test(nested.value)
-      ) {
+      if (nested && !nested.dynamic)
+        return evaluateCommand(
+          nested.value,
+          cwd,
+          cwdChanged || unwrapped.ambiguous,
+        );
+      if (nested?.dynamic && textContainsDeletion(nested.value)) {
         return {
           operation: `${executable} -c`,
           target: "<dynamic command>",
@@ -353,20 +397,14 @@ function commandReason(
 export function evaluateCommand(
   command: string,
   cwd: string,
+  cwdChanged = false,
 ): BlockReason | undefined {
-  let cwdChanged = false;
   for (const words of tokenize(command)) {
-    const executable = basename(unwrap(words).words[0]?.value ?? "");
-    if (
-      executable === "cd" ||
-      executable === "pushd" ||
-      executable === "popd"
-    ) {
-      cwdChanged = true;
-      continue;
-    }
     const reason = commandReason(words, cwd, cwdChanged);
     if (reason) return reason;
+    const executable = basename(unwrap(words).words[0]?.value ?? "");
+    if (executable === "cd" || executable === "pushd" || executable === "popd")
+      cwdChanged = true;
   }
   return undefined;
 }
@@ -377,8 +415,7 @@ function containsDeletionCommand(command: string): boolean {
     const executable = basename(unwrapped[0]?.value ?? "");
     if (
       DELETE_COMMANDS.has(executable) ||
-      (executable === "find" &&
-        unwrapped.some((word) => word.value === "-delete")) ||
+      (executable === "find" && hasFindAction(unwrapped)) ||
       (executable === "git" && unwrapped.some((word) => word.value === "clean"))
     ) {
       return true;
@@ -398,7 +435,7 @@ function containsDeletionCommand(command: string): boolean {
 function textContainsDeletion(value: string): boolean {
   return (
     /\b(?:rm|rmdir|unlink)\b/u.test(value) ||
-    /\bfind\b[^)`]*\s-delete\b/u.test(value) ||
+    /\bfind\b[^)`]*\s-(?:delete|exec(?:dir)?|ok(?:dir)?)\b/u.test(value) ||
     /\bgit\b[^)`]*\sclean\b/u.test(value)
   );
 }

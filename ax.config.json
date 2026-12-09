@@ -8,6 +8,7 @@
       "github-pr-create",
       "glab-mr-create",
       "handoff-brief",
+      "herdr-orchestration",
       "merge-followthrough",
       "paseo-orchestration",
       "plan-coordinate",
@@ -21,8 +22,10 @@
       "plan-unit-sequencer",
       "review-feedback-routing",
       "sandbox-sdk",
-      "session-start"
+      "session-start",
+      "worker-handoff"
     ],
+    "retiredInstructionLinks": ["rules/feature-delivery.md"],
     "canonicalSkillsDir": "~/.agents/skills",
     "skillSymlinkTargets": ["~/.pi/agent/skills"],
     "instructionSymlinkTargets": {
@@ -259,7 +262,6 @@
             "gitlab-adapter-review",
             "glab-stacked-diffs",
             "herdr-new-space",
-            "herdr-orchestration",
             "linear-breakdown",
             "linear-project-overview",
             "linearis",
@@ -277,7 +279,6 @@
             "session-handoff",
             "show-me",
             "start-project",
-            "worker-handoff",
             "writing-skills"
           ]
         }

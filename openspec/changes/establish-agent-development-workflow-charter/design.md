@@ -66,10 +66,9 @@ This replaces continuous propagation because the latter spends worktree, pipelin
 
 ### Request and close Nitro feedback explicitly for every pushed head
 
-Nitro never starts merely because a branch was pushed. Finish posts a new top-level request after every source-head push:
-
-- `/request_review @nitro` for an effective diff of 50 files or fewer;
-- `@nitro review` for a POC or removal-only MR above 50 files.
+Nitro never starts merely because a branch was pushed. After every source-head
+push, Finish posts a new top-level `/request_review @nitro` request regardless
+of diff size. Large diffs can reduce review quality; size is not a Nitro gate.
 
 The workflow does not post a duplicate request while Nitro is already in flight for the same source head and effective diff. A newer push makes older feedback stale. Target-only movement on an unpromoted descendant does not trigger a request.
 
@@ -119,7 +118,7 @@ owner rather than reconstructed from labels:
   plus MR versions that bind the request after the exact current-head
   transition, including older unresolved Nitro discussions; mixed reassuring
   and actionable text and later reopened concerns remain actionable, GitLab's
-  capped `1000+` count stays explicitly inexact but routes above 50 files, and
+  capped `1000+` count stays explicitly inexact and does not change the request, and
   only resolvable, unresolved Nitro discussion threads carry forward across
   review cycles because historical `individual_note` summaries cannot be
   resolved through GitLab. The deterministic gate treats Nitro prose as an
@@ -131,9 +130,8 @@ owner rather than reconstructed from labels:
   requires that exact-head Finish semantic-review record with no actionable
   feedback, so a structurally complete receipt cannot bypass the human-language
   judgment. Missing, empty, or symbol-only completions and malformed provider
-  evidence remain fail-closed; the large-artifact route requires an actual
-  non-system `@nitro review` note
-  with a requesting username rather than a generic reviewer system event; and
+  evidence remain fail-closed. The request requires GitLab’s Nitro-specific
+  system event; a user comment imitating that event does not count; and
 - provider updates require hosted body readback, while published non-tip stack
   repairs use native amendments that leave descendant refs untouched.
 

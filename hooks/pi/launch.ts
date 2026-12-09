@@ -27,7 +27,7 @@ const mcpPackage = "npm:pi-mcp-adapter@7.0.0";
 const webSearchPackage = "npm:pi-web-search@1.7.0";
 // Only the sessions a person talks to load the copy commands.
 const copyMessagePackage = "npm:pi-copy-message@4.0.16";
-const copyMessageRoles = new Set(["orchestrator", "planner", "side"]);
+const copyMessageRoles = new Set(["orchestrator", "planner", "side", "worker"]);
 // A caller-supplied pi-copy-message spec of any version replaces the pin.
 // Pi trims the text after `npm:` and reads a version only when one follows `@`.
 function isCopyMessageSpec(value: string): boolean {
@@ -80,7 +80,15 @@ export function validateRoutes(table: RouteTable): RouteTable {
       typeof entry?.label !== "string" ||
       !Array.isArray(entry.routes) ||
       entry.routes.length === 0 ||
-      (role !== "planner" && entry.routes.length !== 1)
+      (!["planner", "reviewer"].includes(role) && entry.routes.length !== 1) ||
+      (role === "reviewer" &&
+        (!Array.isArray(entry.aliases) ||
+          entry.aliases.length !== entry.routes.length ||
+          new Set(entry.aliases).size !== entry.aliases.length ||
+          !entry.aliases.every(
+            (alias) =>
+              typeof alias === "string" && /^[a-z][\w-]*:[a-z]+$/u.test(alias),
+          )))
     )
       throw new Error(`Invalid managed route table entry: ${role}`);
     entry.routes.forEach(parseRoute);
@@ -99,11 +107,12 @@ function launchRoutes(role: string, rest: string[], table: RouteTable) {
   const [provider, model, thinking, ...tail] = rest;
   if (
     role === "planner" ||
-    routes.length !== 1 ||
-    routeSpec({ provider, model, thinking }) !== routeSpec(routes[0])
+    !routes.some(
+      (route) => routeSpec({ provider, model, thinking }) === routeSpec(route),
+    )
   )
     throw new Error(`Launch routes for ${role} differ from routes.json`);
-  return { routes, tail };
+  return { routes: [{ provider, model, thinking }], tail };
 }
 
 // A launch's model and thinking select one listed route; the session then stays on it.
@@ -195,7 +204,10 @@ export function launchArguments(
     if (
       !Object.hasOwn(requested, flag) &&
       !valueFlags.has(flag) &&
-      !(["side", "orchestrator"].includes(role) && flag === sideQuestionFlag)
+      !(
+        ["side", "orchestrator", "worker"].includes(role) &&
+        flag === sideQuestionFlag
+      )
     )
       throw new Error(`Unsupported managed Pi argument: ${flag}`);
     const value = equals < 0 ? tail[++i] : token.slice(equals + 1);
@@ -212,7 +224,7 @@ export function launchArguments(
       ) {
         if (!copyMessageRoles.has(role))
           throw new Error(
-            "pi-copy-message loads only in orchestrator, planner, and side sessions",
+            "pi-copy-message is only available in person-facing roles",
           );
         callerCopyMessage = true;
       }
@@ -263,22 +275,18 @@ export function launchArguments(
 
 function prepare(argv: string[]) {
   const launch = launchArguments(argv);
-  const workflow = resolve(
-    directory,
-    "../../skills/herdr-orchestration/references/workflow.md",
-  );
   accessSync(join(directory, "enforcement.ts"), constants.R_OK);
   if (
-    launch.contract.role !== "planner" &&
-    !readFileSync(workflow, "utf8").trim()
+    launch.contract.role !== "side" &&
+    !readFileSync(
+      join(directory, "prompts", `${launch.contract.role}.md`),
+      "utf8",
+    ).trim()
   )
-    throw new Error("Mandatory Pi workflow is empty");
+    throw new Error("Mandatory Pi role prompt is empty");
   const env: NodeJS.ProcessEnv = {
     ...launchEnvironment(launch.contract.provider),
     AX_PI_CONTRACT: JSON.stringify(launch.contract),
-    ...(launch.contract.role !== "planner"
-      ? { AX_PI_WORKFLOW_FILE: workflow }
-      : {}),
   };
   if (launch.question) env[sideQuestionVariable] = launch.question;
   if (usesWebSearch(launch.contract.role)) {

@@ -205,8 +205,8 @@ This skill supports the "actions on a change" model:
 
 ## AX Lifecycle Overlay
 
-This adapter runs only inside Execute after the OpenSpec proposal and POC checkpoint are accepted. Preserve one repository writer, implement final units independently from POC commits, and return provider or terminal actions to Finish.
+This adapter runs only inside Execute after the OpenSpec proposal and POC checkpoint are accepted. Preserve one repository writer, implement final units independently from POC commits, and return provider or terminal actions to Finish. Verify each unit at its real entrypoint; don't mark tasks complete without proof. In the last unit synchronize verified requirements to the canonical specs and archive the change before committing.
 
 <!-- ax-openspec-lifecycle: Execute -->
 
-<!-- ax-openspec-content-sha256: sha256:525226a442047bc14e9ada65c928021c0949a71d6cbade4aefe7ba3fdb633e18 -->
+<!-- ax-openspec-content-sha256: sha256:c4f3b879e12d39676be304c9d5b80a90a7058788b0aeba019addd6c68c36b5ab -->
