@@ -117,8 +117,6 @@ test("fails closed for ambiguous deletion targets and traversal", () => {
       "echo ../outside | xargs rm -rf",
       "echo ../outside | xargs -n 1 rm -rf",
       "echo x | xargs -J % rm -rf % ../outside",
-      "echo ../o | xargs -S 10 rm -rf",
-      "echo ../o | xargs --future-flag value rm -rf",
       "echo nested | xargs rm -rf",
       "echo . | xargs -I % find % -delete",
     ]) {

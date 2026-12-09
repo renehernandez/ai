@@ -77,7 +77,8 @@ be proven to stay inside the session's `cwd`. It covers:
 - visible commands in lists, pipelines, subshells, and literal `sh -c` strings;
 - standard `command`, `env`, `sudo`, and `stdbuf` wrappers;
 - `eval`, whose joined words are checked as a command;
-- `xargs`, which is denied whenever a deletion command appears anywhere after it, because its targets arrive on stdin.
+- `xargs` with a visible deletion command, which is always denied because its
+  targets arrive on stdin.
 
 The guard denies parent traversal, external absolute paths, dynamic variables,
 command substitution, globbing, ambiguous directory changes, and traversal
@@ -85,8 +86,9 @@ through an in-root symlink to an external directory. Deleting the in-root
 symlink itself remains allowed.
 
 The hook protects supported intercepted shell calls. It does not cover
-`apply_patch`, MCP deletion tools, application APIs, or child processes whose
-deletion operation is not statically visible. Treat it as a guardrail, not an
+`apply_patch`, MCP deletion tools, application APIs, a command that `xargs`
+or a shell reads from stdin or a file, or child processes whose deletion
+operation is not statically visible. Treat it as a guardrail, not an
 operating-system security boundary.
 
 ## Focused verification
@@ -111,21 +113,15 @@ New spaces launch the planner. Standard opens an orchestrator that coordinates
 a single implementer; Fast opens one worker. The [role table](pi/routes/roles.json)
 sets the routes. All managed shell roles keep force-push and deletion guards.
 Reviewers get read-only Git commands and no writes or MCP. `/side` is unchanged.
-In implementer agent Bash calls, Pi allows only recognized inspection forms of
-`hc` and `herdr-core` (such as `ls`, `get`, `read`, `wait`, and `server status`).
-It also blocks `herdr-app do` and dynamic app subcommands. A variable executable
-is blocked if it has no action, a dynamic action, or a terminal-control word in
-a possible action position. Running `delivery.ts` is blocked: as the program
-itself, or as any word after a script runner such as `node`, `tsx`, `npx` or
-`vp`, including a glob that could expand to it. Reading it with `git` or `cat`
-is allowed. A Herdr CLI followed by a control word, or a runner followed by
-`delivery.ts`, is blocked wherever it appears in a command, which covers
-`find -exec`, `watch` and unknown wrappers. Under `xargs` any Herdr CLI or
-script runner is blocked, because the rest of the command arrives on stdin.
-The same guard inspects `eval` and shell `-c` strings. It does not apply to other roles
-or to commands the user types. It stops accidental terminal control by a
-cooperating agent; it is not a sandbox, and a script, child process or encoded
-command can get past it.
+In implementer agent Bash calls, Pi denies a command whose text contains
+`hc` or `herdr-core` followed by a terminal-control word (such as `run`,
+`send` or `kill`), `herdr-app do`, or `delivery.ts start` or `follow-up`.
+The match is on the command text, so it also covers wrappers such as `sh -c`,
+`eval`, `xargs` and `find -exec`, and it can deny a commit message or search
+that only mentions those words. Inspection such as `hc ls`, `get`, `read` and
+`wait` is allowed. The rule does not apply to other roles or to commands the
+user types. It stops accidental terminal control by a cooperating agent. It is
+not a sandbox: a variable, a script or a command read from a file passes.
 
 For `start` and `follow-up`, `delivery.ts` requires a valid role contract when
 `HC_TERMINAL_ID` identifies a Herdr caller. Only the orchestrator role can

@@ -193,6 +193,11 @@ export async function waitHosted(
   let note = "awaiting first observation";
   const status = () =>
     `${head} — ${target ? "target pipeline" : `CI: ${ciPolicy}; review: ${reviewer ?? "none configured"}`} — ${note}`;
+  // Every waiting result carries the deadline to pass back and what to do next.
+  const again = () => ({
+    deadline: new Date(deadline).toISOString(),
+    next: "Still pending. Answer the user if they asked, then call wait again with the same deadline",
+  });
   const sliceEnd = now() + callSlice;
   // A rate-limit cooldown keeps its recovery state in this call, so it outlasts the slice.
   const observing = () =>
@@ -280,7 +285,11 @@ export async function waitHosted(
             (observation.status !== "waiting" || changed)
           ) {
             line(status());
-            return { artifactUrl, ...observation };
+            return {
+              artifactUrl,
+              ...observation,
+              ...(observation.status === "waiting" ? again() : {}),
+            };
           }
         }
       }
@@ -298,8 +307,7 @@ export async function waitHosted(
       status: "waiting",
       evidence: note,
       findings: last?.findings ?? [],
-      deadline: new Date(deadline).toISOString(),
-      next: "Still pending. Answer the user if they asked, then call wait again with the same deadline",
+      ...again(),
       ...resume,
     };
   const evidence = `Deadline elapsed; no pass inferred. ${note}`;

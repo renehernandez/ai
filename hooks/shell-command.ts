@@ -15,30 +15,6 @@ const WRAPPERS = new Set([
   "stdbuf",
   "sudo",
   "timeout",
-  "xargs",
-]);
-// GNU and BSD options that take a separate value. Guards must not rely on this table alone:
-// `stdinArgs` tells them the command line is incomplete.
-const XARGS_VALUE_OPTIONS = new Set([
-  "-a",
-  "-d",
-  "-E",
-  "-I",
-  "-J",
-  "-L",
-  "-n",
-  "-P",
-  "-R",
-  "-S",
-  "-s",
-  "--arg-file",
-  "--delimiter",
-  "--eof",
-  "--max-args",
-  "--max-chars",
-  "--max-lines",
-  "--max-procs",
-  "--process-slot-var",
 ]);
 const COMMAND_PREFIXES = new Set([
   "!",
@@ -160,14 +136,11 @@ export function basename(command: string): string {
 export function unwrap(words: ShellWord[]): {
   words: ShellWord[];
   ambiguous: boolean;
-  // `xargs` appends words from stdin, so the visible command is incomplete.
-  stdinArgs?: boolean;
   splitCommand?: ShellWord;
   splitArgs?: ShellWord[];
 } {
   const withoutRedirections: ShellWord[] = [];
   let ambiguous = false;
-  let stdinArgs = false;
   for (let index = 0; index < words.length; index += 1) {
     if (!words[index].redirection) {
       withoutRedirections.push(words[index]);
@@ -329,15 +302,6 @@ export function unwrap(words: ShellWord[]): {
         else if (value.startsWith("-")) index += 1;
         else break;
       }
-    } else if (wrapper === "xargs") {
-      ambiguous = true;
-      stdinArgs = true;
-      while (index < remaining.length) {
-        const { value } = remaining[index];
-        if (XARGS_VALUE_OPTIONS.has(value)) index += 2;
-        else if (value.startsWith("-")) index += 1;
-        else break;
-      }
     } else if (wrapper === "nohup" || wrapper === "setsid") {
       while (remaining[index]?.value.startsWith("-")) index += 1;
     } else if (wrapper === "timeout") {
@@ -365,5 +329,5 @@ export function unwrap(words: ShellWord[]): {
     }
     remaining = remaining.slice(index);
   }
-  return { words: remaining, ambiguous, ...(stdinArgs ? { stdinArgs } : {}) };
+  return { words: remaining, ambiguous };
 }

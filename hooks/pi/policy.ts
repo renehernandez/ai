@@ -4,14 +4,6 @@ import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findForcePush } from "../block-agent-force-push.ts";
 import { evaluateCommand } from "../block-delete-outside-cwd.ts";
-import {
-  basename,
-  isShellCommandFlag,
-  SHELLS,
-  type ShellWord,
-  tokenize,
-  unwrap,
-} from "../shell-command.ts";
 import { findNewSpaceCreation } from "./new-space-policy.ts";
 import type { Route } from "./provider-route.ts";
 
@@ -173,155 +165,12 @@ function reviewerGit(command: string): boolean {
   );
 }
 
-const coreInspection = new Set([
-  "ls",
-  "get",
-  "read",
-  "wait",
-  "events",
-  "templates",
-  "schema",
-  "--help",
-  "-h",
-  "--skill",
-  "--version",
-  "-V",
-  "--licenses",
-]);
-const controlWords = new Set([
-  "run",
-  "send",
-  "keys",
-  "interrupt",
-  "kill",
-  "rm",
-  "attach",
-  "keep",
-  "label",
-  "put",
-  "connect",
-  "exec",
-  "file",
-  "server",
-  "machine",
-  "update",
-  "do",
-]);
-const couldControl = (word: ShellWord) =>
-  word.dynamic || controlWords.has(word.value);
-const scriptRunners = new Set([
-  "node",
-  "tsx",
-  "ts-node",
-  "bun",
-  "deno",
-  "npx",
-  "npm",
-  "pnpm",
-  "yarn",
-  "vp",
-  "mise",
-]);
-
-// A glob can expand to delivery.ts, so its file name is compared as a pattern.
-function namesDelivery({ value }: ShellWord): boolean {
-  const name = basename(value);
-  if (!/[*?[{]/u.test(name)) return name === "delivery.ts";
-  const pattern = name
-    .replace(/[.+^$()|\\]/gu, "\\$&")
-    .replace(/\*/gu, ".*")
-    .replace(/\?/gu, ".")
-    .replace(
-      /\{([^{}]*)\}/gu,
-      (_, choices: string) => `(?:${choices.split(",").join("|")})`,
-    );
-  try {
-    return new RegExp(`^${pattern}$`, "u").test("delivery.ts");
-  } catch {
-    return true;
-  }
-}
-
-const herdrCli = new Set(["hc", "herdr-core", "herdr-app"]);
-
-// The words after a Herdr CLI name: true when they start, type into or change a terminal.
-function herdrControls(executable: string, args: ShellWord[], bare: boolean) {
-  const [action, subcommand] = args.filter(
-    ({ value }) => !["--json", "--table", "--"].includes(value),
-  );
-  if (executable === "herdr-app")
-    return action?.dynamic === true || action?.value === "do";
-  if (!action) return bare; // Alone, the CLI opens its interactive picker.
-  if (action.dynamic) return true;
-  if (coreInspection.has(action.value)) return false;
-  return !(
-    subcommand &&
-    !subcommand.dynamic &&
-    ((action.value === "file" && subcommand.value === "read") ||
-      (action.value === "server" && subcommand.value === "status") ||
-      (action.value === "machine" && subcommand.value === "ls"))
-  );
-}
-
-// Any program can run another: find -exec, watch, xargs, an unknown wrapper. So a Herdr CLI
-// or a runner followed by delivery.ts counts wherever it appears in the command.
-function controlsAnywhere(words: ShellWord[], stdinArgs: boolean): boolean {
-  let runner = false;
-  for (const [index, word] of words.entries()) {
-    const name = basename(word.value);
-    if (herdrCli.has(name)) {
-      if (stdinArgs) return true;
-      if (index > 0 && herdrControls(name, words.slice(index + 1), false))
-        return true;
-    }
-    if (runner && namesDelivery(word)) return true;
-    runner ||= scriptRunners.has(name);
-  }
-  return stdinArgs && runner; // The script name can arrive on stdin.
-}
-
-function controlsTerminal(words: ShellWord[]): boolean {
-  const {
-    words: unwrapped,
-    splitCommand,
-    splitArgs = [],
-    stdinArgs = false,
-  } = unwrap(words);
-  if (splitCommand) {
-    const commands = tokenize(splitCommand.value);
-    const last = commands.pop() ?? [];
-    return [...commands, [...last, ...splitArgs]].some(controlsTerminal);
-  }
-  if (controlsAnywhere(words, stdinArgs)) return true;
-  const [program, ...args] = unwrapped;
-  if (!program) return false;
-  const executable = basename(program.value);
-  // Runners can put options and subcommands before the script, so any later word may be it.
-  // Other programs, such as git or cat, only read the file.
-  if (
-    namesDelivery(program) ||
-    ((scriptRunners.has(executable) || program.dynamic) &&
-      args.some(namesDelivery))
-  )
-    return true;
-  const actions = args.filter(
-    ({ value }) => !["--json", "--table", "--"].includes(value),
-  );
-  const [action] = actions;
-  if (herdrCli.has(executable)) return herdrControls(executable, args, true);
-  if (SHELLS.has(executable)) {
-    const flag = args.findIndex(({ value }) => isShellCommandFlag(value));
-    const nested = flag < 0 ? undefined : args[flag + 1];
-    return !!nested && tokenize(nested.value).some(controlsTerminal);
-  }
-  // A variable executable may name either CLI; flags can shift its action word.
-  return (
-    program.dynamic &&
-    (!action ||
-      couldControl(action) ||
-      (action.value.startsWith("-") && actions.slice(1).some(couldControl)))
-  );
-}
+// Only the orchestrator starts, types into or closes delivery terminals. This stops an
+// implementer from doing so by accident, wherever the words appear in its command. It is a
+// plain text match, not a sandbox: a variable, a script or a command read from a file passes,
+// and delivery.ts checks the caller's role itself.
+const terminalControl =
+  /(?<![\w.-])(?:hc|herdr-core)\s+(?:--?[\w-]+\s+)*(?:run|send|keys|interrupt|kill|rm|attach|keep|label|put|connect|exec|update)\b|(?<![\w.-])herdr-app\s+do\b|\bdelivery\.ts['"]?\s+(?:start|follow-up)\b/u;
 
 export function toolDenial(
   role: string,
@@ -344,8 +193,8 @@ export function toolDenial(
       return "Reviewer shell is read-only: use git rev-parse HEAD or git diff --no-ext-diff --no-textconv with full object IDs";
     if (origin !== "agent") return undefined;
     const command = input.command as string;
-    if (role === "implementer" && tokenize(command).some(controlsTerminal))
-      return "Implementer policy: only the orchestrator dispatches and controls delivery terminals; use read-only Herdr inspection";
+    if (role === "implementer" && terminalControl.test(command))
+      return "Implementer policy: only the orchestrator dispatches and controls delivery terminals. Use read-only Herdr inspection; if these words are only text, such as a commit message, reword it";
     const form = findNewSpaceCreation(command);
     return form
       ? `New-space policy: \`${form}\` creates a worktree and opens a Herdr space; agents may run only \`new-space.ts --list\` or \`--help\`. Ask the user to type \`/new-space <project>\`.`
