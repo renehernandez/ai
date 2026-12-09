@@ -6,6 +6,7 @@ import {
   probeLightweight,
   type ProbeOptions,
   type ProbeResult,
+  snapshotBudgetMs,
   snapshotCommand,
   summarizeGitLabCI,
 } from "../../skills/finish/scripts/hosted-probe.ts";
@@ -13,7 +14,7 @@ import { isOid, requireThat } from "./delivery-session.ts";
 
 const minute = 60_000;
 export const maxWait = 45 * minute;
-// Each call checks once and returns within one polling interval.
+// Poll every 15 seconds without cutting off a slow check already in progress.
 const callSlice = 15_000;
 type Observation = Pick<
   ProbeResult,
@@ -203,7 +204,8 @@ export async function waitHosted(
   const sliceEnd = Math.min(now() + callSlice, deadline);
   if (resumeAt > now() && resumeAt < sliceEnd) await sleep(resumeAt - now());
   if (now() >= resumeAt && now() < sliceEnd) {
-    const remaining = () => Math.max(1, sliceEnd - now());
+    const remaining = () =>
+      Math.max(1, Math.min(snapshotBudgetMs, deadline - now()));
     let observation: Observation | undefined;
     let stale = false;
     if (recovering) {

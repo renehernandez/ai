@@ -351,7 +351,7 @@ test("a turn counter advancing before the log cannot return the old reply", asyn
   assert.equal(context.lateWrites(), 1);
 });
 
-test("a failed send and its observation say the assignment was not delivered", async (t) => {
+test("a refused send says not delivered; a quiet terminal with no reply does not say working", async (t) => {
   const context = await fixture(t, "undelivered");
   const initial = await start(context, {
     role: "implementer",
@@ -367,7 +367,7 @@ test("a failed send and its observation say the assignment was not delivered", a
   assert.equal(context.now(), 15_000);
   assert.equal(observed.working, false);
   assert.equal("reply" in observed, false);
-  assert.match(observed.next ?? "", /not delivered/u);
+  assert.match(observed.next ?? "", /no final reply\. Do not resend/u);
   assert.equal(context.sends(), 2);
 });
 
@@ -575,13 +575,16 @@ test("wait returns after one short slice so the caller can answer the user", asy
         time += ms;
       },
       line: () => {},
-      snapshot: () => ({
-        head,
-        status: "waiting",
-        evidence: "pending",
-        findings: [],
-        lightweight: light,
-      }),
+      snapshot: (budget) => {
+        assert.equal(budget, 20_000);
+        return {
+          head,
+          status: "waiting",
+          evidence: "pending",
+          findings: [],
+          lightweight: light,
+        };
+      },
       lightweight: () => ({ lightweight: light }),
     },
   );

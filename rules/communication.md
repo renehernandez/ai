@@ -4,7 +4,9 @@
 - Use short sentences. Put one idea in each sentence. Use bullets when there is more than one part.
 - Use everyday words. If you need a technical term, explain it the first time. Keep exact names and commands when the reader needs them.
 - Write the explanation in your own words. Do not copy wording from tools, prompts, or rules.
-- Keep the facts and the reason. Do not cut a detail the reader needs to understand the answer or act on it.
+- Keep the facts and the reason. Give the full explanation when safety, permission, proof, or a required format depends on it.
+- Ask one question at a time when you need a decision. Keep enough context to pick the work up again.
+- Follow the [word target for merge requests](../skills/change-request-create/references/description-policy.md). For other writing, use the space the reader needs.
 
 | Dense wording | Plain wording |
 | --- | --- |

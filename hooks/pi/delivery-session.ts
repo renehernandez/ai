@@ -348,19 +348,6 @@ async function awaitTerminal(context: Context, bound: Terminal, id?: string) {
           ...result.binding,
         };
       }
-      if (now() >= deadline && quiet(row)) {
-        const notDelivered =
-          (!text || text.endsWith("\n")) &&
-          !messages(text).some((entry) => assignmentOf(entry)?.id === id);
-        return {
-          terminal: row.address,
-          assignment: id,
-          working: false,
-          next: notDelivered
-            ? "Assignment not delivered. Inspect the terminal and Git."
-            : "Terminal is quiet with no final reply. Inspect the terminal and Git.",
-        };
-      }
     }
     requireThat(
       row.state === "live" &&
@@ -368,7 +355,16 @@ async function awaitTerminal(context: Context, bound: Terminal, id?: string) {
       `Terminal ${row.address} ${row.status?.state ?? row.state}; no final reply. Inspect it; do not replay or replace an uncertain writer`,
     );
     const remaining = deadline - now();
-    if (id && remaining <= 0) break;
+    if (id && remaining <= 0) {
+      if (quiet(row))
+        return {
+          terminal: row.address,
+          assignment: id,
+          working: false,
+          next: "Terminal is quiet with no final reply. Do not resend. Inspect the terminal and Git.",
+        };
+      break;
+    }
     await sleep(id ? Math.min(2000, remaining) : 2000);
   }
   if (id)
