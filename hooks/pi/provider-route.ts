@@ -42,6 +42,7 @@ export function launchEnvironment(
   // A dirty herdr-core holder can carry another session's variables; prepare sets this launch's own.
   const env = withoutSessionEnvironment(source);
   delete env[sideQuestionVariable];
+  delete env.PI_WEB_SEARCH_CONFIG;
   if (provider === "claude-bridge")
     for (const name of alternateBillingEnvironment) delete env[name];
   return env;

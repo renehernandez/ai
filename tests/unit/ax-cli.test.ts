@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Command } from "commander";
-import { createProgram } from "../../scripts/ax.ts";
+import { createProgram, main } from "../../scripts/ax.ts";
+import { cliOutput } from "../fixtures/cli.ts";
 
 type Parsed = {
   scope?: string;
@@ -15,15 +15,13 @@ type Parsed = {
 
 function parse(args: string[]): Parsed[] {
   const parsed: Parsed[] = [];
-  const program = createProgram((input) => parsed.push(input));
-  configure(program);
+  const program = createProgram((input) => parsed.push(input), cliOutput());
   program.parse(["node", "ax", ...args], { from: "node" });
   return parsed;
 }
 
 function parseError(args: string[]): Error {
-  const program = createProgram(() => undefined);
-  configure(program);
+  const program = createProgram(() => undefined, cliOutput());
   try {
     program.parse(["node", "ax", ...args], { from: "node" });
   } catch (error) {
@@ -33,16 +31,41 @@ function parseError(args: string[]): Error {
   assert.fail("Expected command parsing to fail");
 }
 
-function configure(command: Command): void {
-  command.exitOverride();
-  command.configureOutput({
-    writeOut: () => undefined,
-    writeErr: () => undefined,
-  });
-  for (const child of command.commands) {
-    configure(child);
+test("AX main captures subcommand usage errors and returns status 1", (t) => {
+  const exit = t.mock.method(process, "exit", () =>
+    assert.fail("main must not exit the process"),
+  );
+  for (const args of [
+    ["sync", "--bogus"],
+    ["openspec", "sync", "--bogus"],
+    ["shim"],
+  ]) {
+    const io = cliOutput();
+    assert.equal(main(args, io), 1);
+    assert.equal(io.result.stdout, "");
+    assert.match(
+      io.result.stderr,
+      args[0] === "shim" ? /Usage: ax shim/ : /unknown option '--bogus'/,
+    );
   }
-}
+  assert.equal(exit.mock.callCount(), 0);
+});
+
+test("AX main captures subcommand help and returns status 0", (t) => {
+  const exit = t.mock.method(process, "exit", () =>
+    assert.fail("main must not exit the process"),
+  );
+  for (const [args, usage] of [
+    [["sync", "--help"], /Usage: ax sync/],
+    [["openspec", "sync", "--help"], /Usage: ax openspec sync/],
+  ] as const) {
+    const io = cliOutput();
+    assert.equal(main([...args], io), 0);
+    assert.match(io.result.stdout, usage);
+    assert.equal(io.result.stderr, "");
+  }
+  assert.equal(exit.mock.callCount(), 0);
+});
 
 test("AX exposes sync/status/validate surfaces and keeps workflow commands absent", () => {
   const program = createProgram(() => undefined);

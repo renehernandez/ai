@@ -1,4 +1,4 @@
-#!/usr/bin/env tsx
+#!/usr/bin/env node
 import { readFileSync } from "node:fs";
 
 const VERDICTS = ["passed", "findings", "blocked", "not_applicable"] as const;
@@ -39,25 +39,33 @@ const DEFERRED_REQUIRED_FIELDS = ["item", "reason"] as const;
 type Command = "report-template" | "validate-report";
 type Finding = Record<string, string>;
 
-function main(): void {
-  const [command, ...args] = process.argv.slice(2);
-
-  if (!isCommand(command)) {
-    fail(
-      "Usage: ai-readiness-upkeep.ts <report-template|validate-report> [--file path]",
-    );
+export function main(
+  [command, ...args]: string[],
+  io: { out: (text: string) => void; err: (text: string) => void } = {
+    out: (text) => process.stdout.write(text),
+    err: (text) => process.stderr.write(text),
+  },
+): number {
+  try {
+    if (!isCommand(command)) {
+      throw new Error(
+        "Usage: ai-readiness-upkeep.ts <report-template|validate-report> [--file path]",
+      );
+    }
+    if (command === "report-template") io.out(`${reportTemplate()}\n`);
+    else {
+      validateReport(readInput(args));
+      io.out("ai_readiness_upkeep_report valid\n");
+    }
+    return 0;
+  } catch (error) {
+    io.err(`${(error as Error).message}\n`);
+    return 1;
   }
-
-  if (command === "report-template") {
-    printReportTemplate();
-    return;
-  }
-
-  validateReport(readInput(args));
 }
 
-function printReportTemplate(): void {
-  console.log(`ai_readiness_upkeep_report:
+function reportTemplate(): string {
+  return `ai_readiness_upkeep_report:
   verdict: passed | findings | blocked | not_applicable
   checked:
     surfaces:
@@ -91,7 +99,7 @@ function printReportTemplate(): void {
   deferred:
     - item: <candidate>
       reason: <why not part of this slice>
-`);
+`;
 }
 
 function validateReport(input: string): void {
@@ -207,13 +215,10 @@ function validateReport(input: string): void {
   }
 
   if (errors.length > 0) {
-    console.error(
+    throw new Error(
       `Invalid ai_readiness_upkeep_report:\n${errors.map((error) => `- ${error}`).join("\n")}`,
     );
-    process.exit(1);
   }
-
-  console.log("ai_readiness_upkeep_report valid");
 }
 
 function validateFindings(
@@ -407,7 +412,7 @@ function readInput(args: string[]): string {
   if (fileIndex !== -1) {
     const file = args[fileIndex + 1];
     if (!file) {
-      fail("--file requires a path");
+      throw new Error("--file requires a path");
     }
     return readFileSync(file, "utf8");
   }
@@ -438,9 +443,4 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function fail(message: string): never {
-  console.error(message);
-  process.exit(1);
-}
-
-main();
+if (import.meta.main) process.exitCode = main(process.argv.slice(2));

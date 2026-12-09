@@ -17,11 +17,16 @@ import { dirname, join, relative } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 
+import { main } from "../../scripts/ax.ts";
+import {
+  createRuntimeSource,
+  gitInit,
+  withoutGitRepositoryEnv,
+} from "../fixtures/ax-cli.ts";
+import { cliOutput } from "../fixtures/cli.ts";
+import { withProcessScope } from "../fixtures/process-scope.ts";
+
 const repoRoot = process.cwd();
-const runtimeScript = join(repoRoot, "scripts", "ax.ts");
-const tsxLoader = pathToFileURL(
-  join(repoRoot, "node_modules", "tsx", "dist", "loader.mjs"),
-).href;
 
 function withTempDir(callback: (root: string) => void): void {
   const root = mkdtempSync(join(tmpdir(), "ax-cli-integration-"));
@@ -36,146 +41,20 @@ function runAx(
   args: string[],
   input: { cwd: string; sourceRoot: string; env?: NodeJS.ProcessEnv },
 ): { status: number | null; stdout: string; stderr: string } {
-  const result = spawnSync(
-    process.execPath,
-    ["--import", tsxLoader, runtimeScript, ...args],
+  const io = cliOutput();
+  io.result.status = withProcessScope(
     {
       cwd: input.cwd,
-      encoding: "utf-8",
       env: {
-        ...process.env,
+        ...withoutGitRepositoryEnv(),
         AX_SOURCE_ROOT: input.sourceRoot,
         AX_ISOLATED_RUNTIME: "1",
         ...input.env,
       },
     },
+    () => main(args, io),
   );
-  return {
-    status: result.status,
-    stdout: result.stdout ?? "",
-    stderr: result.stderr ?? "",
-  };
-}
-
-function createRuntimeSource(root: string): {
-  sourceRoot: string;
-  configPath: string;
-  runtimeRoot: string;
-  installRoot: string;
-} {
-  const sourceRoot = join(root, "source");
-  const runtimeRoot = join(root, "runtime");
-  const installRoot = join(root, "installed");
-  for (const name of ["explore", "plan", "execute", "review", "finish"]) {
-    const skill = join(sourceRoot, "skills", name);
-    mkdirSync(skill, { recursive: true });
-    writeFileSync(
-      join(skill, "SKILL.md"),
-      `---\nname: ${name}\ndescription: ${name}\n---\n# ${name}\n`,
-      "utf-8",
-    );
-  }
-  mkdirSync(join(sourceRoot, "instructions"), { recursive: true });
-  writeFileSync(
-    join(sourceRoot, "instructions", "AGENTS.md"),
-    "# Agents\n",
-    "utf-8",
-  );
-  mkdirSync(join(sourceRoot, "rules"), { recursive: true });
-  writeFileSync(join(sourceRoot, "rules", "base.md"), "# Rule\n", "utf-8");
-  mkdirSync(join(sourceRoot, "hooks"), { recursive: true });
-  writeFileSync(
-    join(sourceRoot, "hooks", "startup.ts"),
-    "export {};\n",
-    "utf-8",
-  );
-  const configPath = join(sourceRoot, "ax.config.json");
-  writeFileSync(
-    configPath,
-    `${JSON.stringify(
-      {
-        version: 1,
-        runtime: {
-          retiredSkills: [],
-          canonicalSkillsDir: join(installRoot, "agents", "skills"),
-          skillSymlinkTargets: [
-            join(installRoot, "codex", "skills"),
-            join(installRoot, "claude", "skills"),
-          ],
-          instructionSymlinkTargets: {
-            agents: join(installRoot, "agents"),
-            codex: join(installRoot, "codex"),
-            claude: join(installRoot, "claude"),
-          },
-          hooks: {
-            sourceDir: "hooks",
-            canonicalDir: join(installRoot, "agents", "hooks"),
-            targets: {
-              codex: join(installRoot, "codex", "hooks"),
-              claude: join(installRoot, "claude", "hooks"),
-            },
-          },
-          openspec: {
-            tools: ["pi"],
-            canonicalSkillsDir: ".agents/skills",
-            canonicalCommandsDir: ".agents/commands",
-            skillTargets: { pi: ".pi/skills" },
-            commandTargets: { pi: ".pi/prompts" },
-          },
-        },
-        profiles: {
-          personal: {
-            include: ["modes"],
-            paths: [
-              { sourcePath: "instructions/AGENTS.md", targetPath: "AGENTS.md" },
-              "rules/base.md",
-            ],
-          },
-          work: {
-            include: ["modes", "fullscript"],
-            paths: [
-              { sourcePath: "instructions/AGENTS.md", targetPath: "AGENTS.md" },
-              "rules/base.md",
-            ],
-          },
-        },
-        blocks: {
-          modes: {
-            skills: [
-              {
-                localPath: "skills",
-                names: ["explore", "plan", "execute", "review", "finish"],
-              },
-            ],
-          },
-          fullscript: {
-            skills: [
-              {
-                url: "https://git.fullscript.invalid/ai/skills.git",
-                ref: "main",
-                basePath: ".",
-                names: ["private-skill"],
-              },
-            ],
-          },
-        },
-      },
-      null,
-      2,
-    )}\n`,
-    "utf-8",
-  );
-  return { sourceRoot, configPath, runtimeRoot, installRoot };
-}
-
-function gitInit(root: string): void {
-  mkdirSync(root, { recursive: true });
-  const result = spawnSync("git", ["init"], {
-    cwd: root,
-    encoding: "utf-8",
-    env: withoutGitRepositoryEnv(),
-  });
-  assert.equal(result.status, 0, result.stderr || result.stdout);
+  return io.result;
 }
 
 function createWorkSkillRemote(root: string): string {
@@ -207,6 +86,33 @@ function createWorkSkillRemote(root: string): string {
   }
   return pathToFileURL(remoteRoot).href;
 }
+
+test("shim install records the Node path and launcher independently of caller cwd", () => {
+  withTempDir((root) => {
+    const fixture = createRuntimeSource(root);
+    const target = join(root, "target");
+    const home = join(root, "home");
+    gitInit(target);
+    const result = runAx(["shim", "install"], {
+      cwd: target,
+      sourceRoot: fixture.sourceRoot,
+      env: { HOME: home },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const installed = JSON.parse(result.stdout);
+    assert.equal(installed.executable, true);
+    assert.equal(installed.sourceRoot, fixture.sourceRoot);
+    assert.equal(installed.shimPath, join(home, ".local/bin/ax"));
+    const script = readFileSync(installed.shimPath, "utf8");
+    assert.ok(script.includes(`node='${process.execPath}'`));
+    assert.ok(
+      script.includes(
+        `exec "$node" '${join(fixture.sourceRoot, "bin/ax.mjs")}' "$@"`,
+      ),
+    );
+    assert.match(script, /vp run ax shim install, then ax sync/);
+  });
+});
 
 test("CLI synchronizes an isolated runtime and reports offline local state", () => {
   withTempDir((root) => {
@@ -858,11 +764,3 @@ test("OpenSpec sync fails before mutation when the PATH CLI is unavailable", () 
     assert.equal(existsSync(join(target, "openspec")), false);
   });
 });
-
-function withoutGitRepositoryEnv(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  delete env.GIT_DIR;
-  delete env.GIT_WORK_TREE;
-  delete env.GIT_INDEX_FILE;
-  return env;
-}

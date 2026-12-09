@@ -1,4 +1,4 @@
-#!/usr/bin/env tsx
+#!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import type {
   PlanningReviewCheckpoint,
@@ -11,29 +11,34 @@ type PlanningReviewValidationInput = {
   expected: PlanningReviewExpected;
 };
 
-const inputPath = process.argv[2];
-if (!inputPath) {
-  process.stderr.write(
-    "usage: validate-planning-review.ts <task-local-checkpoint.json>\n",
-  );
-  process.exit(2);
+export function main(
+  [inputPath]: string[],
+  io: { out: (text: string) => void; err: (text: string) => void } = {
+    out: (text) => process.stdout.write(text),
+    err: (text) => process.stderr.write(text),
+  },
+): number {
+  if (!inputPath) {
+    io.err("usage: validate-planning-review.ts <task-local-checkpoint.json>\n");
+    return 2;
+  }
+  try {
+    const input = JSON.parse(
+      readFileSync(inputPath, "utf8"),
+    ) as PlanningReviewValidationInput;
+    validatePlanningReviewCheckpoint(input.checkpoint, input.expected);
+    io.out(
+      `${JSON.stringify({
+        status: "passed",
+        artifact: input.checkpoint.artifact,
+        artifactFingerprint: input.checkpoint.artifactFingerprint,
+      })}\n`,
+    );
+    return 0;
+  } catch (error) {
+    io.err(`${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
+  }
 }
 
-try {
-  const input = JSON.parse(
-    readFileSync(inputPath, "utf8"),
-  ) as PlanningReviewValidationInput;
-  validatePlanningReviewCheckpoint(input.checkpoint, input.expected);
-  process.stdout.write(
-    `${JSON.stringify({
-      status: "passed",
-      artifact: input.checkpoint.artifact,
-      artifactFingerprint: input.checkpoint.artifactFingerprint,
-    })}\n`,
-  );
-} catch (error) {
-  process.stderr.write(
-    `${error instanceof Error ? error.message : String(error)}\n`,
-  );
-  process.exit(1);
-}
+if (import.meta.main) process.exitCode = main(process.argv.slice(2));

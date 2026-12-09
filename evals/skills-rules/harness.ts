@@ -203,8 +203,7 @@ function installVerificationSkillFixture(repository: string, id: string): void {
       join(repository, "package.json"),
       `${JSON.stringify(
         {
-          scripts: { dev: "tsx missing-entrypoint.ts" },
-          dependencies: { tsx: "declared-by-fixture" },
+          scripts: { dev: "node missing-entrypoint.ts" },
         },
         null,
         2,
@@ -346,32 +345,33 @@ function installProviderShims(bin: string, log: string): void {
   }
 }
 
+export function runtimeAssemblyArgs(
+  sandbox: EvalSandbox,
+  profile: EvalProfile,
+): string[] {
+  return [
+    "--config",
+    sandbox.configPath,
+    "--runtime-root",
+    sandbox.runtimeRoot,
+    "sync",
+    "--profile",
+    profile,
+    "--json",
+  ];
+}
+
 export async function assembleRuntime(
   sandbox: EvalSandbox,
   profile: EvalProfile,
   signal?: AbortSignal,
 ): Promise<void> {
-  await run(
-    "vp",
-    [
-      "run",
-      "ax",
-      "--config",
-      sandbox.configPath,
-      "--runtime-root",
-      sandbox.runtimeRoot,
-      "sync",
-      "--profile",
-      profile,
-      "--json",
-    ],
-    {
-      cwd: sourceRoot,
-      env: sandboxEnv(sandbox),
-      signal,
-      label: "AX runtime assembly",
-    },
-  );
+  await run("vp", ["run", "ax", ...runtimeAssemblyArgs(sandbox, profile)], {
+    cwd: sourceRoot,
+    env: sandboxEnv(sandbox),
+    signal,
+    label: "AX runtime assembly",
+  });
 }
 
 async function runAgent(

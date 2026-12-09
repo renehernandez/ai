@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { main } from "../../skills/openspec-tasks/scripts/openspec-tasks.ts";
+import { cliOutput } from "../fixtures/cli.ts";
 
 function withTasks<T>(content: string, callback: (path: string) => T): T {
   const directory = mkdtempSync(join(tmpdir(), "openspec-tasks-script-"));
@@ -53,19 +53,11 @@ const validTasks = `# Tasks
 
 test("openspec-tasks CLI preserves parse and audit exit behavior", () => {
   const cli = (command: string, content: string) =>
-    withTasks(content, (path) =>
-      spawnSync(
-        "vp",
-        [
-          "exec",
-          "tsx",
-          "skills/openspec-tasks/scripts/openspec-tasks.ts",
-          command,
-          path,
-        ],
-        { encoding: "utf8" },
-      ),
-    );
+    withTasks(content, (path) => {
+      const io = cliOutput();
+      io.result.status = main([command, path], io);
+      return io.result;
+    });
   const parsed = cli("parse", validTasks);
   assert.equal(parsed.status, 0, parsed.stderr);
   assert.equal(parsed.stdout, runOpenSpecTasks("parse", validTasks).stdout);

@@ -28,8 +28,12 @@ export function expectedNitroRequest({
   return nitroRequest;
 }
 
-if (import.meta.main) {
-  if (process.argv.length !== 2)
-    throw new Error("Usage: nitro-request-policy.ts");
-  process.stdout.write(`${nitroRequest}\n`);
+export function main(
+  args: string[],
+  out: (text: string) => void = (text) => process.stdout.write(text),
+): void {
+  if (args.length !== 0) throw new Error("Usage: nitro-request-policy.ts");
+  out(`${nitroRequest}\n`);
 }
+
+if (import.meta.main) main(process.argv.slice(2));

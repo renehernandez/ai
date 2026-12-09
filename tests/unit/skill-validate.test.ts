@@ -244,14 +244,23 @@ description: Use when testing command examples.
 `;
 
 test("RED skill-portability: reject repo-root skill script command examples", () => {
-  for (const runner of ["pnpm", "vp"]) {
+  for (const command of ["node", "pnpm exec tsx", "vp exec tsx"]) {
     const { errors } = withTempSkill(
       "command-skill",
-      `${commandSkillMarkdown}\nRun \`${runner} exec tsx skills/command-skill/scripts/command.ts\`.\n`,
+      `${commandSkillMarkdown}\nRun \`${command} skills/command-skill/scripts/command.ts\`.\n`,
       (skillPath) => validateSkillFolder(skillPath),
     );
     assert.match(errors[0], /portable-boundary: .*skill folder/);
   }
+});
+
+test("GREEN skill-portability: allow a native helper command rooted in the skill", () => {
+  const { errors } = withTempSkill(
+    "command-skill",
+    `${commandSkillMarkdown}\nRun \`node scripts/command.ts\`.\n`,
+    (skillPath) => validateSkillFolder(skillPath),
+  );
+  assert.deepEqual(errors, []);
 });
 
 test("GREEN skill-portability: allow a vp helper command rooted in the skill", () => {

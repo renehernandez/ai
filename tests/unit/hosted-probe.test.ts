@@ -1,21 +1,14 @@
 // charter-contracts: pi-hosted
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import {
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import { waitHosted } from "../../hooks/pi/delivery-wait.ts";
 import {
   classifyRead,
   type Command,
+  main as probeMain,
   type ProbeOptions,
   probeHosted,
   probeLightweight,
@@ -23,22 +16,19 @@ import {
   requestNitro,
   snapshotCommand,
 } from "../../skills/finish/scripts/hosted-probe.ts";
+import {
+  main as collectorMain,
+  parseIncludedJsonPage,
+} from "../../skills/nitro-review-feedback/scripts/gitlab-evidence-collect.ts";
+import { main as nitroRequestPolicy } from "../../skills/nitro-review-feedback/scripts/nitro-request-policy.ts";
+import { cliOutput } from "../fixtures/cli.ts";
+import { runNitroGate } from "../../skills/nitro-review-feedback/scripts/nitro-feedback-gate-runner.ts";
 import { nitroNotes } from "../fixtures/nitro-review-notes.ts";
 
-test("the hosted probe prints structured JSON through a symlink", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "probe-link-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const link = join(dir, "probe.ts");
-  symlinkSync(
-    fileURLToPath(
-      new URL("../../skills/finish/scripts/hosted-probe.ts", import.meta.url),
-    ),
-    link,
-  );
-  const result = spawnSync(
-    process.execPath,
+test("the hosted probe prints structured JSON for an unsupported host", async () => {
+  const io = cliOutput();
+  await probeMain(
     [
-      link,
       "--artifact-url",
       "https://example.invalid/pull/1",
       "--head",
@@ -50,10 +40,9 @@ test("the hosted probe prints structured JSON through a symlink", (t) => {
       "--policy-evidence",
       "fixture",
     ],
-    { encoding: "utf8" },
+    io.out,
   );
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(JSON.parse(result.stdout).status, "awaiting-user");
+  assert.equal(JSON.parse(io.result.stdout).status, "awaiting-user");
 });
 
 const head = "a".repeat(40);
@@ -119,7 +108,9 @@ test("Nitro waits for the published head and posts even if the target tip moved"
       (program, args) => {
         if (program === process.execPath) {
           assert.match(args.at(-1) ?? "", /nitro-request-policy\.ts$/u);
-          return execFileSync(program, args, { encoding: "utf8" });
+          const io = cliOutput();
+          nitroRequestPolicy([], io.out);
+          return io.result.stdout;
         }
         if (program !== "glab")
           throw new Error(`Unexpected command: ${program}`);
@@ -376,30 +367,23 @@ function nitroFixture(
   const calls: string[] = [];
   const run: Command = (program, args, input) => {
     if (program !== "glab") {
-      if (args.includes("--parse-page")) {
+      assert.equal(program, process.execPath);
+      assert.ok(input);
+      const [script, command] = args.slice(-2);
+      if (command === "--parse-page") {
         if (race === "helper")
           return classifyOutput(program, args, {
             stderr: "Broken page parser",
           });
-        assert.ok(
-          args.some((arg) => arg.endsWith("gitlab-evidence-collect.ts")),
-        );
-        return execFileSync(program, args, {
-          input,
-          encoding: "utf8",
-          stdio: ["pipe", "pipe", "pipe"],
-        });
+        assert.match(script, /gitlab-evidence-collect\.ts$/u);
+        return `${JSON.stringify(parseIncludedJsonPage(input))}\n`;
       }
-      assert.ok(args.some((arg) => arg.endsWith("nitro-feedback-gate.ts")));
-      assert.ok(args.includes("validate-gitlab-evidence"));
-      const raw = JSON.parse(input ?? "");
+      assert.match(script, /nitro-feedback-gate\.ts$/u);
+      assert.equal(command, "validate-gitlab-evidence");
+      const raw = JSON.parse(input);
       assert.equal(raw.note_pages.length, 2);
       assert.equal(raw.mr.sha, head);
-      return execFileSync(program, args, {
-        input,
-        encoding: "utf8",
-        stdio: ["pipe", "pipe", "pipe"],
-      });
+      return classifyOutput(program, args, runNitroGate(command, input));
     }
     const path = args.at(-1) ?? "";
     calls.push(path);
@@ -658,35 +642,33 @@ test("rejects truncated GitLab pagination", () => {
     botLogin: "nitro",
     policyEvidence: "Fullscript work policy",
   };
-  const result = probeHosted(nitro, (program, args, input) =>
-    args.includes("--parse-page")
-      ? execFileSync(program, args, {
-          input,
-          encoding: "utf8",
-          stdio: ["pipe", "pipe", "pipe"],
-        })
-      : args.includes("--include")
-        ? "HTTP/2 200\n\n[]"
-        : JSON.stringify({
-            sha: head,
-            draft: false,
-            state: "opened",
-            head_pipeline: { id: 2, sha: head },
-          }),
-  );
+  const result = probeHosted(nitro, (_program, args, input) => {
+    if (args.includes("--parse-page")) {
+      const io = cliOutput();
+      collectorMain(["--parse-page"], {
+        out: io.out,
+        readStdin: () => input ?? "",
+      });
+      return io.result.stdout;
+    }
+    return args.includes("--include")
+      ? "HTTP/2 200\n\n[]"
+      : JSON.stringify({
+          sha: head,
+          draft: false,
+          state: "opened",
+          head_pipeline: { id: 2, sha: head },
+        });
+  });
   assert.equal(result.status, "awaiting-user");
   assert.match(result.evidence, /pagination/);
 });
 
-test("native Node probe CLI emits structured evidence without a TypeScript loader", () => {
-  const script = fileURLToPath(
-    new URL("../../skills/finish/scripts/hosted-probe.ts", import.meta.url),
-  );
-  const run = (ciPolicy: string) =>
-    spawnSync(
-      process.execPath,
+test("the probe CLI emits structured evidence and rejects invalid CI policy", async () => {
+  const run = async (ciPolicy: string) => {
+    const io = cliOutput();
+    await probeMain(
       [
-        script,
         "--artifact-url",
         options.artifactUrl,
         "--head",
@@ -698,21 +680,22 @@ test("native Node probe CLI emits structured evidence without a TypeScript loade
         "--policy-evidence",
         "fixture",
       ],
-      { encoding: "utf8", env: { ...process.env, NODE_OPTIONS: "", PATH: "" } },
+      io.out,
     );
+    return JSON.parse(io.result.stdout);
+  };
   for (const ciPolicy of ["required", "none"]) {
-    const { status, stderr, stdout } = run(ciPolicy);
-    assert.equal(status, 0, stderr);
-    const result = JSON.parse(stdout);
+    const result = await run(ciPolicy);
     assert.equal(result.status, "awaiting-user");
     assert.equal(result.artifactRead, false);
     assert.equal(result.ready, null);
     if (ciPolicy === "none")
       assert.match(result.evidence, /CI policy `none` requires Nitro/);
   }
-  const { status, stderr } = run("unexpected");
-  assert.equal(status, 1);
-  assert.match(stderr, /--ci-policy required\|not-required\|none/);
+  await assert.rejects(
+    run("unexpected"),
+    /--ci-policy required\|not-required\|none/,
+  );
 });
 
 const clock = Date.parse("2026-09-14T12:00:00Z");

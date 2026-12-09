@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { accessSync, constants, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -35,8 +35,6 @@ function isCopyMessageSpec(value: string): boolean {
   const spec = value.slice("npm:".length).trim();
   return /^pi-copy-message(@.+)?$/u.test(spec);
 }
-// The package re-reads the shared AX config on every search.
-const webSearchConfig = join(directory, "web-search.json");
 const usesWebSearch = (role: string) =>
   allowedTools(role).includes("web_search");
 const sideQuestionFlag = "--side-question";
@@ -160,6 +158,7 @@ export function launchArguments(
   argv: string[],
   table: RouteTable = readRoutes(),
   trusted = projectTrusted(process.cwd()),
+  assetRoot = directory,
 ): {
   contract: Contract;
   args: string[];
@@ -266,31 +265,41 @@ export function launchArguments(
     args.push("-e", copyMessagePackage);
   args.push(
     "-e",
-    join(directory, "enforcement.ts"),
+    join(assetRoot, "enforcement.ts"),
     "--tools",
     allowedTools(role).join(","),
   );
   return { contract, args, question };
 }
 
-function prepare(argv: string[]) {
-  const launch = launchArguments(argv);
-  accessSync(join(directory, "enforcement.ts"), constants.R_OK);
+function prepare(
+  argv: string[],
+  sourceEnv: NodeJS.ProcessEnv,
+  assetRoot: string,
+) {
+  const launch = launchArguments(
+    argv,
+    readRoutes(join(assetRoot, "routes.json")),
+    undefined,
+    assetRoot,
+  );
+  accessSync(join(assetRoot, "enforcement.ts"), constants.R_OK);
   if (
     launch.contract.role !== "side" &&
     !readFileSync(
-      join(directory, "prompts", `${launch.contract.role}.md`),
+      join(assetRoot, "prompts", `${launch.contract.role}.md`),
       "utf8",
     ).trim()
   )
     throw new Error("Mandatory Pi role prompt is empty");
   const env: NodeJS.ProcessEnv = {
-    ...launchEnvironment(launch.contract.provider),
+    ...launchEnvironment(launch.contract.provider, sourceEnv),
     AX_PI_CONTRACT: JSON.stringify(launch.contract),
   };
   if (launch.question) env[sideQuestionVariable] = launch.question;
   if (usesWebSearch(launch.contract.role)) {
     // Without its config the package would search with the conversation model.
+    const webSearchConfig = join(assetRoot, "web-search.json");
     accessSync(webSearchConfig, constants.R_OK);
     env.PI_WEB_SEARCH_CONFIG = webSearchConfig;
   }
@@ -298,24 +307,45 @@ function prepare(argv: string[]) {
 }
 
 // `tab.new` takes no labels, so a side session labels its own terminal; a failure does not stop it.
-function labelSideTerminal(env: NodeJS.ProcessEnv): void {
-  const terminal = env.HC_TERMINAL_ID?.trim();
-  if (terminal)
-    spawnSync("hc", ["label", terminal, "ax.role=side"], {
+type LaunchIo = {
+  env: NodeJS.ProcessEnv;
+  assetRoot: string;
+  start: (args: string[], env: NodeJS.ProcessEnv) => ChildProcess;
+  label: (args: string[], env: NodeJS.ProcessEnv) => void;
+  err: (text: string) => void;
+  exit: (code: number) => void;
+  relay: (child: ChildProcess) => void;
+};
+const cliIo: LaunchIo = {
+  env: process.env,
+  assetRoot: directory,
+  start: (args, env) =>
+    spawn("pi", args, {
       env,
-      stdio: "ignore",
-      timeout: 5000,
-    });
-}
+      stdio: ["inherit", "inherit", "inherit", "pipe"],
+    }),
+  label: (args, env) => {
+    spawnSync("hc", args, { env, stdio: "ignore", timeout: 5000 });
+  },
+  err: (text) => process.stderr.write(text),
+  exit: (code) => {
+    process.exitCode = code;
+  },
+  relay: (child) => {
+    // The terminal delivers Ctrl+C to Pi directly; hangup and termination are relayed.
+    process.on("SIGINT", () => {});
+    for (const signal of ["SIGHUP", "SIGTERM"] as const)
+      process.on(signal, () => child.kill(signal));
+  },
+};
 
 // Interactive Pi owns the herdr-core terminal; the launcher only enforces the adapter handshake and relays signals.
-export function launch(argv: string[]): void {
-  const { contract, args, env } = prepare(argv);
-  if (contract.role === "side") labelSideTerminal(env);
-  const child = spawn("pi", args, {
-    env,
-    stdio: ["inherit", "inherit", "inherit", "pipe"],
-  });
+export function launch(argv: string[], io = cliIo): void {
+  const { contract, args, env } = prepare(argv, io.env, io.assetRoot);
+  const terminal = env.HC_TERMINAL_ID?.trim();
+  if (contract.role === "side" && terminal)
+    io.label(["label", terminal, "ax.role=side"], env);
+  const child = io.start(args, env);
   let ready = false;
   let failed = false;
   const timer = setTimeout(
@@ -326,10 +356,10 @@ export function launch(argv: string[]): void {
     if (failed) return;
     failed = true;
     clearTimeout(timer);
-    process.stderr.write(`${message}\n`);
+    io.err(`${message}\n`);
     child.kill("SIGTERM");
     setTimeout(() => child.kill("SIGKILL"), 1000).unref();
-    process.exitCode = 78;
+    io.exit(78);
   }
   const handshake = child.stdio[3];
   if (!handshake || !("readable" in handshake))
@@ -351,19 +381,18 @@ export function launch(argv: string[]): void {
     clearTimeout(timer);
     if (!ready && !failed)
       fail("Pi exited without mandatory adapter initialization");
-    process.exitCode = failed ? 78 : (code ?? (signal ? 1 : 0));
+    io.exit(failed ? 78 : (code ?? (signal ? 1 : 0)));
   });
-  // The terminal delivers Ctrl+C to Pi directly; hangup and termination are relayed.
-  process.on("SIGINT", () => {});
-  for (const signal of ["SIGHUP", "SIGTERM"] as const)
-    process.on(signal, () => child.kill(signal));
+  io.relay(child);
 }
 
-if (import.meta.main) {
+export function main(args: string[], io = cliIo): void {
   try {
-    launch(process.argv.slice(2));
+    launch(args, io);
   } catch (error) {
-    process.stderr.write(`${(error as Error).message}\n`);
-    process.exitCode = 78;
+    io.err(`${(error as Error).message}\n`);
+    io.exit(78);
   }
 }
+
+if (import.meta.main) main(process.argv.slice(2));

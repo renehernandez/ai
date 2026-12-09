@@ -2,24 +2,26 @@
   "name": "ax",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": "^22.18.0 || ^24.11.0 || >=26.0.0"
+  },
   "bin": {
     "ax": "bin/ax.mjs"
   },
   "scripts": {
-    "ax": "tsx scripts/ax.ts",
-    "charter:validate": "tsx scripts/charter-validate.ts",
+    "ax": "node scripts/ax.ts",
+    "charter:validate": "node scripts/charter-validate.ts",
     "eval:skills-rules": "vitest --config vitest.evals.config.ts run",
     "lint-format": "vp check",
     "lint-format:write": "vp check --fix",
-    "pi:packages-install": "tsx scripts/pi-packages-install.ts",
-    "skills:corpus-report": "tsx scripts/skill-corpus-report.ts",
-    "skills:validate": "tsx scripts/skill-validate.ts",
-    "test": "node --import tsx --test --test-concurrency=4 tests/unit/*.test.ts tests/integration/*.test.ts",
-    "test:unit": "node --import tsx --test tests/unit/*.test.ts",
-    "test:integration": "node --import tsx --test tests/integration/*.test.ts"
+    "pi:packages-install": "node scripts/pi-packages-install.ts",
+    "skills:corpus-report": "node scripts/skill-corpus-report.ts",
+    "skills:validate": "node scripts/skill-validate.ts",
+    "test": "node --import ./tests/no-node-children.ts --test --test-concurrency=12 tests/unit/*.test.ts tests/integration/*.test.ts",
+    "test:unit": "node --import ./tests/no-node-children.ts --test tests/unit/*.test.ts",
+    "test:integration": "node --import ./tests/no-node-children.ts --test tests/integration/*.test.ts"
   },
   "devDependencies": {
-    "tsx": "^4.20.6",
     "typescript": "^5.9.3",
     "vite-plus": "1.9.0",
     "vitest": "5.1.2",

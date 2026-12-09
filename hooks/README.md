@@ -96,8 +96,8 @@ operating-system security boundary.
 Run the hook integration suite after changing the guards:
 
 ```bash
-vp exec tsx --test tests/integration/block-agent-force-push.test.ts
-vp exec tsx --test tests/integration/block-delete-outside-cwd.test.ts
+node --test tests/integration/block-agent-force-push.test.ts
+node --test tests/integration/block-delete-outside-cwd.test.ts
 ```
 
 Then run hook validation against isolated runtime roots before publication.

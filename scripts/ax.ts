@@ -1,4 +1,4 @@
-#!/usr/bin/env tsx
+#!/usr/bin/env node
 import {
   chmodSync,
   existsSync,
@@ -15,8 +15,8 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { Command } from "commander";
+import { fileURLToPath } from "node:url";
+import { Command, CommanderError } from "commander";
 import {
   inspectManagedConfigs,
   prepareManagedConfigs,
@@ -80,20 +80,36 @@ const SHIM_PATH = "~/.local/bin/ax";
 const SHIM_MARKER = "# AX_MANAGED_SHIM";
 const SHIM_SOURCE_ROOT_PREFIX = "# AX_SOURCE_ROOT=";
 
-export function main(): void {
-  const program = createProgram();
-  if (process.argv.length <= 2) {
-    program.outputHelp();
-    return;
+type CliIo = { out: (text: string) => void; err: (text: string) => void };
+const cliIo: CliIo = {
+  out: (text) => process.stdout.write(text),
+  err: (text) => process.stderr.write(text),
+};
+
+export function main(args: string[], io = cliIo): number {
+  let status = 0;
+  const program = createProgram((input) => {
+    status = executeParsedCommand(input, io.out);
+  }, io);
+  try {
+    if (args.length === 0) program.outputHelp();
+    else program.parse(args, { from: "user" });
+    return status;
+  } catch (error) {
+    if (error instanceof CommanderError) return error.exitCode;
+    io.err(`${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
   }
-  program.parse(process.argv);
 }
 
 export function createProgram(
   execute: CommandExecutor = executeParsedCommand,
+  io = cliIo,
 ): Command {
   const program = new Command();
   program
+    .configureOutput({ writeOut: io.out, writeErr: io.err })
+    .exitOverride()
     .name("ax")
     .description("Synchronize reusable local Agents Experience runtime assets")
     .showHelpAfterError("(add --help for additional information)")
@@ -114,11 +130,14 @@ export function createProgram(
   return program;
 }
 
-export function executeParsedCommand(input: ParsedArgs): void {
+export function executeParsedCommand(
+  input: ParsedArgs,
+  out = cliIo.out,
+): number {
   const context = createRuntimeInvocationContext(input.configPath);
   if (input.shimCommand) {
-    runShim(input.shimCommand, context);
-    return;
+    runShim(input.shimCommand, context, out);
+    return 0;
   }
   const config = readJson<AxRuntimeConfig>(context.configPath);
   const runtimeRoot = input.runtimeRoot
@@ -145,8 +164,8 @@ export function executeParsedCommand(input: ParsedArgs): void {
         recoveryFile: input.recoveryFile,
         confirm: confirmPrompt,
       });
-      printResult(result, input.json);
-      return;
+      printResult(out, result, input.json);
+      return 0;
     }
     const report =
       input.command === "validate"
@@ -158,15 +177,12 @@ export function executeParsedCommand(input: ParsedArgs): void {
             targetRoot: context.targetRoot,
             config: openSpecConfig ?? {},
           });
-    printResult(report, input.json);
-    if (
-      input.command === "status" &&
+    printResult(out, report, input.json);
+    return input.command === "status" &&
       !report.ok &&
       report.state !== "missing"
-    ) {
-      process.exitCode = 1;
-    }
-    return;
+      ? 1
+      : 0;
   }
 
   if (input.scope === "configs") {
@@ -176,11 +192,8 @@ export function executeParsedCommand(input: ParsedArgs): void {
         : input.command === "validate"
           ? validateManagedConfigs(managedConfigOptions)
           : inspectManagedConfigs(managedConfigOptions);
-    printResult(result, input.json);
-    if ("ok" in result && !result.ok) {
-      process.exitCode = 1;
-    }
-    return;
+    printResult(out, result, input.json);
+    return "ok" in result && !result.ok ? 1 : 0;
   }
 
   if (input.command === "sync") {
@@ -206,6 +219,7 @@ export function executeParsedCommand(input: ParsedArgs): void {
         }
       : undefined;
     printResult(
+      out,
       managedConfigs
         ? {
             ...result,
@@ -220,7 +234,7 @@ export function executeParsedCommand(input: ParsedArgs): void {
         : result,
       input.json,
     );
-    return;
+    return 0;
   }
   const report =
     input.command === "validate"
@@ -249,6 +263,7 @@ export function executeParsedCommand(input: ParsedArgs): void {
       : inspectManagedConfigs(managedConfigOptions);
   const ok = report.ok && (managedConfigs?.ok ?? true);
   printResult(
+    out,
     {
       ...report,
       ok,
@@ -257,9 +272,7 @@ export function executeParsedCommand(input: ParsedArgs): void {
     },
     input.json,
   );
-  if (!ok) {
-    process.exitCode = 1;
-  }
+  return ok ? 0 : 1;
 }
 
 export function createRuntimeInvocationContext(
@@ -417,19 +430,19 @@ function runtimeCommands(): RuntimeCommand[] {
   return ["sync", "status", "validate"];
 }
 
-function printResult(value: unknown, json?: boolean): void {
+function printResult(out: CliIo["out"], value: unknown, json?: boolean): void {
   if (json) {
-    console.log(JSON.stringify(value, null, 2));
+    out(`${JSON.stringify(value, null, 2)}\n`);
     return;
   }
   const record = value as Record<string, unknown>;
   for (const [key, child] of Object.entries(record)) {
     if (Array.isArray(child)) {
-      console.log(`${key}: ${child.length === 0 ? "[]" : child.join(", ")}`);
+      out(`${key}: ${child.length === 0 ? "[]" : child.join(", ")}\n`);
     } else if (child && typeof child === "object") {
-      console.log(`${key}: ${JSON.stringify(child)}`);
+      out(`${key}: ${JSON.stringify(child)}\n`);
     } else {
-      console.log(`${key}: ${String(child)}`);
+      out(`${key}: ${String(child)}\n`);
     }
   }
 }
@@ -451,6 +464,7 @@ function readPromptLine(message: string): string {
 function runShim(
   command: ShimCommand,
   context: RuntimeInvocationContext,
+  out: CliIo["out"],
 ): void {
   const shimPath = expandPath(SHIM_PATH, context.sourceRoot);
   if (command === "install") {
@@ -469,8 +483,8 @@ function runShim(
   }
   const stats = lstatIfExists(shimPath);
   const pathEntries = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
-  console.log(
-    JSON.stringify(
+  out(
+    `${JSON.stringify(
       {
         shimPath,
         installed: Boolean(stats),
@@ -483,13 +497,22 @@ function runShim(
       },
       null,
       2,
-    ),
+    )}\n`,
   );
 }
 
-function renderManagedShim(sourceRoot: string): string {
-  const quoted = sourceRoot.replace(/'/g, `'"'"'`);
-  return `#!/bin/sh\n${SHIM_MARKER}\n${SHIM_SOURCE_ROOT_PREFIX}${sourceRoot}\nexec node '${quoted}/bin/ax.mjs' "$@"\n`;
+export function renderManagedShim(sourceRoot: string): string {
+  const quote = (path: string) => `'${path.replace(/'/g, `'"'"'`)}'`;
+  return `#!/bin/sh
+${SHIM_MARKER}
+${SHIM_SOURCE_ROOT_PREFIX}${sourceRoot}
+node=${quote(process.execPath)}
+if [ ! -x "$node" ]; then
+  printf 'AX shim cannot execute Node.js at %s. From the AI repo, run vp run ax shim install, then ax sync.\\n' "$node" >&2
+  exit 1
+fi
+exec "$node" ${quote(join(sourceRoot, "bin/ax.mjs"))} "$@"
+`;
 }
 
 function isManagedShim(path: string): boolean {
@@ -585,13 +608,10 @@ function realPathIfPossible(path: string): string {
 }
 
 if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+  import.meta.main ??
+  (process.argv[1] !== undefined &&
+    realPathIfPossible(process.argv[1]) ===
+      realPathIfPossible(fileURLToPath(import.meta.url)))
 ) {
-  try {
-    main();
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : error);
-    process.exit(1);
-  }
+  process.exitCode = main(process.argv.slice(2));
 }

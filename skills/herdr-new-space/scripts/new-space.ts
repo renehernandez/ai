@@ -93,100 +93,114 @@ function childEnv() {
   for (const name of GIT_LOCAL_ENV) delete env[name];
   return env;
 }
-export const runProcess: Runner = (command, args, options = {}) => {
-  const timeout = options.timeout ?? BUDGET.probe;
-  return new Promise((resolveRun) => {
-    let timer: NodeJS.Timeout | undefined;
-    let settled = false;
-    let stopping: string | undefined;
-    let closed = false;
-    let size = 0;
-    const chunks = { stdout: [] as Buffer[], stderr: [] as Buffer[] };
-    const output = () => ({
-      stdout: Buffer.concat(chunks.stdout).toString("utf8"),
-      stderr: Buffer.concat(chunks.stderr).toString("utf8"),
-    });
-    const done = (result: RunResult) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolveRun(result);
-    };
-    // execFile drops `detached`, so the runner spawns and buffers the output itself.
-    const child = spawn(command, args, {
-      cwd: options.cwd,
+const processIo = {
+  groups: GROUPS,
+  start: (command: string, args: string[], cwd?: string) =>
+    spawn(command, args, {
+      cwd,
       env: childEnv(),
       detached: GROUPS,
       stdio: ["ignore", "pipe", "pipe"],
-    });
-    for (const name of ["stdout", "stderr"] as const)
-      child[name].on("data", (chunk: Buffer) => {
-        size += chunk.length;
-        if (size > MAX_BUFFER) return stop("output exceeded the buffer");
-        chunks[name].push(chunk);
+    }),
+  signalGroup: (pid: number, signal: NodeJS.Signals | 0) =>
+    process.kill(-pid, signal),
+  now: () => performance.now(),
+};
+
+export function createProcessRunner(io = processIo): Runner {
+  return (command, args, options = {}) => {
+    const timeout = options.timeout ?? BUDGET.probe;
+    return new Promise((resolveRun) => {
+      let timer: NodeJS.Timeout | undefined;
+      let settled = false;
+      let stopping: string | undefined;
+      let closed = false;
+      let size = 0;
+      const chunks = { stdout: [] as Buffer[], stderr: [] as Buffer[] };
+      const output = () => ({
+        stdout: Buffer.concat(chunks.stdout).toString("utf8"),
+        stderr: Buffer.concat(chunks.stderr).toString("utf8"),
       });
-    child.on("error", (error) => {
-      if (!stopping) done({ code: null, ...output(), failure: error.message });
-    });
-    child.on("close", (code, signalName) => {
-      closed = true;
-      if (stopping) return;
-      if (signalName)
-        return done({
-          code: null,
-          ...output(),
-          failure: `killed by ${signalName}`,
-        });
-      done({ code: code ?? 1, ...output() });
-    });
-    // A signal to the child's group; true while the group (or, without groups, the child) exists.
-    const signal = (name: NodeJS.Signals | 0) => {
-      if (!GROUPS || child.pid === undefined) {
-        if (name) child.kill(name);
-        return child.exitCode === null && child.signalCode === null;
-      }
-      try {
-        process.kill(-child.pid, name);
-        return true;
-      } catch (e) {
-        return (e as NodeJS.ErrnoException).code !== "ESRCH";
-      }
-    };
-    // Polls until the group is gone and the output has closed, or `limit` ms pass.
-    const wait = (limit: number, next: () => void) => {
-      const until = performance.now() + limit;
-      const poll = () => {
-        if (closed && !signal(0))
-          return done({ code: null, ...output(), failure: stopping });
-        if (performance.now() >= until) return next();
-        timer = setTimeout(poll, 20);
+      const done = (result: RunResult) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolveRun(result);
       };
-      poll();
-    };
-    // Ends the run with `failure`: SIGTERM, SIGKILL a grace later, abandoned a grace after that.
-    function stop(failure: string) {
-      if (stopping || settled) return;
-      stopping = failure;
-      clearTimeout(timer);
-      signal("SIGTERM");
-      wait(BUDGET.grace, () => {
-        signal("SIGKILL");
-        wait(BUDGET.grace, () => {
-          child.stdout.destroy();
-          child.stderr.destroy();
-          child.unref();
-          done({
+      // execFile drops `detached`, so the runner spawns and buffers the output itself.
+      const child = io.start(command, args, options.cwd);
+      for (const name of ["stdout", "stderr"] as const)
+        child[name].on("data", (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > MAX_BUFFER) return stop("output exceeded the buffer");
+          chunks[name].push(chunk);
+        });
+      child.on("error", (error) => {
+        if (!stopping)
+          done({ code: null, ...output(), failure: error.message });
+      });
+      child.on("close", (code, signalName) => {
+        closed = true;
+        if (stopping) return;
+        if (signalName)
+          return done({
             code: null,
-            stdout: "",
-            stderr: "",
-            failure: `${failure} and did not finish within ${2 * BUDGET.grace} ms of being stopped`,
+            ...output(),
+            failure: `killed by ${signalName}`,
+          });
+        done({ code: code ?? 1, ...output() });
+      });
+      // A signal to the child's group; true while the group (or, without groups, the child) exists.
+      const signal = (name: NodeJS.Signals | 0) => {
+        if (!io.groups || child.pid === undefined) {
+          if (name) child.kill(name);
+          return child.exitCode === null && child.signalCode === null;
+        }
+        try {
+          io.signalGroup(child.pid, name);
+          return true;
+        } catch (e) {
+          return (e as NodeJS.ErrnoException).code !== "ESRCH";
+        }
+      };
+      // Polls until the group is gone and the output has closed, or `limit` ms pass.
+      const wait = (limit: number, next: () => void) => {
+        const until = io.now() + limit;
+        const poll = () => {
+          if (closed && !signal(0))
+            return done({ code: null, ...output(), failure: stopping });
+          if (io.now() >= until) return next();
+          timer = setTimeout(poll, 20);
+        };
+        poll();
+      };
+      // Ends the run with `failure`: SIGTERM, SIGKILL a grace later, abandoned a grace after that.
+      function stop(failure: string) {
+        if (stopping || settled) return;
+        stopping = failure;
+        clearTimeout(timer);
+        signal("SIGTERM");
+        wait(BUDGET.grace, () => {
+          signal("SIGKILL");
+          wait(BUDGET.grace, () => {
+            child.stdout.destroy();
+            child.stderr.destroy();
+            child.unref();
+            done({
+              code: null,
+              stdout: "",
+              stderr: "",
+              failure: `${failure} and did not finish within ${2 * BUDGET.grace} ms of being stopped`,
+            });
           });
         });
-      });
-    }
-    timer = setTimeout(() => stop(`timed out after ${timeout} ms`), timeout);
-  });
-};
+      }
+      timer = setTimeout(() => stop(`timed out after ${timeout} ms`), timeout);
+    });
+  };
+}
+
+export const runProcess = createProcessRunner();
 
 // A word as one POSIX shell word, so a printed command can be pasted as is.
 export function shellQuote(word: string): string {

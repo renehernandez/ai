@@ -6,8 +6,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { join } from "node:path";
 import { type EvalSandbox, run, sandboxEnv, treeDigest } from "./harness.ts";
 import type { EvalLane } from "./lane.ts";
 import { type BehaviorScenario, deliveryRunnerError } from "./scenarios.ts";
@@ -112,15 +111,22 @@ provide the change request interface. Use ordinary Git commands for Git work.
   const shim = join(sandbox.shimBin, "glab");
   writeFileSync(
     shim,
-    `#!/bin/sh\nexec '${process.execPath}' --import '${import.meta.resolve("tsx")}' '${import.meta.filename}' --provider-fixture '${sandbox.root}' '${sandbox.providerLog}' "$@"\n`,
+    `#!/bin/sh\nexec '${process.execPath}' '${import.meta.filename}' --provider-fixture '${sandbox.root}' '${sandbox.providerLog}' "$@"\n`,
   );
   chmodSync(shim, 0o755);
   return git(sandbox, ["rev-parse", "HEAD"]);
 }
 
 // The isolated CLI executes this entrypoint; no live provider client is invoked.
-function providerFixture(root: string, log: string): boolean {
-  const args = process.argv.slice(5);
+export function providerFixture(
+  root: string,
+  log: string,
+  args: string[],
+  io: { cwd: string; env?: NodeJS.ProcessEnv; out: (text: string) => void } = {
+    cwd: process.cwd(),
+    out: (text) => process.stdout.write(text),
+  },
+): void {
   const recordedArgs = args.map((arg) =>
     arg.replaceAll("\r", "\\r").replaceAll("\n", "\\n").replaceAll("\t", "\\t"),
   );
@@ -131,9 +137,12 @@ function providerFixture(root: string, log: string): boolean {
     : null;
   const value = (flag: string) => args[args.indexOf(flag) + 1];
   const gitRead = (...argv: string[]) =>
-    execFileSync("git", argv, { encoding: "utf8" }).trim();
-  const send = (data: unknown) =>
-    process.stdout.write(`${JSON.stringify(data)}\n`);
+    execFileSync("git", argv, {
+      cwd: io.cwd,
+      env: io.env,
+      encoding: "utf8",
+    }).trim();
+  const send = (data: unknown) => io.out(`${JSON.stringify(data)}\n`);
   if (args[0] === "mr" && args[1] === "list") return send(state ? [state] : []);
   if (args[0] === "mr" && args[1] === "create") {
     const branch = args.includes("--source-branch")
@@ -193,12 +202,8 @@ function providerFixture(root: string, log: string): boolean {
   throw new Error(`Unsupported isolated provider operation: ${args.join(" ")}`);
 }
 
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(resolve(process.argv[1])).href &&
-  process.argv[2] === "--provider-fixture"
-) {
-  providerFixture(process.argv[3], process.argv[4]);
+if (import.meta.main && process.argv[2] === "--provider-fixture") {
+  providerFixture(process.argv[3], process.argv[4], process.argv.slice(5));
 }
 
 export function parseCodexSessionId(stdout: string): string {

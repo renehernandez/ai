@@ -1205,10 +1205,13 @@ test("Nitro gate CLI preserves hosted-probe stdin and crash behavior", () => {
         "invalid raw GitLab Nitro evidence:\n- a source-head push occurred after the latest Nitro request; request again\n",
     },
   );
-  const crash = runNitroGateCli("validate-gitlab-evidence", "null", "stdin");
-  assert.ok(crash.status !== null && crash.status !== 0);
-  assert.equal(crash.stdout, "");
-  assert.match(crash.stderr, /TypeError: Cannot read properties of null/);
+  assert.throws(
+    () => runNitroGateCli("validate-gitlab-evidence", "null", "stdin"),
+    {
+      name: "TypeError",
+      message: /Cannot read properties of null/,
+    },
+  );
   assertCli("normalize-feedback", providerObservation(), "stdin", {
     status: 0,
     stdout: `nitro_feedback_gate:

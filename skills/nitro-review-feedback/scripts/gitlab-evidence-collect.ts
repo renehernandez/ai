@@ -1,7 +1,5 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 
 type GitLabPage<T> = {
   page: number;
@@ -80,18 +78,24 @@ function fetchJson(endpoint: string): Record<string, unknown> {
   ) as Record<string, unknown>;
 }
 
-function main(): void {
-  if (process.argv[2] === "--parse-page") {
-    if (process.argv.length !== 3) {
+export function main(
+  args: string[],
+  io: {
+    out: (text: string) => void;
+    readStdin: () => string;
+  } = {
+    out: (text) => process.stdout.write(text),
+    readStdin: () => readFileSync(0, "utf8"),
+  },
+): void {
+  if (args[0] === "--parse-page") {
+    if (args.length !== 1) {
       throw new Error("usage: gitlab-evidence-collect --parse-page < response");
     }
-    process.stdout.write(
-      `${JSON.stringify(parseIncludedJsonPage(readFileSync(0, "utf8")))}\n`,
-    );
+    io.out(`${JSON.stringify(parseIncludedJsonPage(io.readStdin()))}\n`);
     return;
   }
-  const [iid, artifactLifecycle, artifactClassification] =
-    process.argv.slice(2);
+  const [iid, artifactLifecycle, artifactClassification] = args;
   if (!iid || !artifactLifecycle || !artifactClassification) {
     throw new Error(
       "usage: gitlab-evidence-collect <mr-iid> <artifact-lifecycle> <artifact-classification>",
@@ -99,7 +103,7 @@ function main(): void {
   }
   const endpoint = `projects/:fullpath/merge_requests/${iid}`;
   const mr = fetchJson(endpoint);
-  process.stdout.write(
+  io.out(
     `${JSON.stringify(
       {
         context: {
@@ -121,9 +125,4 @@ function main(): void {
   );
 }
 
-const invokedPath = process.argv[1]
-  ? pathToFileURL(resolve(process.argv[1])).href
-  : "";
-if (import.meta.url === invokedPath) {
-  main();
-}
+if (import.meta.main) main(process.argv.slice(2));

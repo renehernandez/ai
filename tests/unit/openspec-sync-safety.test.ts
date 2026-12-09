@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -15,7 +16,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 
 import {
   gitDirtyPaths,
@@ -81,8 +82,11 @@ const defaultConfig: OpenSpecConfig = {
   commandTargets: { pi: ".pi/prompts" },
 };
 
-function withRepository(callback: (root: string) => void): void {
-  const root = createRepository();
+function withRepository(
+  callback: (root: string) => void,
+  seed?: "configured",
+): void {
+  const root = createRepository(seed);
   try {
     callback(root);
   } finally {
@@ -90,9 +94,21 @@ function withRepository(callback: (root: string) => void): void {
   }
 }
 
-function createRepository(): string {
+const fixtures = mkdtempSync(join(tmpdir(), "openspec-sync-fixtures-"));
+after(() => rmSync(fixtures, { force: true, recursive: true }));
+
+function createRepository(seed?: "configured"): string {
+  const template = join(fixtures, seed ?? "empty");
+  if (!existsSync(template)) {
+    mkdirSync(template);
+    git(template, ["init", "--template="]);
+    if (seed === "configured") {
+      writeConfiguredInventory(template);
+      commitFixture(template);
+    }
+  }
   const root = mkdtempSync(join(tmpdir(), "openspec-sync-safety-"));
-  git(root, ["init"]);
+  cpSync(template, root, { recursive: true, verbatimSymlinks: true });
   return root;
 }
 
@@ -479,19 +495,8 @@ test("detects altered generated bodies and contradictory trigger metadata", () =
 });
 
 test("generated lifecycle overlays converge twice and hard-block archive bypasses", () => {
-  const root = createRepository();
+  const root = createRepository("configured");
   try {
-    writeConfiguredInventory(root);
-    git(root, ["add", "."]);
-    git(root, [
-      "-c",
-      "user.name=AX Test",
-      "-c",
-      "user.email=ax@example.test",
-      "commit",
-      "-m",
-      "fixture",
-    ]);
     const bin = join(root, "bin");
     mkdirSync(bin);
     const fakeOpenSpec = join(bin, "openspec");
@@ -674,10 +679,8 @@ test("rejects unsafe OpenSpec config parents and non-regular config nodes", () =
 
 test("status and validate locate OpenSpec without executing it", () => {
   withRepository((root) => {
-    writeConfiguredInventory(root);
     const bin = join(root, "bin");
     const invocationLog = join(root, "openspec-invocations.log");
-    commitFixture(root);
     mkdirSync(bin);
     const fakeOpenSpec = join(bin, "openspec");
     writeFileSync(
@@ -707,22 +710,11 @@ test("status and validate locate OpenSpec without executing it", () => {
     } finally {
       process.env.PATH = previousPath;
     }
-  });
+  }, "configured");
 });
 
 test("OpenSpec planning refuses a touched-path edit before transaction preparation", () => {
   withRepository((root) => {
-    writeConfiguredInventory(root);
-    git(root, ["add", "."]);
-    git(root, [
-      "-c",
-      "user.name=AX Test",
-      "-c",
-      "user.email=ax@example.test",
-      "commit",
-      "-m",
-      "fixture",
-    ]);
     const fakeRoot = mkdtempSync(join(tmpdir(), "openspec-concurrent-bin-"));
     const fakeOpenSpec = join(fakeRoot, "openspec");
     writeFileSync(fakeOpenSpec, generatorScript(), "utf-8");
@@ -754,7 +746,7 @@ test("OpenSpec planning refuses a touched-path edit before transaction preparati
       process.env.PATH = previousPath;
       rmSync(fakeRoot, { force: true, recursive: true });
     }
-  });
+  }, "configured");
 });
 
 test("OpenSpec recovery preserves unmanaged drift and later status reports it", () => {
@@ -858,18 +850,6 @@ test("fails closed outside Git and parses porcelain-z paths literally", () => {
 
 test("sync refuses to overwrite a dirty managed OpenSpec path", () => {
   withRepository((root) => {
-    writeConfiguredInventory(root);
-    git(root, ["add", "."]);
-    git(root, [
-      "-c",
-      "user.name=AX Test",
-      "-c",
-      "user.email=ax@example.test",
-      "commit",
-      "-m",
-      "fixture",
-    ]);
-
     const dirtySkill = join(
       root,
       ".agents",
@@ -896,7 +876,7 @@ test("sync refuses to overwrite a dirty managed OpenSpec path", () => {
       process.env.PATH = previousPath;
     }
     assert.equal(readFileSync(dirtySkill, "utf-8"), dirtyContent);
-  });
+  }, "configured");
 });
 
 function generatorScript(
@@ -907,35 +887,45 @@ function generatorScript(
     argvLog?: string;
   } = {},
 ): string {
-  const archiveSkill = archiveFixture("skill");
-  const archivePrompt = archiveFixture("prompt");
-  const skills = options.extras
-    ? [...skillNames, "openspec-sync-specs", "openspec-unknown"]
-    : skillNames;
-  const prompts = options.extras
-    ? [...commandNames, "sync.md", "unknown.md"]
-    : commandNames;
-  const generated = options.noOutput
-    ? []
-    : [
-        ...skills.map(
-          (name) =>
-            `mkdir -p .pi/skills/${name}\ncat > .pi/skills/${name}/SKILL.md <<'EOF'\n${name === "openspec-archive-change" ? archiveSkill : `---\nname: ${name}\ndescription: upstream\n---\n# Generated ${name}\n${upstreamBody(name)}`}EOF`,
-        ),
-        "mkdir -p .pi/prompts",
-        ...prompts
-          .filter((name) => !options.omitArchive || name !== "archive.md")
-          .map(
-            (name) =>
-              `cat > .pi/prompts/opsx-${name} <<'EOF'\n${name === "archive.md" ? archivePrompt : `---\ndescription: upstream\n---\n$@\n# Generated ${name}\n${upstreamBody(name)}`}EOF`,
-          ),
-      ];
+  const template = join(
+    fixtures,
+    `generated-${Boolean(options.extras)}-${Boolean(options.omitArchive)}`,
+  );
+  if (!options.noOutput && !existsSync(template)) {
+    const skills = options.extras
+      ? [...skillNames, "openspec-sync-specs", "openspec-unknown"]
+      : skillNames;
+    for (const name of skills) {
+      const skill = join(template, ".pi/skills", name);
+      mkdirSync(skill, { recursive: true });
+      writeFileSync(
+        join(skill, "SKILL.md"),
+        name === "openspec-archive-change"
+          ? archiveFixture("skill")
+          : `---\nname: ${name}\ndescription: upstream\n---\n# Generated ${name}\n${upstreamBody(name)}`,
+      );
+    }
+    const prompts = options.extras
+      ? [...commandNames, "sync.md", "unknown.md"]
+      : commandNames;
+    const promptDir = join(template, ".pi/prompts");
+    mkdirSync(promptDir, { recursive: true });
+    for (const name of prompts) {
+      if (options.omitArchive && name === "archive.md") continue;
+      writeFileSync(
+        join(promptDir, `opsx-${name}`),
+        name === "archive.md"
+          ? archiveFixture("prompt")
+          : `---\ndescription: upstream\n---\n$@\n# Generated ${name}\n${upstreamBody(name)}`,
+      );
+    }
+  }
   return [
     "#!/bin/sh",
     "set -eu",
     options.argvLog ? `printf '%s\\n' "$@" >> '${options.argvLog}'` : "",
     'if [ "$1" = "--version" ]; then echo "openspec-test 1.0"; exit 0; fi',
-    ...generated,
+    options.noOutput ? "" : `cp -R '${template}/.' .`,
     "",
   ].join("\n");
 }
