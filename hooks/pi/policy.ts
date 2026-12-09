@@ -7,7 +7,6 @@ import { evaluateCommand } from "../block-delete-outside-cwd.ts";
 import {
   basename,
   isShellCommandFlag,
-  runnerScriptIndex,
   SHELLS,
   type ShellWord,
   tokenize,
@@ -174,7 +173,22 @@ function reviewerGit(command: string): boolean {
   );
 }
 
-const terminalControls = new Set([
+const coreInspection = new Set([
+  "ls",
+  "get",
+  "read",
+  "wait",
+  "events",
+  "templates",
+  "schema",
+  "--help",
+  "-h",
+  "--skill",
+  "--version",
+  "-V",
+  "--licenses",
+]);
+const controlWords = new Set([
   "run",
   "send",
   "keys",
@@ -186,47 +200,58 @@ const terminalControls = new Set([
   "label",
   "put",
   "connect",
+  "exec",
+  "file",
+  "server",
+  "machine",
+  "update",
+  "do",
 ]);
+const couldControl = (word: ShellWord) =>
+  word.dynamic || controlWords.has(word.value);
 
 function controlsTerminal(words: ShellWord[]): boolean {
   const { words: unwrapped, splitCommand, splitArgs = [] } = unwrap(words);
-  if (splitCommand && !splitCommand.dynamic) {
+  if (splitCommand) {
     const commands = tokenize(splitCommand.value);
     const last = commands.pop() ?? [];
     return [...commands, [...last, ...splitArgs]].some(controlsTerminal);
   }
+  // Runners can put options and subcommands before the script. Match its name, not runner syntax.
+  if (unwrapped.some(({ value }) => basename(value) === "delivery.ts"))
+    return true;
   const [program, ...args] = unwrapped;
-  const executable = basename(program?.value ?? "");
-  if (executable === "hc") {
-    const index = args.findIndex(
-      ({ value }) => !["--json", "--table", "--"].includes(value),
-    );
-    if (index < 0) return true; // The interactive picker can start a terminal.
-    const action = args[index].value;
-    return (
-      terminalControls.has(action) ||
-      (action === "server" &&
-        ["start", "stop", "restart"].includes(args[index + 1]?.value))
-    );
-  }
-  if (executable === "herdr-app") return args[0]?.value === "do";
-  if (executable === "node") {
-    const script = runnerScriptIndex(unwrapped);
-    return (
-      script !== undefined &&
-      /(?:^|\/)hooks\/pi\/delivery\.ts$/u.test(unwrapped[script].value)
+  if (!program) return false;
+  const executable = basename(program.value);
+  const actions = args.filter(
+    ({ value }) => !["--json", "--table", "--"].includes(value),
+  );
+  const [action, subcommand] = actions;
+  if (executable === "hc" || executable === "herdr-core") {
+    if (!action || action.dynamic) return true; // No action opens the interactive picker.
+    if (coreInspection.has(action.value)) return false;
+    return !(
+      subcommand &&
+      !subcommand.dynamic &&
+      ((action.value === "file" && subcommand.value === "read") ||
+        (action.value === "server" && subcommand.value === "status") ||
+        (action.value === "machine" && subcommand.value === "ls"))
     );
   }
+  if (executable === "herdr-app")
+    return action?.dynamic === true || action?.value === "do";
   if (SHELLS.has(executable)) {
     const flag = args.findIndex(({ value }) => isShellCommandFlag(value));
     const nested = flag < 0 ? undefined : args[flag + 1];
-    return (
-      !!nested &&
-      !nested.dynamic &&
-      tokenize(nested.value).some(controlsTerminal)
-    );
+    return !!nested && tokenize(nested.value).some(controlsTerminal);
   }
-  return false;
+  // A variable executable may name either CLI; flags can shift its action word.
+  return (
+    program.dynamic &&
+    (!action ||
+      couldControl(action) ||
+      (action.value.startsWith("-") && actions.slice(1).some(couldControl)))
+  );
 }
 
 export function toolDenial(

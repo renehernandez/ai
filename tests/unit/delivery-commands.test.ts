@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   appendFile,
   mkdtemp,
@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { cleanup } from "../../hooks/pi/delivery-cleanup.ts";
 import {
   finalReply,
@@ -46,6 +47,65 @@ const message = (
     parentId: parent ? String(parent) : null,
     message: { role, content, stopReason },
   }) + "\n";
+
+test("the delivery CLI requires a managed contract for Herdr dispatch", () => {
+  const script = fileURLToPath(
+    new URL("../../hooks/pi/delivery.ts", import.meta.url),
+  );
+  // Unexpected options stop allowed callers before the CLI can invoke Herdr.
+  const startImplementer = [
+    "start",
+    "implementer",
+    "brief",
+    "--assignment",
+    "x",
+  ];
+  const startReviewer = ["start", "reviewer", "brief", "--assignment", "x"];
+  const followUp = ["follow-up", "tchild", "brief", "--route", "x"];
+  const contract = (role: string) =>
+    JSON.stringify({
+      role,
+      provider: "test",
+      model: "sol",
+      thinking: "high",
+      nonce: "test",
+    });
+  const attempt = (args: string[], caller?: string, roleContract?: string) => {
+    const result = spawnSync(process.execPath, [script, ...args], {
+      env: {
+        ...process.env,
+        HC_TERMINAL_ID: caller,
+        AX_PI_CONTRACT: roleContract,
+      },
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    assert.equal(result.status, 1, result.error?.message ?? result.stderr);
+    return result.stderr;
+  };
+  for (const args of [startImplementer, followUp]) {
+    for (const value of [undefined, "", "null"])
+      assert.match(attempt(args, "timplementer", value), /Pi role contract/u);
+    assert.match(
+      attempt(args, "timplementer", contract("implementer")),
+      /cannot dispatch or send follow-ups/u,
+    );
+    assert.match(attempt(args), /Unexpected option/u);
+    assert.match(
+      attempt(args, "torchestrator", contract("orchestrator")),
+      /Unexpected option/u,
+    );
+  }
+  assert.match(
+    attempt(startImplementer, "tworker", contract("worker")),
+    /Only the Standard orchestrator/u,
+  );
+  for (const args of [startReviewer, followUp])
+    assert.match(
+      attempt(args, "tworker", contract("worker")),
+      /Unexpected option/u,
+    );
+});
 
 test("session log replies require the matching user turn, including wrapped Herdr prompts", () => {
   const id = "0a726ac9-32ac-40e4-a38f-bfcdd2eca51a";
@@ -211,6 +271,21 @@ test("start and follow-up return the exact session's final reply and can observe
   });
   assert.equal(initial.reply, "reply 1");
   assert.equal(initial.assignment, context.latestAssignment());
+  const worker = { canAssignImplementer: false };
+  await assert.rejects(
+    followUp(context, "tchild", { brief: "Worker cannot assign" }, worker),
+    /Only the Standard orchestrator/u,
+  );
+  assert.deepEqual(
+    await followUp(
+      context,
+      "tchild",
+      { assignment: initial.assignment },
+      worker,
+    ),
+    initial,
+  );
+  assert.equal(context.sends(), 1);
   const repair = await followUp(context, "tchild", {
     brief: "Repair a finding",
   });
@@ -293,9 +368,12 @@ test("reviewer uses the requested fixed route and returns exact head/base; a cha
     head,
     base,
   });
-  const clarification = await followUp(context, "tchild", {
-    brief: "Clarify the verdict",
-  });
+  const clarification = await followUp(
+    context,
+    "tchild",
+    { brief: "Clarify the verdict" },
+    { canAssignImplementer: false },
+  );
   assert.equal(clarification.head, head);
   assert.equal(clarification.base, base);
   context.setAfter(base);

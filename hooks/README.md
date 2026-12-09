@@ -109,15 +109,22 @@ New spaces launch the planner. Standard opens an orchestrator that coordinates
 a single implementer; Fast opens one worker. The [role table](pi/routes/roles.json)
 sets the routes. All managed shell roles keep force-push and deletion guards.
 Reviewers get read-only Git commands and no writes or MCP. `/side` is unchanged.
-Pi blocks implementer agent Bash calls that visibly control Herdr terminals
-(including the `hc` picker, `run`, `send`, `keys`, `kill`, and `herdr-app do`),
-as well as direct `node …/hooks/pi/delivery.ts` calls. Inspection with `hc ls`,
-`get`, `read`, and `wait` stays available. This deny rule does not apply to
-other roles or to commands the user types. Separately, `delivery.ts` checks the
-managed role before dispatch or follow-up. Outside these guardrails, the role
-prompts tell agents to keep one writer per worktree and leave publication to the
-orchestrator in Standard. The shell guard only sees supported command forms;
-it is not a sandbox for scripts or child processes.
+In implementer agent Bash calls, Pi allows only recognized inspection forms of
+`hc` and `herdr-core` (such as `ls`, `get`, `read`, `wait`, and `server status`).
+It also blocks `herdr-app do` and dynamic app subcommands. A variable executable
+is blocked if it has no action, a dynamic action, or a terminal-control word in
+a possible action position. Any command word with basename `delivery.ts` is
+blocked, even when it names a file argument rather than the script to run. The
+same guard inspects supported wrappers and shell `-c` strings. It does not apply
+to other roles or to commands the user types, and it is not a sandbox for scripts
+or child processes.
+
+For `start` and `follow-up`, `delivery.ts` requires a valid role contract when
+`HC_TERMINAL_ID` identifies a Herdr caller. Only the orchestrator role can
+start or send new work to an implementer. A plain shell without either variable
+is not subject to the role gate; other command checks still apply. The role
+prompts direct agents to keep one writer per worktree and leave Standard
+publication to the orchestrator.
 
 Run `node ~/.agents/hooks/pi/delivery.ts --help` for the session commands. Run
 `start` once with a role and brief. After a lost result, inspect Herdr and Git,

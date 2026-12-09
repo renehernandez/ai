@@ -12,6 +12,7 @@ import {
   stateRoot,
 } from "./delivery-session.ts";
 import { maxWait, waitHosted } from "./delivery-wait.ts";
+import { parseContract } from "./policy.ts";
 
 const usage = `node delivery.ts start <implementer|reviewer> '<brief>' [--route <family:effort>] [--head <oid> --base <oid>]
 node delivery.ts follow-up <terminal> '<brief>'
@@ -57,9 +58,8 @@ export async function main(args = process.argv.slice(2)) {
       authorized: { type: "string" },
     },
   });
-  const role = JSON.parse(process.env.AX_PI_CONTRACT ?? "null")?.role as
-    | string
-    | undefined;
+  const contract = process.env.AX_PI_CONTRACT?.trim();
+  const role = contract ? parseContract(JSON.parse(contract)).role : undefined;
   const cwd = await realpath(process.cwd());
   const context = {
     cwd,
@@ -77,20 +77,23 @@ export async function main(args = process.argv.slice(2)) {
   const [a, b, c, d] = params;
   if (command === "start" || command === "follow-up") {
     requireThat(
+      !context.caller || role,
+      "Herdr dispatch requires the managed Pi role contract",
+    );
+    requireThat(
+      role === undefined ||
+        ["planner", "orchestrator", "worker"].includes(role),
+      "This role cannot dispatch or send follow-ups",
+    );
+    const canAssignImplementer = role === undefined || role === "orchestrator";
+    requireThat(
+      command !== "start" || a !== "implementer" || canAssignImplementer,
+      "Only the Standard orchestrator starts an implementer",
+    );
+    requireThat(
       (await realpath(await git(run, cwd, "rev-parse", "--show-toplevel"))) ===
         cwd,
       "Start sessions from the worktree root",
-    );
-    requireThat(
-      !role || ["planner", "orchestrator", "worker"].includes(role),
-      "This role cannot dispatch or send follow-ups",
-    );
-    requireThat(
-      command !== "start" ||
-        a !== "implementer" ||
-        !role ||
-        role === "orchestrator",
-      "Only the Standard orchestrator starts an implementer",
     );
     if (command === "start") {
       assertFlags("route", "head", "base");
@@ -122,7 +125,7 @@ export async function main(args = process.argv.slice(2)) {
           values.assignment === undefined
             ? { brief: b }
             : { assignment: values.assignment },
-          role !== undefined && role !== "orchestrator",
+          { canAssignImplementer },
         ),
       ),
     );

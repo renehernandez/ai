@@ -516,7 +516,7 @@ export async function followUp(
   context: Context,
   id: string,
   input: { brief: string } | { assignment: string },
-  readOnly = false,
+  { canAssignImplementer = true } = {},
 ) {
   const row = await terminal(context.run, id);
   const role = roleOf(row, launcherFor(context));
@@ -534,7 +534,7 @@ export async function followUp(
     return observe(context, row, input.assignment);
   }
   requireThat(
-    !readOnly || role === "reviewer",
+    canAssignImplementer || role === "reviewer",
     "Only the Standard orchestrator may send an implementer another assignment",
   );
   requireThat(
