@@ -105,6 +105,11 @@ test("the delivery CLI requires a managed contract for Herdr dispatch", () => {
       attempt(args, "tworker", contract("worker")),
       /Unexpected option/u,
     );
+  // Each wait call is one short slice, so the caller must carry the overall deadline.
+  assert.match(
+    attempt(["wait", artifactUrl, head, "none", "--policy", "fixture"]),
+    /--deadline <ISO timestamp>/u,
+  );
 });
 
 test("session log replies require the matching user turn, including wrapped Herdr prompts", () => {
@@ -565,6 +570,7 @@ test("wait returns after one short slice so the caller can answer the user", asy
   );
   assert.equal(result.status, "waiting");
   assert.match(result.next ?? "", /call wait again with the same deadline/);
+  assert.equal(result.deadline, new Date(40 * 60_000).toISOString());
   assert.ok(time <= 6 * 60_000, String(time));
 });
 

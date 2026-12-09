@@ -242,13 +242,57 @@ function namesDelivery({ value }: ShellWord): boolean {
   }
 }
 
+const herdrCli = new Set(["hc", "herdr-core", "herdr-app"]);
+
+// The words after a Herdr CLI name: true when they start, type into or change a terminal.
+function herdrControls(executable: string, args: ShellWord[], bare: boolean) {
+  const [action, subcommand] = args.filter(
+    ({ value }) => !["--json", "--table", "--"].includes(value),
+  );
+  if (executable === "herdr-app")
+    return action?.dynamic === true || action?.value === "do";
+  if (!action) return bare; // Alone, the CLI opens its interactive picker.
+  if (action.dynamic) return true;
+  if (coreInspection.has(action.value)) return false;
+  return !(
+    subcommand &&
+    !subcommand.dynamic &&
+    ((action.value === "file" && subcommand.value === "read") ||
+      (action.value === "server" && subcommand.value === "status") ||
+      (action.value === "machine" && subcommand.value === "ls"))
+  );
+}
+
+// Any program can run another: find -exec, watch, xargs, an unknown wrapper. So a Herdr CLI
+// or a runner followed by delivery.ts counts wherever it appears in the command.
+function controlsAnywhere(words: ShellWord[], stdinArgs: boolean): boolean {
+  let runner = false;
+  for (const [index, word] of words.entries()) {
+    const name = basename(word.value);
+    if (herdrCli.has(name)) {
+      if (stdinArgs) return true;
+      if (index > 0 && herdrControls(name, words.slice(index + 1), false))
+        return true;
+    }
+    if (runner && namesDelivery(word)) return true;
+    runner ||= scriptRunners.has(name);
+  }
+  return stdinArgs && runner; // The script name can arrive on stdin.
+}
+
 function controlsTerminal(words: ShellWord[]): boolean {
-  const { words: unwrapped, splitCommand, splitArgs = [] } = unwrap(words);
+  const {
+    words: unwrapped,
+    splitCommand,
+    splitArgs = [],
+    stdinArgs = false,
+  } = unwrap(words);
   if (splitCommand) {
     const commands = tokenize(splitCommand.value);
     const last = commands.pop() ?? [];
     return [...commands, [...last, ...splitArgs]].some(controlsTerminal);
   }
+  if (controlsAnywhere(words, stdinArgs)) return true;
   const [program, ...args] = unwrapped;
   if (!program) return false;
   const executable = basename(program.value);
@@ -263,20 +307,8 @@ function controlsTerminal(words: ShellWord[]): boolean {
   const actions = args.filter(
     ({ value }) => !["--json", "--table", "--"].includes(value),
   );
-  const [action, subcommand] = actions;
-  if (executable === "hc" || executable === "herdr-core") {
-    if (!action || action.dynamic) return true; // No action opens the interactive picker.
-    if (coreInspection.has(action.value)) return false;
-    return !(
-      subcommand &&
-      !subcommand.dynamic &&
-      ((action.value === "file" && subcommand.value === "read") ||
-        (action.value === "server" && subcommand.value === "status") ||
-        (action.value === "machine" && subcommand.value === "ls"))
-    );
-  }
-  if (executable === "herdr-app")
-    return action?.dynamic === true || action?.value === "do";
+  const [action] = actions;
+  if (herdrCli.has(executable)) return herdrControls(executable, args, true);
   if (SHELLS.has(executable)) {
     const flag = args.findIndex(({ value }) => isShellCommandFlag(value));
     const nested = flag < 0 ? undefined : args[flag + 1];

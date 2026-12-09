@@ -28,7 +28,7 @@ test("allows static deletion targets inside cwd", () => {
       "{ rm nested/file; }",
       "eval 'rm -rf nested/file'",
       "stdbuf -o0 rm nested/file",
-      "git ls-files | xargs grep rm",
+      "git ls-files | xargs grep foo",
     ]) {
       assert.equal(evaluateCommand(command, cwd), undefined, command);
     }
@@ -116,6 +116,11 @@ test("fails closed for ambiguous deletion targets and traversal", () => {
       "stdbuf -o0 rm -rf ../outside",
       "echo ../outside | xargs rm -rf",
       "echo ../outside | xargs -n 1 rm -rf",
+      "echo x | xargs -J % rm -rf % ../outside",
+      "echo ../o | xargs -S 10 rm -rf",
+      "echo ../o | xargs --future-flag value rm -rf",
+      "echo nested | xargs rm -rf",
+      "echo . | xargs -I % find % -delete",
     ]) {
       assert.ok(evaluateCommand(command, cwd), command);
     }

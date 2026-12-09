@@ -298,6 +298,7 @@ export async function waitHosted(
       status: "waiting",
       evidence: note,
       findings: last?.findings ?? [],
+      deadline: new Date(deadline).toISOString(),
       next: "Still pending. Answer the user if they asked, then call wait again with the same deadline",
       ...resume,
     };

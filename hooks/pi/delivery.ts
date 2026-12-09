@@ -11,14 +11,14 @@ import {
   start,
   stateRoot,
 } from "./delivery-session.ts";
-import { maxWait, waitHosted } from "./delivery-wait.ts";
+import { waitHosted } from "./delivery-wait.ts";
 import { parseContract } from "./policy.ts";
 
 const usage = `node delivery.ts start <implementer|reviewer> '<brief>' [--route <family:effort>] [--head <oid> --base <oid>]
 node delivery.ts follow-up <terminal> '<brief>'
 node delivery.ts follow-up <terminal> --assignment <id>  # observe without sending
 # start, follow-up and wait return within about five minutes; on working or waiting, observe again
-node delivery.ts wait <artifact-url> <head> <required|not-required|none> --policy '<evidence>' [--reviewer nitro|genie --bot <login>] [--deadline <ISO timestamp>] [--draft] [--target <merged-branch>]
+node delivery.ts wait <artifact-url> <head> <required|not-required|none> --policy '<evidence>' --deadline <ISO timestamp> [--reviewer nitro|genie --bot <login>] [--draft] [--target <merged-branch>]
 node delivery.ts cleanup <worktree> <branch> <head> <space> --tab <id> [--tab <id> ...] --authorized '<user authorization>'  # user shell outside target space/worktree
 node delivery.ts problem '<short non-sensitive description>'`;
 
@@ -133,7 +133,7 @@ export async function main(args = process.argv.slice(2)) {
   }
   if (command === "wait") {
     assertFlags("policy", "reviewer", "bot", "deadline", "draft", "target");
-    requireThat(params.length === 3 && values.policy, usage);
+    requireThat(params.length === 3 && values.policy && values.deadline, usage);
     requireThat(
       !values.target || (c === "required" && !values.reviewer && !values.draft),
       "Target pipeline observation requires CI and no source reviewer or draft flag",
@@ -148,9 +148,7 @@ export async function main(args = process.argv.slice(2)) {
             policyEvidence: values.policy,
             reviewer: values.reviewer as "nitro" | "genie" | undefined,
             botLogin: values.bot,
-            deadline: values.deadline
-              ? Date.parse(values.deadline)
-              : Date.now() + maxWait,
+            deadline: Date.parse(values.deadline),
             target: values.target,
             draft: values.draft,
           },

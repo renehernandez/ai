@@ -1486,6 +1486,20 @@ test("implementer agents can inspect Herdr but cannot dispatch or control termin
     "tsx hooks/pi/{delivery,launch}.ts --help",
     "mise x -- vp exec tsx hooks/pi/delivery.ts --help",
     "./delivery.ts start implementer x",
+    "xargs -J % hc run % < ids",
+    "xargs -R 1 -I % hc run %",
+    "xargs -S 255 hc run x",
+    "xargs --process-slot-var V hc run x",
+    "xargs --future-flag value hc run x",
+    "echo t1 | xargs hc get",
+    "echo ~/.agents/hooks/pi/delivery.ts start implementer x | xargs node",
+    "find . -name x -exec hc run x \\;",
+    "find . -name delivery.ts -exec node {} hooks/pi/delivery.ts \\;",
+    "watch hc send t0 ping",
+    "caffeinate -i hc run x",
+    "arch -arm64 herdr-core kill t0",
+    "script -q /dev/null herdr-app do tab.new",
+    "watch node hooks/pi/delivery.ts --help",
   ]) {
     assert.match(
       toolDenial("implementer", "bash", { command }, cwd) ?? "",
@@ -1526,7 +1540,9 @@ test("implementer agents can inspect Herdr but cannot dispatch or control termin
     "node hooks/pi/launch?.ts",
     "git commit -m 'Block hc run from implementers'",
     "eval 'hc ls'",
-    "echo t1 | xargs hc get",
+    "which hc",
+    "watch hc ls",
+    "git ls-files hooks | xargs wc -l",
   ])
     assert.equal(
       toolDenial("implementer", "bash", { command }, cwd),

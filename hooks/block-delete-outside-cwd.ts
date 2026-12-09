@@ -330,6 +330,17 @@ function commandReason(
       cwdChanged || unwrapped.ambiguous,
     );
   }
+  // Under xargs the targets, and possibly the command, arrive on stdin.
+  if (
+    unwrapped.stdinArgs &&
+    textContainsDeletion(words.map(({ value }) => value).join(" "))
+  )
+    return {
+      operation: "xargs",
+      target: "<stdin>",
+      detail:
+        "deletion targets arrive on stdin and cannot be proven inside cwd",
+    };
   if (unwrapped.words.length === 0) return undefined;
   const executable = basename(unwrapped.words[0].value);
   const deletionBearing =

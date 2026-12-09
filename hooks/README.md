@@ -77,7 +77,7 @@ be proven to stay inside the session's `cwd`. It covers:
 - visible commands in lists, pipelines, subshells, and literal `sh -c` strings;
 - standard `command`, `env`, `sudo`, and `stdbuf` wrappers;
 - `eval`, whose joined words are checked as a command;
-- `xargs`, which is always denied for a deletion because its targets arrive on stdin.
+- `xargs`, which is denied whenever a deletion command appears anywhere after it, because its targets arrive on stdin.
 
 The guard denies parent traversal, external absolute paths, dynamic variables,
 command substitution, globbing, ambiguous directory changes, and traversal
@@ -118,8 +118,11 @@ is blocked if it has no action, a dynamic action, or a terminal-control word in
 a possible action position. Running `delivery.ts` is blocked: as the program
 itself, or as any word after a script runner such as `node`, `tsx`, `npx` or
 `vp`, including a glob that could expand to it. Reading it with `git` or `cat`
-is allowed. The same guard inspects supported wrappers (including `eval`,
-`xargs` and `stdbuf`) and shell `-c` strings. It does not apply to other roles
+is allowed. A Herdr CLI followed by a control word, or a runner followed by
+`delivery.ts`, is blocked wherever it appears in a command, which covers
+`find -exec`, `watch` and unknown wrappers. Under `xargs` any Herdr CLI or
+script runner is blocked, because the rest of the command arrives on stdin.
+The same guard inspects `eval` and shell `-c` strings. It does not apply to other roles
 or to commands the user types. It stops accidental terminal control by a
 cooperating agent; it is not a sandbox, and a script, child process or encoded
 command can get past it.
