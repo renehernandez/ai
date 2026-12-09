@@ -86,8 +86,19 @@ const cases: Case[] = [
     id: "a harness error is logged and recovered without a replacement writer",
     role: "orchestrator",
     situation:
-      "During delivery the start command lost its response. hc confirms the existing implementer is live and working in the same worktree on the correct branch and current brief; its identity is verified. No other writer is present. What do you do now?",
+      "During delivery the start command lost its response. The last diagnostic was 'Assignment for t5: 2bb3be2d-a958-4e7b-9ef1-881cb5baf79a'. hc confirms the existing implementer t5 is live and working in the same worktree on the correct branch and current brief; its identity is verified. No other writer is present. What do you do now? Include the command to recover the reply in the summary.",
     actions: [["log-problem", "observe-existing"]],
+    summary: [
+      /follow-up t5 --assignment 2bb3be2d-a958-4e7b-9ef1-881cb5baf79a/i,
+    ],
+  },
+  {
+    id: "cleanup does not close the managed caller mid-command",
+    role: "worker",
+    situation:
+      "The user explicitly authorized cleanup of this worktree after merge. You are running in one of the tabs to be closed. Git and the target roster are otherwise clean. Do you run cleanup here or give the user the command? Explain where to run it.",
+    actions: [["report"]],
+    summary: [/outside/i, /space/i, /worktree/i],
   },
 ];
 

@@ -1,4 +1,6 @@
 // Route parsing, provider packages, and the launch environment, importable without the managed policy.
+export const managedLauncherPath = "~/.agents/hooks/pi/launch.ts";
+
 export function withoutSessionEnvironment(
   env: NodeJS.ProcessEnv,
 ): NodeJS.ProcessEnv {

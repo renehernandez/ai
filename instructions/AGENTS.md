@@ -33,7 +33,8 @@ user’s current constraints rather than asking them to repeat an agreement.
 - No deletion outside the worktree: unrelated files may be lost.
 - Never bypass hooks: they provide the repository’s commit-time proof.
 - Merge, deploy, cleanup, and closing a change request require the user’s word
-  for that exact target. “I’ll do it” means the user will do it.
+  for that exact target. “I’ll do it” means the user will do it. The user runs
+  managed cleanup from a shell outside the target space and worktree.
 - No live infrastructure mutation without explicit authority: it can affect
   availability, data, and cost.
 - Never enter credentials or create auth grants: those belong to the user.

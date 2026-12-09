@@ -1,10 +1,13 @@
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  type Command,
+  gitlabPipeline,
   probeHosted,
   probeLightweight,
   type ProbeOptions,
   type ProbeResult,
   snapshotCommand,
+  summarizeGitLabCI,
 } from "../../skills/finish/scripts/hosted-probe.ts";
 import { isOid, requireThat } from "./delivery-session.ts";
 
@@ -33,10 +36,9 @@ export function cooldownUntil(
 }
 
 // After merge, observe the target commit, not the old artifact's source pipeline.
-function targetProbe(options: Options, budget: number): Observation {
+function targetProbe(options: Options, run: Command): Observation {
   const { artifactUrl, head, target } = options;
   const url = new URL(artifactUrl);
-  const run = snapshotCommand(budget);
   const pending = (evidence: string): Observation => ({
     head,
     status: "waiting",
@@ -103,38 +105,27 @@ function targetProbe(options: Options, budget: number): Observation {
     }
     const mr = url.pathname.match(/^\/(.+)\/-\/merge_requests\/\d+\/?$/u);
     requireThat(mr && target, "Unsupported target pipeline artifact");
-    const project = `projects/${encodeURIComponent(mr[1])}`;
+    const project = encodeURIComponent(mr[1]);
     const api = (path: string) =>
       JSON.parse(run("glab", ["api", "--hostname", url.hostname, path]));
     const [pipeline] = api(
-      `${project}/pipelines?sha=${head}&ref=${encodeURIComponent(target)}&per_page=1&order_by=id&sort=desc`,
+      `projects/${project}/pipelines?sha=${head}&ref=${encodeURIComponent(target)}&per_page=1&order_by=id&sort=desc`,
     );
     if (!pipeline || pipeline.sha !== head || pipeline.ref !== target)
       return pending("No exact-head target-branch pipeline observed");
-    requireThat(
-      Number.isSafeInteger(pipeline.id),
-      "Target pipeline ID missing",
-    );
-    const status = String(pipeline.status);
-    if (status === "success")
-      return {
-        head,
-        status: "completed",
-        evidence: `${target} pipeline ${pipeline.id} succeeded`,
-        findings: [],
-      };
-    if (["failed", "canceled"].includes(status)) {
-      const jobs = api(
-        `${project}/pipelines/${pipeline.id}/jobs?scope[]=failed&per_page=100`,
-      );
-      return {
-        head,
-        status: "failed",
-        evidence: `${target} pipeline ${pipeline.id} ${status}; inspect failing jobs and propose a fix`,
-        findings: jobs,
-      };
-    }
-    return pending(`${target} pipeline ${pipeline.id}: ${status || "unknown"}`);
+    const ci = gitlabPipeline(run, url.hostname, project, pipeline.id);
+    const { pending: running, findings } = summarizeGitLabCI(ci);
+    const status = running
+      ? "waiting"
+      : findings.length
+        ? "failed"
+        : "completed";
+    return {
+      head,
+      status,
+      evidence: `${target} pipeline ${pipeline.id} and downstream CI: ${status}`,
+      findings,
+    };
   } catch (error) {
     const transient = (error as { transient?: ProbeResult["transient"] })
       .transient;
@@ -156,9 +147,10 @@ export async function waitHosted(
     line: (text: string) => void;
     snapshot?: (budget: number) => Observation;
     lightweight?: (budget: number) => Light;
+    command?: (budget: number) => Command;
   },
 ) {
-  const { now = Date.now, sleep = delay, line } = io;
+  const { now = Date.now, sleep = delay, line, command = snapshotCommand } = io;
   const { head, artifactUrl, deadline, reviewer, ciPolicy, target } = options;
   const url = new URL(artifactUrl);
   const gitlab = /^\/.+\/-\/merge_requests\/\d+\/?$/u.test(url.pathname);
@@ -184,16 +176,16 @@ export async function waitHosted(
     io.snapshot ??
     ((budget) =>
       target
-        ? targetProbe(options, budget)
-        : probeHosted(options, snapshotCommand(budget)));
+        ? targetProbe(options, command(budget))
+        : probeHosted(options, command(budget)));
   const light =
-    io.lightweight ??
-    ((budget) => probeLightweight(options, snapshotCommand(budget)));
+    io.lightweight ?? ((budget) => probeLightweight(options, command(budget)));
   let last: Observation | undefined;
   let lastFull = 0;
   let previousLight: string | undefined;
   let consecutive = 0;
   let resumeAt = 0;
+  let recovering = false;
   let nextRead = 0;
   let stale = false;
   let note = "awaiting first observation";
@@ -205,15 +197,18 @@ export async function waitHosted(
       let observation: Observation | undefined;
       let useSnapshot =
         !last || !gitlab || !!target || now() - lastFull >= snapshotInterval;
-      if (!useSnapshot) {
+      if (!useSnapshot || recovering) {
         const quick = light(remaining());
         if ("lightweight" in quick && quick.lightweight) {
-          if (quick.lightweight.head !== head) stale = true;
+          if (!target && quick.lightweight.head !== head) stale = true;
           const key = JSON.stringify(quick.lightweight);
-          useSnapshot = key !== previousLight;
+          useSnapshot ||= recovering || key !== previousLight;
           previousLight = key;
+          consecutive = 0;
+          recovering = false;
           note = `pipeline ${quick.lightweight.pipelineStatus ?? "not observed"}; ${last?.status ?? "not yet observed"}`;
         } else if ("error" in quick) {
+          useSnapshot = false;
           observation = {
             head,
             status: "waiting",
@@ -249,6 +244,7 @@ export async function waitHosted(
       if (observation) {
         if (observation.transient?.kind === "rate-limited") {
           consecutive = observation.artifactRead ? 1 : consecutive + 1;
+          recovering = gitlab;
           resumeAt = cooldownUntil(
             now(),
             consecutive,

@@ -1,12 +1,16 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, realpath, rmdir } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { readRoutes } from "./launch.ts";
-import { parseRoute, withoutSessionEnvironment } from "./provider-route.ts";
+import {
+  managedLauncherPath,
+  parseRoute,
+  withoutSessionEnvironment,
+} from "./provider-route.ts";
 
 const exec = promisify(execFile);
 export const hooks = import.meta.dirname;
@@ -90,31 +94,57 @@ export async function liveTerminals(run: Run, cwd: string) {
         typeof row.address === "string",
       "Incomplete live Herdr terminal listing",
     );
-    // Compare physical paths, including the foreground cwd of shells invoked elsewhere.
-    const actual = await realpath(row.cwd).catch(
-      (error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return resolve(row.cwd);
-        throw error;
-      },
-    );
-    if (within(cwd, actual)) matches.push(await terminal(run, row.address));
+    const current = await terminal(run, row.address);
+    if (current.state === "live" && (await occupiesWorktree(current, cwd)))
+      matches.push(current);
   }
-  return matches.filter((row) => row.state === "live");
+  return matches;
 }
-const quiet = (row: Terminal) =>
+
+export async function occupiesWorktree(row: Terminal, cwd: string) {
+  const physical = async (path: string) => {
+    try {
+      return await realpath(path);
+    } catch (error) {
+      throw new Error(
+        `Cannot establish terminal ${row.address} occupancy: ${path}`,
+        { cause: error },
+      );
+    }
+  };
+  if (within(cwd, await physical(row.cwd))) return true;
+  if (row.state === "finished") return false;
+  const foreground = row.foreground?.cwd;
+  requireThat(
+    foreground && isAbsolute(foreground),
+    `Cannot establish terminal ${row.address} foreground cwd`,
+  );
+  return within(cwd, await physical(foreground));
+}
+
+export const quiet = (row: Terminal) =>
   row.reported && ["idle", "done"].includes(row.status?.state ?? "");
+export const idleShell = (row: Terminal) => {
+  const [program, ...args] = row.foreground?.argv ?? [];
+  return (
+    !row.reported &&
+    /(?:^|\/)(?:zsh|bash|fish|sh)$/u.test(program ?? "") &&
+    args.every((arg) => /^-[il]+$/u.test(arg))
+  );
+};
 const roleOf = (row: Terminal, launcher: string) => {
-  for (const argv of [row.argv, row.foreground?.argv ?? []]) {
+  for (const argv of [row.foreground?.argv ?? [], row.argv]) {
     if (argv[1] === launcher) return argv[2];
-    // The default planner tab wraps the launcher in the login shell.
     if (
-      argv.some(
-        (arg: unknown) =>
-          arg === 'exec node "$HOME/.agents/hooks/pi/launch.ts" planner',
+      argv[2] === "planner" &&
+      [managedLauncherPath, homedir() + managedLauncherPath.slice(1)].includes(
+        argv[1],
       )
     )
       return "planner";
   }
+  // `hc get` exposes the expanded Node argv as the foreground of shell-wrapped launches.
+  if (row.labels["ax.role"] === "planner") return "planner";
 };
 
 // This short-lived exclusion protects simultaneous launches; the terminal, not a saved workflow record,
@@ -155,13 +185,7 @@ export async function requireWriterSlot(
     const role = roleOf(row, launcher);
     if (["planner", "orchestrator", "reviewer", "side"].includes(role ?? ""))
       continue;
-    if (
-      row.reported ||
-      role ||
-      row.labels["ax.role"] ||
-      !row.foreground ||
-      !/(?:^|\/)(?:zsh|bash|fish|sh)$/u.test(row.foreground.argv?.[0] ?? "")
-    )
+    if (role || row.labels["ax.role"] || !idleShell(row))
       throw new Error(
         `Existing writer or unknown terminal ${row.address} in ${cwd}; inspect it and Git. Do not replace it until confirmed ended or unable to act`,
       );
@@ -191,38 +215,108 @@ const sessionFile = (row: Terminal, context: Context) => {
   return session;
 };
 
-export function finalReply(text: string): string | undefined {
-  // A partial trailing write is not a completion. Check the last complete message, not a previous turn.
+type Binding = { head: string; base: string };
+type Assignment = { id: string; binding?: Binding };
+type Message = {
+  role: string;
+  content?: string | { type: string; text?: string }[];
+  stopReason?: string;
+  errorMessage?: string;
+};
+const assignmentId = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
+const marker = new RegExp(
+  `^(?:<hc from="[\\w-]+">\\s*)?AX assignment: (${assignmentId})(?: (\\S+) (\\S+))?\\r?\\n`,
+  "u",
+);
+const messageText = (message: Message) =>
+  typeof message.content === "string"
+    ? message.content
+    : (message.content ?? [])
+        .filter((part) => part.type === "text")
+        .map((part) => part.text)
+        .join("");
+function messages(text: string): Message[] {
+  // Pi JSONL is an append-only tree; a later entry may branch away from the assignment.
+  type Entry = {
+    type: string;
+    id: string;
+    parentId: string | null;
+    message?: Message;
+  };
+  const entries = new Map<string, Entry>();
+  let leaf: Entry | undefined;
+  for (const line of text.trimEnd().split("\n").filter(Boolean)) {
+    const entry: Entry = JSON.parse(line);
+    if (entry.type === "session") continue;
+    requireThat(
+      typeof entry.id === "string" && !entries.has(entry.id),
+      "Invalid Pi session entry",
+    );
+    entries.set(entry.id, entry);
+    leaf = entry;
+  }
+  const branch: Message[] = [];
+  while (leaf) {
+    if (leaf.type === "message" && leaf.message) branch.push(leaf.message);
+    if (leaf.parentId === null) break;
+    entries.delete(leaf.id);
+    leaf = entries.get(leaf.parentId);
+    requireThat(leaf, "Incomplete Pi session ancestry");
+  }
+  return branch.reverse();
+}
+function assignmentOf(message?: Message): Assignment | undefined {
+  if (message?.role !== "user") return undefined;
+  const match = marker.exec(messageText(message));
+  if (!match) return undefined;
+  const [, id, head, base] = match;
+  if (!head) return { id };
+  requireThat(
+    isOid(head) && isOid(base),
+    "Invalid exact-review assignment binding",
+  );
+  return { id, binding: { head, base } };
+}
+
+export function finalReply(text: string, id: string) {
   if (!text.endsWith("\n")) return undefined;
-  const message = text
-    .trimEnd()
-    .split("\n")
-    .map((line) => JSON.parse(line))
-    .findLast((entry) => entry.type === "message")?.message;
-  if (message?.role !== "assistant") return undefined;
+  const log = messages(text);
+  const assignment = assignmentOf(
+    log.findLast((entry) => entry.role === "user"),
+  );
+  const message = log.at(-1);
+  if (assignment?.id !== id || message?.role !== "assistant") return undefined;
   if (["error", "aborted"].includes(message.stopReason) || message.errorMessage)
     throw new Error(
       `Session did not complete: ${message.errorMessage ?? message.stopReason}`,
     );
-  if (message.stopReason === "toolUse") return undefined;
-  const answer =
-    typeof message.content === "string"
-      ? message.content
-      : message.content
-          ?.filter((part: { type: string }) => part.type === "text")
-          .map((part: { text: string }) => part.text)
-          .join("");
-  return answer?.trim() || undefined;
+  if (message.stopReason !== "stop") return undefined;
+  const reply = messageText(message).trim();
+  return reply ? { reply, binding: assignment.binding } : undefined;
 }
 
-async function awaitTerminal(
-  context: Context,
-  bound: Terminal,
-  after: number,
-  startup = false,
-): Promise<string> {
+const readSession = async (row: Terminal, context: Context) =>
+  readFile(sessionFile(row, context), "utf8").catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return "";
+      throw error;
+    },
+  );
+
+async function verifyBinding({ run, cwd }: Context, binding?: Binding) {
+  if (!binding) return;
+  const { head, base } = binding;
+  requireThat(
+    (await git(run, cwd, "rev-parse", "HEAD")) === head &&
+      (await git(run, cwd, "rev-parse", "--verify", `${base}^{commit}`)) ===
+        base,
+    `Void review: the live worktree does not match ${head} and base ${base}`,
+  );
+}
+
+async function awaitTerminal(context: Context, bound: Terminal, id?: string) {
   const { run, sleep = delay, now = Date.now } = context;
-  const deadline = now() + (startup ? 60_000 : 45 * 60_000);
+  const deadline = now() + (id ? 45 * 60_000 : 60_000);
   while (now() < deadline) {
     const row = await terminal(run, bound.address);
     requireThat(
@@ -230,20 +324,18 @@ async function awaitTerminal(
         JSON.stringify(row.argv) === JSON.stringify(bound.argv),
       `Terminal ${row.address} identity changed`,
     );
-    if (startup && row.state === "live" && quiet(row)) return "";
-    if (
-      !startup &&
-      row.turn > after &&
-      (quiet(row) || row.state === "finished")
-    ) {
-      const text = await readFile(sessionFile(row, context), "utf8").catch(
-        (error: NodeJS.ErrnoException) => {
-          if (error.code === "ENOENT") return "";
-          throw error;
-        },
-      );
-      const reply = finalReply(text);
-      if (reply) return reply;
+    if (!id && row.state === "live" && quiet(row)) return;
+    if (id && (quiet(row) || row.state === "finished")) {
+      const result = finalReply(await readSession(row, context), id);
+      if (result) {
+        await verifyBinding(context, result.binding);
+        return {
+          terminal: row.address,
+          assignment: id,
+          reply: result.reply,
+          ...result.binding,
+        };
+      }
     }
     requireThat(
       row.state === "live" &&
@@ -257,19 +349,39 @@ async function awaitTerminal(
   );
 }
 
-const send = async (run: Run, id: string, brief: string) => {
+const send = async (
+  context: Context,
+  row: Terminal,
+  brief: string,
+  binding?: Binding,
+) => {
+  const id = randomUUID();
   requireThat(
     brief.trim() && !brief.includes("\0"),
     "A nonempty text brief is required",
   );
+  await verifyBinding(context, binding);
+  const header = `AX assignment: ${id}${binding ? ` ${binding.head} ${binding.base}` : ""}`;
+  const instructions = binding
+    ? `Exact head ${binding.head}, target base ${binding.base}. Verify both before reviewing and before replying. Use git diff --no-ext-diff --no-textconv ${binding.base}...${binding.head}.\n\n`
+    : "";
+  context.line(`Assignment for ${row.address}: ${id}`);
   try {
-    await run("hc", ["send", "--if", "idle", "--json", id, brief]);
+    await context.run("hc", [
+      "send",
+      "--if",
+      "idle",
+      "--json",
+      row.address,
+      `${header}\n\n${instructions}${brief}`,
+    ]);
   } catch (error) {
     throw new Error(
-      `Delivery to ${id} is uncertain; inspect the existing terminal and Git. Do not resend or start a new writer`,
+      `Delivery to ${row.address} is uncertain (assignment ${id}); inspect the existing terminal and Git. Do not resend or start a new writer`,
       { cause: error },
     );
   }
+  return id;
 };
 
 export async function start(
@@ -293,7 +405,8 @@ export async function start(
     "A nonempty text brief is required",
   );
   requireThat(
-    (!head && !base) || (role === "reviewer" && isOid(head) && isOid(base)),
+    (head === undefined && base === undefined) ||
+      (role === "reviewer" && isOid(head) && isOid(base)),
     "Code review needs both full head and base IDs",
   );
   requireThat(
@@ -310,16 +423,8 @@ export async function start(
   const { provider, model, thinking } = parseRoute(
     table.routes[Math.max(0, index)],
   );
-  const verifyHead = async () => {
-    if (head)
-      requireThat(
-        (await git(run, cwd, "rev-parse", "HEAD")) === head &&
-          (await git(run, cwd, "rev-parse", "--verify", `${base}^{commit}`)) ===
-            base,
-        `Void review: the live worktree does not match ${head} and base ${base}`,
-      );
-  };
-  await verifyHead();
+  const binding = head && base ? { head, base } : undefined;
+  await verifyBinding(context, binding);
   const sessions = join(state, "delivery-sessions");
   const launcher = launcherFor(context);
   const launch = async () => {
@@ -377,35 +482,32 @@ export async function start(
         JSON.stringify(row.argv) === JSON.stringify(argv),
       `Unexpected terminal identity for ${id}; no brief sent`,
     );
-    await awaitTerminal(context, row, row.turn, true);
+    await awaitTerminal(context, row);
     const idle = await terminal(run, id);
     requireThat(
       idle.turn === row.turn && quiet(idle),
       `Terminal ${id} unexpectedly started; no brief sent`,
     );
-    await verifyHead();
-    await send(
-      run,
-      id,
-      head
-        ? `Exact head ${head}, target base ${base}. Verify both before reviewing and before replying. Use git diff --no-ext-diff --no-textconv ${base}...${head}.\n\n${brief}`
-        : brief,
-    );
-    return row;
+    const assignment = await send(context, row, brief, binding);
+    return { row, assignment };
   };
-  const row =
+  const { row, assignment } =
     role === "implementer"
       ? await withWorktreeLock(cwd, state, launch)
       : await launch();
-  const reply = await awaitTerminal(context, row, row.turn);
-  await verifyHead();
-  return { terminal: row.address, reply, ...(head ? { head, base } : {}) };
+  return observe(context, row, assignment);
+}
+
+async function observe(context: Context, row: Terminal, assignment: string) {
+  const result = await awaitTerminal(context, row, assignment);
+  requireThat(result, `No reply for assignment ${assignment}`);
+  return result;
 }
 
 export async function followUp(
   context: Context,
   id: string,
-  brief?: string,
+  input: { brief: string } | { assignment: string },
   readOnly = false,
 ) {
   const row = await terminal(context.run, id);
@@ -416,39 +518,49 @@ export async function followUp(
     "Follow-up needs the exact managed session in this worktree",
   );
   sessionFile(row, context);
-  if (brief !== undefined) {
+  if ("assignment" in input) {
     requireThat(
-      !readOnly || role === "reviewer",
-      "Only the Standard orchestrator may send an implementer another assignment",
+      new RegExp(`^${assignmentId}$`, "u").test(input.assignment),
+      "Observe with the assignment ID printed before send",
     );
-    requireThat(
-      row.state === "live" && quiet(row),
-      `Terminal ${id} is not confirmed idle; observe it instead of sending again`,
-    );
-    const deliver = async () => {
-      if (role === "implementer")
-        await requireWriterSlot(
-          context.run,
-          context.cwd,
-          launcherFor(context),
-          id,
-        );
-      const current = await terminal(context.run, id);
-      requireThat(
-        current.turn === row.turn &&
-          JSON.stringify(current.argv) === JSON.stringify(row.argv),
-        "Session changed before delivery; no brief sent",
-      );
-      await send(context.run, id, brief);
-    };
-    if (role === "implementer")
-      await withWorktreeLock(context.cwd, context.state, deliver);
-    else await deliver();
+    return observe(context, row, input.assignment);
   }
-  const reply = await awaitTerminal(
-    context,
-    row,
-    brief === undefined ? -1 : row.turn,
+  requireThat(
+    !readOnly || role === "reviewer",
+    "Only the Standard orchestrator may send an implementer another assignment",
   );
-  return { terminal: id, reply };
+  requireThat(
+    row.state === "live" && quiet(row),
+    `Terminal ${id} is not confirmed idle; observe it instead of sending again`,
+  );
+  const deliver = async () => {
+    if (role === "implementer")
+      await requireWriterSlot(
+        context.run,
+        context.cwd,
+        launcherFor(context),
+        id,
+      );
+    const current = await terminal(context.run, id);
+    requireThat(
+      current.state === "live" &&
+        quiet(current) &&
+        current.cwd === row.cwd &&
+        current.turn === row.turn &&
+        JSON.stringify(current.argv) === JSON.stringify(row.argv),
+      "Session changed before delivery; no brief sent",
+    );
+    const text = await readSession(row, context);
+    requireThat(
+      !text || text.endsWith("\n"),
+      "Session log is still being written; no brief sent",
+    );
+    const previous = messages(text).reverse().map(assignmentOf).find(Boolean);
+    return send(context, row, input.brief, previous?.binding);
+  };
+  const assignment =
+    role === "implementer"
+      ? await withWorktreeLock(context.cwd, context.state, deliver)
+      : await deliver();
+  return observe(context, row, assignment);
 }

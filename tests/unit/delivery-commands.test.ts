@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import {
+  appendFile,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -7,6 +15,7 @@ import { cleanup } from "../../hooks/pi/delivery-cleanup.ts";
 import {
   finalReply,
   followUp,
+  requireWriterSlot,
   start,
   type Run,
 } from "../../hooks/pi/delivery-session.ts";
@@ -24,25 +33,62 @@ const policy = {
   botLogin: "nitro",
   policyEvidence: "fixture",
 } as const;
-const message = (role: string, content: string, stopReason = "stop") =>
-  JSON.stringify({ type: "message", message: { role, content, stopReason } }) +
-  "\n";
+const message = (
+  entry: number,
+  role: string,
+  content: string,
+  stopReason = "stop",
+  parent = entry - 1,
+) =>
+  JSON.stringify({
+    type: "message",
+    id: String(entry),
+    parentId: parent ? String(parent) : null,
+    message: { role, content, stopReason },
+  }) + "\n";
 
-test("session log replies never reuse a partial, failed, or earlier turn", () => {
-  const reply = message("assistant", "done");
-  assert.equal(finalReply(reply), "done");
-  assert.equal(finalReply(reply + "{"), undefined);
-  assert.equal(finalReply(reply + message("user", "repair")), undefined);
-  assert.equal(finalReply(message("assistant", "", "toolUse")), undefined);
+test("session log replies require the matching user turn, including wrapped Herdr prompts", () => {
+  const id = "0a726ac9-32ac-40e4-a38f-bfcdd2eca51a";
+  const user = message(
+    1,
+    "user",
+    `<hc from="tcaller">AX assignment: ${id}\n\nbrief</hc>`,
+  );
+  const reply = message(2, "assistant", "done");
+  assert.equal(finalReply(user + reply, id)?.reply, "done");
+  assert.equal(
+    finalReply(message(1, "assistant", "older reply"), id),
+    undefined,
+  );
+  assert.equal(
+    finalReply(
+      user + reply + message(3, "assistant", "separate branch", "stop", 0),
+      id,
+    ),
+    undefined,
+  );
+  assert.equal(finalReply(user + reply + "{", id), undefined);
+  assert.equal(
+    finalReply(user + reply + message(3, "user", "repair"), id),
+    undefined,
+  );
+  for (const stopReason of ["toolUse", "length", "pending", "deferred"])
+    assert.equal(
+      finalReply(
+        user + message(2, "assistant", "not complete", stopReason),
+        id,
+      ),
+      undefined,
+    );
   assert.throws(
-    () => finalReply(message("assistant", "", "error")),
+    () => finalReply(user + message(2, "assistant", "", "error"), id),
     /did not complete/,
   );
 });
 
 async function fixture(
   t: { after: (cleanup: () => Promise<void>) => void },
-  lose?: "start" | "send",
+  lose?: "start" | "send" | "undelivered" | "delayed",
 ) {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), "thin-delivery-")));
   t.after(() => rm(cwd, { recursive: true, force: true }));
@@ -75,6 +121,8 @@ async function fixture(
   let now = 0;
   let after = head;
   let argv: string[] = [];
+  let flush: (() => Promise<void>) | undefined;
+  let lateWrites = 0;
   const notes: string[] = [];
   const child = () => ({
     address: "tchild",
@@ -101,17 +149,25 @@ async function fixture(
         argv = args.slice(args.indexOf("--") + 1);
         if (lose === "start") throw new Error("connection lost after launch");
         return JSON.stringify({ address: "tchild" });
-      case "send":
+      case "send": {
         sends++;
-        notes.push(args.at(-1) ?? "");
+        const prompt = args.at(-1) ?? "";
+        notes.push(prompt);
+        if (lose === "undelivered" && sends === 2)
+          throw new Error("send failed before delivery");
         turn++;
-        await writeFile(
-          argv.at(-1) as string,
-          message("user", "brief") + message("assistant", `reply ${turn}`),
-        );
+        const write = () =>
+          appendFile(
+            argv.at(-1) as string,
+            message(2 * turn - 1, "user", prompt) +
+              message(2 * turn, "assistant", `reply ${turn}`),
+          );
+        if (lose === "delayed" && sends === 2) flush = write;
+        else await write();
         if (lose === "send" && sends === 2)
           throw new Error("lost follow-up receipt");
         return "opaque receipt";
+      }
       default:
         throw new Error(args.join(" "));
     }
@@ -127,7 +183,18 @@ async function fixture(
     now: () => now,
     sleep: async (ms: number) => {
       now += ms;
+      if (flush) {
+        await flush();
+        flush = undefined;
+        lateWrites++;
+      }
     },
+    latestAssignment: () =>
+      notes
+        .findLast((line) => line.startsWith("Assignment for tchild: "))
+        ?.split(" ")
+        .at(-1) ?? "",
+    lateWrites: () => lateWrites,
     launches: () => launches,
     sends: () => sends,
     setAfter: (value: string) => {
@@ -138,18 +205,20 @@ async function fixture(
 
 test("start and follow-up return the exact session's final reply and can observe without sending", async (t) => {
   const context = await fixture(t);
-  assert.deepEqual(
-    await start(context, {
-      role: "implementer",
-      brief: "Implement from the plan",
-    }),
-    { terminal: "tchild", reply: "reply 1" },
-  );
-  assert.deepEqual(await followUp(context, "tchild", "Repair a finding"), {
-    terminal: "tchild",
-    reply: "reply 2",
+  const initial = await start(context, {
+    role: "implementer",
+    brief: "Implement from the plan",
   });
-  assert.equal((await followUp(context, "tchild")).reply, "reply 2");
+  assert.equal(initial.reply, "reply 1");
+  assert.equal(initial.assignment, context.latestAssignment());
+  const repair = await followUp(context, "tchild", {
+    brief: "Repair a finding",
+  });
+  assert.equal(repair.reply, "reply 2");
+  assert.deepEqual(
+    await followUp(context, "tchild", { assignment: repair.assignment }),
+    repair,
+  );
   assert.equal(context.sends(), 2);
   assert.match(context.notes[0], /Started implementer: tchild/);
 });
@@ -163,15 +232,49 @@ for (const loss of ["start", "send"] as const)
     else {
       await start(context, input);
       await assert.rejects(
-        followUp(context, "tchild", "Repair"),
+        followUp(context, "tchild", { brief: "Repair" }),
         /Do not resend/,
       );
-      assert.equal((await followUp(context, "tchild")).reply, "reply 2");
+      assert.equal(
+        (
+          await followUp(context, "tchild", {
+            assignment: context.latestAssignment(),
+          })
+        ).reply,
+        "reply 2",
+      );
     }
     await assert.rejects(start(context, input), /Existing writer.*tchild/);
     assert.equal(context.launches(), 1);
     assert.equal(context.sends(), loss === "start" ? 0 : 2);
   });
+
+test("a turn counter advancing before the log cannot return the old reply", async (t) => {
+  const context = await fixture(t, "delayed");
+  await start(context, { role: "implementer", brief: "Initial brief" });
+  const repair = await followUp(context, "tchild", { brief: "Repair" });
+  assert.equal(repair.reply, "reply 2");
+  assert.equal(context.lateWrites(), 1);
+});
+
+test("observe-only recovery cannot adopt an old completion after failed delivery", async (t) => {
+  const context = await fixture(t, "undelivered");
+  const initial = await start(context, {
+    role: "implementer",
+    brief: "Initial brief",
+  });
+  await assert.rejects(
+    followUp(context, "tchild", { brief: "Unsent repair" }),
+    /Do not resend/,
+  );
+  const unsent = context.latestAssignment();
+  assert.notEqual(unsent, initial.assignment);
+  await assert.rejects(
+    followUp(context, "tchild", { assignment: unsent }),
+    /expired/,
+  );
+  assert.equal(context.sends(), 2);
+});
 
 test("reviewer uses the requested fixed route and returns exact head/base; a changed head voids the reply", async (t) => {
   const context = await fixture(t);
@@ -182,12 +285,24 @@ test("reviewer uses the requested fixed route and returns exact head/base; a cha
     head,
     base,
   };
-  assert.deepEqual(await start(context, input), {
+  const review = await start(context, input);
+  assert.deepEqual(review, {
     terminal: "tchild",
+    assignment: context.latestAssignment(),
     reply: "reply 1",
     head,
     base,
   });
+  const clarification = await followUp(context, "tchild", {
+    brief: "Clarify the verdict",
+  });
+  assert.equal(clarification.head, head);
+  assert.equal(clarification.base, base);
+  context.setAfter(base);
+  await assert.rejects(
+    followUp(context, "tchild", { assignment: clarification.assignment }),
+    /Void review/,
+  );
   assert.ok(context.notes.some((line) => line.includes(`${base}...${head}`)));
   const invalid = await fixture(t);
   const transport = invalid.run;
@@ -197,6 +312,58 @@ test("reviewer uses the requested fixed route and returns exact head/base; a cha
     return result;
   };
   await assert.rejects(start(invalid, input), /Void review/);
+});
+
+test("writer slot recognizes live ax-plan launches and checks outside terminals' foreground cwd", async (t) => {
+  const { cwd } = await fixture(t);
+  const launcher = join(cwd, "launch.ts");
+  const details = {
+    address: "tplanner",
+    cwd,
+    state: "live",
+    reported: true,
+    status: { state: "working" },
+    turn: 1,
+    labels: {},
+  };
+  const template = [
+    "node",
+    "~/.agents/hooks/pi/launch.ts",
+    "planner",
+    "--provider",
+    "test",
+  ];
+  const shell = [
+    "/bin/zsh",
+    "-lic",
+    '"$@"; exec "$0" -li',
+    "/bin/zsh",
+    "sh",
+    "-c",
+    template.join(" "),
+  ];
+  let row = { ...details, argv: template, foreground: { argv: template, cwd } };
+  const run: Run = async (_, args) =>
+    JSON.stringify(args[0] === "ls" ? { terminals: [row] } : row);
+  await requireWriterSlot(run, cwd, launcher);
+  row = {
+    ...row,
+    argv: shell,
+    foreground: {
+      cwd,
+      argv: ["node", launcher, "planner", "--provider", "test"],
+    },
+  };
+  await requireWriterSlot(run, cwd, launcher);
+  row = {
+    ...row,
+    cwd: tmpdir(),
+    foreground: { cwd, argv: ["node", launcher, "worker"] },
+  };
+  await assert.rejects(
+    requireWriterSlot(run, cwd, launcher),
+    /Existing writer.*tplanner/,
+  );
 });
 
 test("wait reads the MR each minute, snapshots on change, and never accepts stale evidence", async () => {
@@ -288,6 +455,114 @@ test("wait emits rate-limit resume and status without more provider reads", asyn
   );
 });
 
+test("wait revalidates the MR with a lightweight read after a cooldown before another snapshot", async () => {
+  let time = 0;
+  const reads: [string, number][] = [];
+  const result = await waitHosted(
+    { ...policy, deadline: 1_500_000 },
+    {
+      now: () => time,
+      sleep: async (ms) => {
+        time += ms;
+      },
+      line: () => {},
+      snapshot: () => {
+        reads.push(["full", time]);
+        return time === 0
+          ? {
+              head,
+              status: "waiting",
+              evidence: "429",
+              findings: [],
+              transient: { kind: "rate-limited" },
+            }
+          : { head, status: "completed", evidence: "settled", findings: [] };
+      },
+      lightweight: () => {
+        reads.push(["light", time]);
+        return time === 900_000
+          ? {
+              error: "transport unavailable",
+              transient: { kind: "read-failed" },
+            }
+          : {
+              lightweight: {
+                head,
+                pipelineStatus: "success",
+                updatedAt: "now",
+                noteCount: 1,
+              },
+            };
+      },
+    },
+  );
+  assert.equal(result.status, "completed");
+  assert.deepEqual(reads, [
+    ["full", 0],
+    ["light", 900_000],
+    ["light", 960_000],
+    ["full", 960_000],
+  ]);
+});
+
+test("target wait uses exact GitLab pipeline and finds failed paginated jobs downstream of a green parent", async () => {
+  const calls: string[] = [];
+  const result = await waitHosted(
+    {
+      ...policy,
+      reviewer: undefined,
+      botLogin: undefined,
+      target: "main",
+      deadline: 60_000,
+    },
+    {
+      now: () => 0,
+      line: () => {},
+      command: () => (program, args, input) => {
+        if (program === process.execPath)
+          return execFileSync(program, args, { input, encoding: "utf8" });
+        assert.equal(program, "glab");
+        const path = args.at(-1) ?? "";
+        calls.push(path);
+        if (path.includes("/pipelines?")) {
+          assert.match(path, new RegExp(`sha=${head}&ref=main`));
+          return JSON.stringify([
+            { id: 10, sha: head, ref: "main", status: "success" },
+          ]);
+        }
+        if (path.endsWith("/pipelines/10"))
+          return JSON.stringify({ id: 10, status: "success" });
+        if (path.endsWith("/pipelines/20"))
+          return JSON.stringify({ id: 20, status: "failed" });
+        const jobs = path.includes("/pipelines/20/jobs");
+        const second = path.endsWith("page=2");
+        const items = path.includes("/pipelines/10/bridges")
+          ? [
+              {
+                status: "success",
+                downstream_pipeline: { id: 20, project_id: 2 },
+              },
+            ]
+          : jobs && second
+            ? [{ id: 30, name: "downstream integration", status: "failed" }]
+            : [];
+        return `HTTP/2 200\r\nX-Page: ${second ? 2 : 1}\r\nX-Next-Page: ${jobs && !second ? "2" : ""}\r\n\r\n${JSON.stringify(items)}`;
+      },
+    },
+  );
+  assert.equal(result.status, "failed");
+  assert.ok(
+    result.findings.some(
+      (finding) => finding.name === "downstream integration",
+    ),
+  );
+  assert.ok(
+    calls.some(
+      (path) => path === "projects/2/pipelines/20/jobs?per_page=100&page=2",
+    ),
+  );
+});
+
 test("cleanup proves exact targets, refuses unrelated tabs and reports a partial result", async (t) => {
   const worktree = await realpath(
     await mkdtemp(join(tmpdir(), "delivery-cleanup-")),
@@ -298,6 +573,7 @@ test("cleanup proves exact targets, refuses unrelated tabs and reports a partial
   let active = false;
   let branchDeletion = false;
   let closed = false;
+  let outsideForeground: string | undefined = tmpdir();
   const calls: string[][] = [];
   const run: Run = async (program, args) => {
     calls.push([program, ...args]);
@@ -313,14 +589,25 @@ test("cleanup proves exact targets, refuses unrelated tabs and reports a partial
       return "";
     }
     if (program === "hc") {
-      if (args[0] === "ls") return JSON.stringify({ terminals: [] });
+      const outside = {
+        address: "toutside",
+        cwd: tmpdir(),
+        state: "live",
+        argv: ["sh"],
+        turn: 0,
+        reported: false,
+        labels: { "herdr.space": "spother" },
+        foreground: { cwd: outsideForeground, argv: ["sh"] },
+      };
+      if (args[0] === "ls") return JSON.stringify({ terminals: [outside] });
+      if (args[1] === outside.address) return JSON.stringify(outside);
       return JSON.stringify({
         address: "tworker",
         cwd: worktree,
         argv: [],
         state: "live",
         turn: 1,
-        labels: {},
+        labels: { "herdr.space": "sp1" },
         reported: true,
         status: { state: active ? "working" : "idle" },
       });
@@ -348,8 +635,8 @@ test("cleanup proves exact targets, refuses unrelated tabs and reports a partial
   };
   const context = {
     run,
-    cwd: "/different",
-    caller: "",
+    cwd: tmpdir(),
+    caller: "toutside",
     state: path,
     line: () => {},
   };
@@ -371,6 +658,19 @@ test("cleanup proves exact targets, refuses unrelated tabs and reports a partial
   active = true;
   await assert.rejects(cleanup(context, input), /active/);
   active = false;
+  // Even if this command changed cwd before invocation, the actual caller tab cannot be closed.
+  await assert.rejects(
+    cleanup({ ...context, caller: "tworker" }, input),
+    /outside the target space/,
+  );
+  outsideForeground = worktree;
+  await assert.rejects(
+    cleanup({ ...context, caller: "" }, input),
+    /Unrelated terminal toutside/,
+  );
+  outsideForeground = undefined;
+  await assert.rejects(cleanup(context, input), /foreground cwd/);
+  outsideForeground = tmpdir();
   assert.equal(closed, false);
   await assert.rejects(
     cleanup(context, input),

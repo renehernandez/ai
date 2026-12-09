@@ -3,14 +3,9 @@
 ### Requirement: Nitro-Capable Hosted Route
 The system SHALL require Nitro only when direct user, project, or workflow-policy profile selects it for the current GitLab artifact and SHALL start it through an explicit top-level request.
 
-#### Scenario: Fullscript GitLab selects Nitro at 50 files or fewer
-- **WHEN** a POC or final MR belongs to a Fullscript project whose policy requires Nitro and its effective diff contains at most 50 files
-- **THEN** Finish posts a new top-level note containing only `/request_review @nitro`
-- **AND** Nitro must pass for the latest pushed head
-
-#### Scenario: Eligible large artifact selects Nitro
-- **WHEN** a POC or removal-only MR contains more than 50 files and policy requires Nitro
-- **THEN** Finish posts a new top-level note containing only `@nitro review`
+#### Scenario: Fullscript GitLab selects Nitro
+- **WHEN** a POC or final MR belongs to a Fullscript project whose policy requires Nitro
+- **THEN** Finish posts a new top-level note containing only `/request_review @nitro`, regardless of diff size
 - **AND** Nitro must pass for the latest pushed head
 
 #### Scenario: GitHub route is selected
@@ -32,7 +27,7 @@ The system SHALL normalize and monitor Nitro feedback only for artifacts whose a
 
 #### Scenario: Nitro readiness evidence is assembled
 - **WHEN** Review evaluates the hosted Nitro gate
-- **THEN** it derives the current head, effective diff count, request event, Nitro author identity, response chronology, and unresolved discussions from raw GitLab payloads
+- **THEN** it derives the current head, request event, Nitro author identity, response chronology, and unresolved discussions from raw GitLab payloads and reports the diff count when available
 - **AND** MR-version evidence proves the request followed the transition to the exact current source head
 - **AND** note and discussion evidence preserves contiguous provider page
   numbers and next-page metadata through the empty terminal value
@@ -40,10 +35,10 @@ The system SHALL normalize and monitor Nitro feedback only for artifacts whose a
   distinct fail-closed evidence errors
 - **AND** a self-authored normalized summary cannot satisfy hosted readiness
 
-#### Scenario: Large-artifact request evidence is assembled
-- **WHEN** a POC or removal-only MR contains more than 50 files
-- **THEN** the raw note payload must contain the actual non-system authored `@nitro review` request with a nonempty requesting username
-- **AND** a generic reviewer-request system event cannot satisfy the request gate
+#### Scenario: Nitro request evidence is assembled
+- **WHEN** Review validates a Nitro request
+- **THEN** the raw notes must contain GitLab’s Nitro-specific request system event
+- **AND** a user comment imitating that event cannot satisfy the request gate
 
 #### Scenario: Nitro response mixes reassurance with an action
 - **WHEN** a Nitro response says there are no findings but also retains a concern, recommendation, or required change
@@ -69,8 +64,7 @@ The system SHALL normalize and monitor Nitro feedback only for artifacts whose a
 
 #### Scenario: GitLab caps the changed-file count
 - **WHEN** raw MR metadata reports `changes_count` as `1000+`
-- **THEN** the workflow treats the artifact as above the 50-file request boundary without claiming an exact count
-- **AND** only an eligible POC or removal-only MR may use the large-artifact Nitro route
+- **THEN** the workflow preserves the inexact count without changing or blocking the request
 
 #### Scenario: Older Nitro discussion remains unresolved
 - **WHEN** a newer Nitro summary is clean but an older Nitro-authored actionable discussion is resolvable and unresolved

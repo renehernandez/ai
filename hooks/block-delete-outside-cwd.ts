@@ -15,6 +15,9 @@ type BlockReason = {
 };
 
 const DELETE_COMMANDS = new Set(["rm", "rmdir", "unlink"]);
+const FIND_ACTIONS = new Set(["-delete", "-exec", "-execdir", "-ok", "-okdir"]);
+const hasFindAction = (words: ShellWord[]) =>
+  words.some((word) => FIND_ACTIONS.has(word.value));
 
 function pathWithin(path: string, root: string): boolean {
   const rel = relative(root, path);
@@ -331,8 +334,7 @@ function commandReason(
   const executable = basename(unwrapped.words[0].value);
   const deletionBearing =
     DELETE_COMMANDS.has(executable) ||
-    (executable === "find" &&
-      unwrapped.words.some((word) => word.value === "-delete")) ||
+    (executable === "find" && hasFindAction(unwrapped.words)) ||
     (executable === "git" && isGitClean(unwrapped.words));
   if (!deletionBearing) {
     const substitution = unwrapped.words.find(
@@ -402,8 +404,7 @@ function containsDeletionCommand(command: string): boolean {
     const executable = basename(unwrapped[0]?.value ?? "");
     if (
       DELETE_COMMANDS.has(executable) ||
-      (executable === "find" &&
-        unwrapped.some((word) => word.value === "-delete")) ||
+      (executable === "find" && hasFindAction(unwrapped)) ||
       (executable === "git" && unwrapped.some((word) => word.value === "clean"))
     ) {
       return true;
@@ -423,7 +424,7 @@ function containsDeletionCommand(command: string): boolean {
 function textContainsDeletion(value: string): boolean {
   return (
     /\b(?:rm|rmdir|unlink)\b/u.test(value) ||
-    /\bfind\b[^)`]*\s-delete\b/u.test(value) ||
+    /\bfind\b[^)`]*\s-(?:delete|exec(?:dir)?|ok(?:dir)?)\b/u.test(value) ||
     /\bgit\b[^)`]*\sclean\b/u.test(value)
   );
 }

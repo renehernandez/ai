@@ -14,9 +14,10 @@ import {
 import { maxWait, waitHosted } from "./delivery-wait.ts";
 
 const usage = `node delivery.ts start <implementer|reviewer> '<brief>' [--route <family:effort>] [--head <oid> --base <oid>]
-node delivery.ts follow-up <terminal> ['<brief>']       # omit brief to observe without sending
+node delivery.ts follow-up <terminal> '<brief>'
+node delivery.ts follow-up <terminal> --assignment <id>  # observe without sending
 node delivery.ts wait <artifact-url> <head> <required|not-required|none> --policy '<evidence>' [--reviewer nitro|genie --bot <login>] [--deadline <ISO timestamp>] [--draft] [--target <merged-branch>]
-node delivery.ts cleanup <worktree> <branch> <head> <space> --tab <id> [--tab <id> ...] --authorized '<user authorization>'
+node delivery.ts cleanup <worktree> <branch> <head> <space> --tab <id> [--tab <id> ...] --authorized '<user authorization>'  # user shell outside target space/worktree
 node delivery.ts problem '<short non-sensitive description>'`;
 
 export async function logProblem(root: string, problem: string) {
@@ -43,6 +44,7 @@ export async function main(args = process.argv.slice(2)) {
     allowPositionals: true,
     options: {
       route: { type: "string" },
+      assignment: { type: "string" },
       head: { type: "string" },
       base: { type: "string" },
       policy: { type: "string" },
@@ -105,14 +107,21 @@ export async function main(args = process.argv.slice(2)) {
         ),
       );
     }
-    assertFlags();
-    requireThat(params.length === 1 || params.length === 2, usage);
+    assertFlags("assignment");
+    requireThat(
+      values.assignment === undefined
+        ? params.length === 2
+        : params.length === 1,
+      usage,
+    );
     return console.log(
       JSON.stringify(
         await followUp(
-          { ...context, caller: context.caller },
+          context,
           a,
-          b,
+          values.assignment === undefined
+            ? { brief: b }
+            : { assignment: values.assignment },
           role !== undefined && role !== "orchestrator",
         ),
       ),
@@ -149,12 +158,10 @@ export async function main(args = process.argv.slice(2)) {
   if (command === "cleanup") {
     assertFlags("tab", "authorized");
     requireThat(
-      params.length === 4 &&
-        values.tab &&
-        values.authorized &&
-        (!role || ["planner", "orchestrator", "worker"].includes(role)),
-      usage,
+      !role,
+      "Cleanup runs from a user shell outside the target Herdr space and worktree",
     );
+    requireThat(params.length === 4 && values.tab && values.authorized, usage);
     return console.log(
       JSON.stringify(
         await cleanup(context, {

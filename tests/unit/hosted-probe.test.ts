@@ -105,7 +105,8 @@ test("Nitro waits for the published head and posts even if the target tip moved"
     "moved-target",
     "visible",
     "timeout",
-    "too-large",
+    "large",
+    "no-file-count",
     "unknown",
   ] as const) {
     let now = 0;
@@ -114,11 +115,10 @@ test("Nitro waits for the published head and posts even if the target tip moved"
     const result = await requestNitro(
       nitroOptions,
       (program, args) => {
-        if (program === process.execPath)
-          return execFileSync(program, args, {
-            encoding: "utf8",
-            stdio: ["ignore", "pipe", "pipe"],
-          });
+        if (program === process.execPath) {
+          assert.match(args.at(-1) ?? "", /nitro-request-policy\.ts$/u);
+          return execFileSync(program, args, { encoding: "utf8" });
+        }
         if (program !== "glab")
           throw new Error(`Unexpected command: ${program}`);
         if (args.at(-1)?.includes("/versions")) {
@@ -144,7 +144,12 @@ test("Nitro waits for the published head and posts even if the target tip moved"
           sha: head,
           draft: false,
           state: "opened",
-          changes_count: scenario === "too-large" ? 51 : 3,
+          changes_count:
+            scenario === "no-file-count"
+              ? undefined
+              : scenario === "large"
+                ? "1000+"
+                : 3,
         });
       },
       () => now,
@@ -152,7 +157,7 @@ test("Nitro waits for the published head and posts even if the target tip moved"
         now += ms;
       },
     );
-    const shouldPost = scenario === "visible" || scenario === "moved-target";
+    const shouldPost = scenario !== "timeout" && scenario !== "unknown";
     assert.deepEqual(
       posts,
       shouldPost || scenario === "unknown"
@@ -164,7 +169,7 @@ test("Nitro waits for the published head and posts even if the target tip moved"
     else
       assert.match(
         "error" in result ? result.error : "",
-        /60 seconds|ceiling|Connection lost/u,
+        /60 seconds|Connection lost/u,
       );
   }
 });

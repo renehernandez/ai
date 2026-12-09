@@ -4,6 +4,7 @@ import {
   type NitroArtifactLifecycle,
   nitroArtifactClassifications,
   nitroArtifactLifecycles,
+  nitroRequest,
 } from "./nitro-request-policy.ts";
 import { fail, includes } from "./planning-contracts.ts";
 
@@ -73,27 +74,24 @@ export function validateGitLabEvidence(input: string): string {
   );
   const rawFileCount = payload.mr?.changes_count;
   const fileCountCapped = rawFileCount === "1000+";
-  const fileCount = fileCountCapped ? 1_001 : Number(rawFileCount);
+  const fileCount = /^\d+$/u.test(String(rawFileCount))
+    ? Number(rawFileCount)
+    : NaN;
   if (!payload.mr?.web_url || !payload.mr.sha) {
     errors.push("raw GitLab MR evidence must include web_url and sha");
   }
-  if (!Number.isSafeInteger(fileCount) || fileCount < 0) {
-    errors.push("raw GitLab MR changes_count must be a non-negative integer");
-  }
-  const expectedRequest = resolveExpectedRequest(
-    payload.context,
-    fileCount,
-    errors,
-  );
+  if (payload.context !== undefined) validateContext(payload.context, errors);
   const orderedNotes = [...notes].sort(
     (left, right) => noteTime(left) - noteTime(right),
   );
-  const requestNote = expectedRequest
-    ? findRequestNote(orderedNotes, expectedRequest)
-    : undefined;
+  const requestNote = orderedNotes.findLast(
+    (note) =>
+      note.system === true &&
+      note.body?.trim().toLowerCase() === "requested review from @nitro",
+  );
   if (!requestNote?.id || !requestNote.created_at) {
     errors.push(
-      `raw GitLab notes must contain the latest ${expectedRequest ?? "Nitro"} request event`,
+      `raw GitLab notes must contain the latest ${nitroRequest} request event`,
     );
   }
   const requestTime = requestNote ? noteTime(requestNote) : Number.NaN;
@@ -151,8 +149,12 @@ export function validateGitLabEvidence(input: string): string {
     {
       artifact: payload.mr?.web_url,
       head_sha: payload.mr?.sha,
-      effective_diff_files: fileCountCapped ? "1000+" : fileCount,
-      request_command: expectedRequest,
+      effective_diff_files: fileCountCapped
+        ? "1000+"
+        : Number.isSafeInteger(fileCount)
+          ? fileCount
+          : undefined,
+      request_command: nitroRequest,
       request_note_id: requestNote?.id,
       completion_note_id: completion?.id,
       completion_received: Boolean(completion),
@@ -182,52 +184,28 @@ function hasUnresolvedNitroFeedback(discussion: GitLabDiscussion): boolean {
   );
 }
 
-function resolveExpectedRequest(
-  context: GitLabEvidence["context"],
-  fileCount: number,
-  errors: string[],
-): string | undefined {
+function validateContext(context: GitLabEvidence["context"], errors: string[]) {
   if (
     !context?.artifact_lifecycle ||
     !includes(nitroArtifactLifecycles, context.artifact_lifecycle) ||
     !context.artifact_classification ||
-    !includes(nitroArtifactClassifications, context.artifact_classification) ||
-    !Number.isSafeInteger(fileCount) ||
-    fileCount < 0
+    !includes(nitroArtifactClassifications, context.artifact_classification)
   ) {
     errors.push(
       "raw GitLab evidence requires a valid lifecycle classification",
     );
-    return undefined;
+    return;
   }
   try {
-    return expectedNitroRequest({
+    expectedNitroRequest({
       artifactLifecycle: context.artifact_lifecycle,
       artifactClassification: context.artifact_classification,
-      effectiveDiffFiles: fileCount,
     });
   } catch (error) {
     errors.push(
       error instanceof Error ? error.message : "nitro_request_policy_invalid",
     );
-    return undefined;
   }
-}
-
-function findRequestNote(
-  notes: GitLabNote[],
-  expectedRequest: string,
-): GitLabNote | undefined {
-  const matching = notes.filter((note) =>
-    expectedRequest === "/request_review @nitro"
-      ? note.system === true &&
-        note.body?.trim().toLowerCase() === "requested review from @nitro"
-      : note.system !== true &&
-        Boolean(note.author?.username) &&
-        note.author?.username !== "nitro" &&
-        note.body?.trim() === expectedRequest,
-  );
-  return matching.at(-1);
 }
 
 function validatedPaginatedItems<T>(

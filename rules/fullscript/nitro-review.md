@@ -10,12 +10,8 @@ Pass `--draft` only for an explicitly requested Draft. This reuses the Nitro
 request policy and waits for the expected diff version. An uncertain request
 needs inspection, not a second post. Target-only movement is not a new push.
 
-Up to 50 changed files use `/request_review @nitro`. Beyond 50, the request
-policy supports `@nitro review` only for its eligible artifact types. Never
-misclassify a replacement as removal-only. If the policy refuses a coherent
-oversized change, explain in its description why it exceeds the Nitro limit
-and cannot safely be split; report Nitro as unavailable, not passed. Treat
-`1000+` as above the threshold, not as an exact count.
+Use `/request_review @nitro` for every effective diff. Large diffs can reduce
+review quality, but size alone never blocks the request or changes its form.
 
 Read the complete exact-head response and all unresolved Nitro discussions.
 The receipt proves collection, not agreement with the code. Preserve applicable

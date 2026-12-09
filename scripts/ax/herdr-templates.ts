@@ -1,9 +1,12 @@
 import { join } from "node:path";
-import { parseRoute, type RouteTable } from "../../hooks/pi/provider-route.ts";
+import {
+  managedLauncherPath,
+  parseRoute,
+  type RouteTable,
+} from "../../hooks/pi/provider-route.ts";
 import { resolvePiRoutes } from "./pi-routes.ts";
 
 export const HERDR_TEMPLATES_TARGET = "~/.config/herdr-core/templates";
-const LAUNCHER = "~/.agents/hooks/pi/launch.ts";
 export type HerdrTemplate = { file: string; content: string };
 
 function quote(word: string): string {
@@ -36,7 +39,7 @@ export function herdrTemplates(table: RouteTable): HerdrTemplate[] {
       `${planner.label} on ${spec}.`,
       [
         "node",
-        LAUNCHER,
+        managedLauncherPath,
         "planner",
         "--provider",
         route.provider,

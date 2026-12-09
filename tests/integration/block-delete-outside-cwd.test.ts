@@ -56,6 +56,10 @@ test("denies direct, wrapped, piped, and nested-shell deletion outside cwd", () 
       "sh -c 'rm ../outside'",
       'bash -xc "rm ../outside"',
       "cd nested && rm file",
+      "cd .. && find . -exec rm -rf {} +",
+      ...["-execdir", "-ok", "-okdir"].map(
+        (action) => `cd .. && find . ${action} true {} \\;`,
+      ),
       "cd ../outside && sh -c 'rm file'",
       "cd ../outside && env -S 'rm file'",
       'cd "$(rm ../outside)"',

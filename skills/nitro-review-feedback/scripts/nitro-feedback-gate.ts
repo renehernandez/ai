@@ -201,15 +201,12 @@ export function nitroFeedbackGateErrors(input: string): string[] {
     gate.artifactLifecycle &&
     includes(nitroArtifactLifecycles, gate.artifactLifecycle) &&
     gate.artifactClassification &&
-    includes(nitroArtifactClassifications, gate.artifactClassification) &&
-    Number.isSafeInteger(effectiveDiffFiles) &&
-    effectiveDiffFiles >= 0
+    includes(nitroArtifactClassifications, gate.artifactClassification)
   ) {
     try {
       expectedRequest = expectedNitroRequest({
         artifactLifecycle: gate.artifactLifecycle,
         artifactClassification: gate.artifactClassification,
-        effectiveDiffFiles,
       });
     } catch (error) {
       errors.push(

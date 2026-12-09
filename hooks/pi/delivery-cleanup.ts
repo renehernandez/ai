@@ -2,8 +2,11 @@ import { realpath } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import {
   git,
+  idleShell,
   isOid,
   liveTerminals,
+  occupiesWorktree,
+  quiet,
   requireThat,
   type Run,
   terminal,
@@ -90,8 +93,8 @@ export async function cleanup(context: Context, input: Cleanup) {
       const caller = await terminal(run, context.caller);
       requireThat(
         caller.labels["herdr.space"] !== input.space &&
-          !within(cwd, await realpath(caller.cwd)),
-        "Cleanup cannot close the caller's space or worktree",
+          !(await occupiesWorktree(caller, cwd)),
+        "Run cleanup from a shell outside the target space and worktree; closing the caller would interrupt cleanup",
       );
     }
     const listing = JSON.parse(await run("herdr-app", ["ls"]));
@@ -132,17 +135,11 @@ export async function cleanup(context: Context, input: Cleanup) {
         for (const address of [pane.terminal, ...pane.sub_agents]) {
           const row = await terminal(run, address);
           requireThat(
-            within(cwd, await realpath(row.cwd)),
+            await occupiesWorktree(row, cwd),
             `Terminal ${address} is unrelated to ${cwd}`,
           );
           requireThat(
-            row.state === "finished" ||
-              (row.reported &&
-                ["idle", "done"].includes(row.status?.state ?? "")) ||
-              (!row.reported &&
-                /(?:^|\/)(?:zsh|bash|fish|sh)$/u.test(
-                  row.foreground?.argv?.[0] ?? "",
-                )),
+            row.state === "finished" || quiet(row) || idleShell(row),
             `Terminal ${address} is active or not observably idle; cleanup refused`,
           );
           allowed.add(address);
