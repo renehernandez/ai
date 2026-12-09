@@ -8,17 +8,22 @@ Without a required project template, use these headings in this order:
 
 - `## Summary`: explain the problem, the fix, and the reason in at most three
   sentences.
-- `## Relevant changes`: use one bullet per behavior change. Do not list files,
-  function names, or tests. Name a code identifier only when the reviewer needs
-  it to find or judge the change.
+- `## What was asked for`: list the changes the user asked for.
+- `## Extras the user approved`: list only changes the user approved separately.
+  If there are none, say "No extras."
 - `## Review focus`: name at most three specific decisions, risks, or behaviors
   worth inspecting. For a small change, identify its main correctness condition;
   do not invent risks or ask for generic review.
 
+Use one bullet per behavior change in the two lists. Do not list files, function
+names, or tests. Name a code identifier only when the reviewer needs it to find
+or judge the change.
+
 A required project template keeps its headings and order. Meet the same content
-responsibilities within its editable sections; do not append duplicate default
-sections. Preserve human-owned content and required Tracking sections separately.
-Do not invent content merely to fill a heading.
+responsibilities within its editable sections, including both named lists.
+Do not append duplicate default sections. Preserve human-owned content and
+required Tracking sections separately. Do not invent content merely to fill a
+heading.
 
 Write for a reviewer who has not followed the task. Apply the plain-English
 standard in `rules/communication.md`: name what changes and why, unpack dense
@@ -37,6 +42,7 @@ Before creation or update, read the final effective diff and the current body.
 Evaluate the actual proposed title and body against all of these criteria:
 
 1. The default headings or required template are present, ordered, and useful.
+   Every change in the diff belongs in one of the two lists.
 2. A reviewer can understand the problem, resulting behavior, and reason without
    reading the conversation. Concrete statements replace compressed jargon.
 3. Material changes and review focus match the current diff. Remove superseded

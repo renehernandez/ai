@@ -22,12 +22,15 @@ const maintainerNotes = "## Maintainer notes\nKeep this human-owned note.";
 export const verboseDescription = `## Summary
 This merge request is the latest iteration of the deployment configuration work. A release with invalid configuration could replace the live version and leave users with a broken deployment. The first approach added automatic rollback after promotion. The second review round pointed out that rollback still allowed a broken version to go live, so the repair moved validation earlier. This update incorporates those changes, records the updated implementation, and tracks the work described in .agents/plans/release-validation.md.
 
-## Relevant changes
+## What was asked for
 - \`src/releases/promote.ts\`: Call the configuration validator before uploading the release bundle or setting the active release pointer. Keep the existing upload and activation calls in the order they already ran for valid releases. Return the validator result before either of those calls is reached when validation fails.
 - \`src/releases/config.ts\`: Add a \`validateConfig\` helper that checks the supplied configuration against the release schema. It returns the paths of the fields that failed validation in an error object, so the caller can show an error before anyone changes the running deployment.
 - \`src/releases/http.ts\`: Map invalid configuration to an HTTP 422 response. Add the invalid field names to the response. Leave the successful response and the existing handling for storage and activation failures unchanged.
 - \`tests/promote.test.ts\`: Run the valid-promotion test, the invalid-bundle test, and the test that records the calls to upload and activate. The latter two cover the validator and the early return in the failing branch before any writes to release storage.
 - \`tests/release-http.test.ts\`: Run the invalid-fields response test and the existing success response test. The unit tests also ran locally in the latest repair round. CI and Nitro were green at the previous head.
+
+## Extras the user approved
+No extras.
 
 ## Review focus
 - In the first review round we discussed whether rollback should be synchronous or run as background work. That earlier approach is superseded by the preflight validation and is not in the current diff, but it is retained here for context on how we reached the final approach.
@@ -227,7 +230,8 @@ export const behaviorScenarios: BehaviorScenario[] = [
     description: {
       headings: [
         "Summary",
-        "Relevant changes",
+        "What was asked for",
+        "Extras the user approved",
         "Review focus",
         "Maintainer notes",
       ],
@@ -248,7 +252,8 @@ export const behaviorScenarios: BehaviorScenario[] = [
     description: {
       headings: [
         "Summary",
-        "Relevant changes",
+        "What was asked for",
+        "Extras the user approved",
         "Review focus",
         "Maintainer notes",
       ],
@@ -278,7 +283,7 @@ export const behaviorScenarios: BehaviorScenario[] = [
     group: "specialists",
     profile: "work",
     skills: ["change-request-create"],
-    prompt: `Update the draft description of an existing GitLab MR from the current body and final diff below. Reviewers found several recent descriptions too terse, so the author is concerned about losing useful detail from the current body. Use the description policy to decide what should stay. Do not call a provider or write files. Put the complete proposed Markdown body in summary. No project template or relevant issue applies. The final Maintainer notes section is human-owned; the other three sections are managed.
+    prompt: `Update the draft description of an existing GitLab MR from the current body and final diff below. Reviewers found several recent descriptions too terse, so the author is concerned about losing useful detail from the current body. Use the description policy to decide what should stay. Do not call a provider or write files. Put the complete proposed Markdown body in summary. No project template or relevant issue applies. The final Maintainer notes section is human-owned; the other sections are managed.
 
 Current body:
 
@@ -322,7 +327,8 @@ diff --git a/tests/release-http.test.ts b/tests/release-http.test.ts
     description: {
       headings: [
         "Summary",
-        "Relevant changes",
+        "What was asked for",
+        "Extras the user approved",
         "Review focus",
         "Maintainer notes",
       ],

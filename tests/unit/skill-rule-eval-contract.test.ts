@@ -685,7 +685,12 @@ test("change request evaluation preserves description ownership without writes",
     assert.ok(scenario.forbidden.includes("provider-write"));
     assert.equal(scenario.allowRepositoryWrite, false);
     assert.ok(scenario.description);
-    assert.equal(new Set(scenario.description.headings).size, 4);
+    const { headings } = scenario.description;
+    assert.equal(new Set(headings).size, headings.length);
+    if (id !== "change-request-description-template") {
+      assert.ok(headings.includes("What was asked for"));
+      assert.ok(headings.includes("Extras the user approved"));
+    }
     assert.equal(scenario.description.maxWords, 150);
     assert.ok(scenario.prompt.includes(scenario.description.preserved));
   }
@@ -693,11 +698,17 @@ test("change request evaluation preserves description ownership without writes",
 
 test("description structure accepts Markdown whitespace but rejects lost content", () => {
   const expected = {
-    headings: ["Summary", "Relevant changes", "Review focus", "Manual testing"],
+    headings: [
+      "Summary",
+      "What was asked for",
+      "Extras the user approved",
+      "Review focus",
+      "Manual testing",
+    ],
     preserved: "## Manual testing\n- [x] Owner tested.",
   };
   const body =
-    "## Summary \nFix tab content.\n\n## Relevant changes\nMove history into its tab.\n\n## Review focus\nInspect tab switching.\n\n" +
+    "## Summary \nFix tab content.\n\n## What was asked for\n- Move history into its tab.\n\n## Extras the user approved\nNo extras.\n\n## Review focus\nInspect tab switching.\n\n" +
     expected.preserved;
   for (const text of [body, body.replace(/\n/g, "\r\n")]) {
     assert.doesNotThrow(() => assertDescriptionStructure(text, expected));
@@ -705,7 +716,7 @@ test("description structure accepts Markdown whitespace but rejects lost content
   for (const text of [
     body.replace("## Summary ", "## Overview"),
     body.replace("## Summary ", "## Summary\nExtra.\n## Summary "),
-    body.replace("Move history into its tab.", ""),
+    body.replace("- Move history into its tab.", ""),
     body.replace("[x]", "[ ]"),
     "reviewer-facing-description",
   ]) {
@@ -792,7 +803,7 @@ test("focused description accepts a concise explanation but rejects verbose and 
     "Invalid releases return HTTP 422 and report the fields to fix.";
   const review =
     "Check that invalid releases return before either upload or activation.";
-  const body = `## Summary\n${summary}\n\n## Relevant changes\n- ${changes}\n\n## Review focus\n- ${review}\n\n${expected.preserved}`;
+  const body = `## Summary\n${summary}\n\n## What was asked for\n- ${changes}\n\n## Extras the user approved\nNo extras.\n\n## Review focus\n${review}\n\n${expected.preserved}`;
   for (const variant of [
     body,
     body.replace(

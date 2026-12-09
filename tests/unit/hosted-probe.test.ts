@@ -518,7 +518,7 @@ test("GREEN pi-hosted: Nitro accepts explicit no-CI policy and waits only for th
 });
 
 test("Nitro wait stays pending until the progress note is edited into a finished review", async () => {
-  const minute = 60_000;
+  const slice = 15_000;
   let time = 0;
   const reviewBodies = [
     nitroNotes.inProgress,
@@ -530,7 +530,7 @@ test("Nitro wait stays pending until the progress note is edited into a finished
     false,
     [],
     () => {
-      const step = time / minute;
+      const step = time / slice;
       return [
         nitroNotes.preparing,
         nitroNotes.sizeWarning,
@@ -544,14 +544,13 @@ test("Nitro wait stays pending until the progress note is edited into a finished
           author: { username: "nitro" },
         }));
     },
-    () => `2026-09-14T12:01:0${time / minute}Z`,
+    () => `2026-09-14T12:01:0${time / slice}Z`,
   );
   const noCi = { ...nitroOptions, ciPolicy: "none" } as const;
   const observed: string[] = [];
-  // One call observes for a five-minute slice; the caller calls again while it is waiting.
   const observe = () =>
     waitHosted(
-      { ...noCi, deadline: 6 * minute },
+      { ...noCi, deadline: 6 * slice },
       {
         now: () => time,
         sleep: async (ms) => {
@@ -568,8 +567,10 @@ test("Nitro wait stays pending until the progress note is edited into a finished
         command: () => run,
       },
     );
-  const first = await observe();
-  assert.equal(first.status, "waiting");
+  for (let step = 0; step < 5; step++) {
+    assert.equal((await observe()).status, "waiting");
+    assert.equal(time, (step + 1) * slice);
+  }
   const result = await observe();
   assert.deepEqual(observed, [
     "waiting",

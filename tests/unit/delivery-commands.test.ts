@@ -163,7 +163,7 @@ test("session log replies require the matching user turn, including wrapped Herd
 
 async function fixture(
   t: { after: (cleanup: () => Promise<void>) => void },
-  lose?: "start" | "send" | "undelivered" | "delayed",
+  lose?: "start" | "send" | "undelivered" | "delayed" | "late" | "working",
 ) {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), "thin-delivery-")));
   t.after(() => rm(cwd, { recursive: true, force: true }));
@@ -208,7 +208,9 @@ async function fixture(
     reported: true,
     turn,
     labels: { "ax.role": argv[2] },
-    status: { state: turn ? "done" : "idle" },
+    status: {
+      state: turn && lose === "working" ? "working" : turn ? "done" : "idle",
+    },
   });
   const run: Run = async (program, args) => {
     if (program === "git") return args.includes("--verify") ? base : after;
@@ -228,8 +230,10 @@ async function fixture(
         sends++;
         const prompt = args.at(-1) ?? "";
         notes.push(prompt);
+        if (args.includes("--if") && child().status.state !== "idle")
+          throw Object.assign(new Error("status mismatch"), { code: 10 });
         if (lose === "undelivered" && sends === 2)
-          throw new Error("send failed before delivery");
+          throw Object.assign(new Error("blocked"), { code: 9 });
         turn++;
         const write = () =>
           appendFile(
@@ -237,7 +241,8 @@ async function fixture(
             message(2 * turn - 1, "user", prompt) +
               message(2 * turn, "assistant", `reply ${turn}`),
           );
-        if (lose === "delayed" && sends === 2) flush = write;
+        if ((lose === "delayed" || lose === "late") && sends === 2)
+          flush = write;
         else await write();
         if (lose === "send" && sends === 2)
           throw new Error("lost follow-up receipt");
@@ -258,7 +263,7 @@ async function fixture(
     now: () => now,
     sleep: async (ms: number) => {
       now += ms;
-      if (flush) {
+      if (flush && (lose !== "late" || now > 15_000)) {
         await flush();
         flush = undefined;
         lateWrites++;
@@ -278,7 +283,7 @@ async function fixture(
   };
 }
 
-test("start and follow-up return the exact session's final reply and can observe without sending", async (t) => {
+test("follow-up reaches a worker whose turn is done and can observe without sending", async (t) => {
   const context = await fixture(t);
   const initial = await start(context, {
     role: "implementer",
@@ -347,7 +352,23 @@ test("a turn counter advancing before the log cannot return the old reply", asyn
   assert.equal(context.lateWrites(), 1);
 });
 
-test("observe-only recovery cannot adopt an old completion after failed delivery", async (t) => {
+test("a quiet terminal can be checked again for a late reply without resending", async (t) => {
+  const context = await fixture(t, "late");
+  await start(context, { role: "implementer", brief: "Initial brief" });
+  const first = await followUp(context, "tchild", { brief: "Repair" });
+  assert.equal(first.working, false);
+  assert.match(first.next ?? "", /Do not resend/u);
+  assert.ok(
+    first.next?.endsWith(`follow-up tchild --assignment ${first.assignment}`),
+  );
+  const next = await followUp(context, "tchild", {
+    assignment: first.assignment,
+  });
+  assert.equal(next.reply, "reply 2");
+  assert.equal(context.sends(), 2);
+});
+
+test("a refused send says not delivered; a quiet terminal with no reply does not say working", async (t) => {
   const context = await fixture(t, "undelivered");
   const initial = await start(context, {
     role: "implementer",
@@ -355,15 +376,34 @@ test("observe-only recovery cannot adopt an old completion after failed delivery
   });
   await assert.rejects(
     followUp(context, "tchild", { brief: "Unsent repair" }),
-    /Do not resend/,
+    /not delivered/u,
   );
   const unsent = context.latestAssignment();
   assert.notEqual(unsent, initial.assignment);
   const observed = await followUp(context, "tchild", { assignment: unsent });
-  assert.equal(observed.working, true);
+  assert.equal(context.now(), 15_000);
+  assert.equal(observed.working, false);
   assert.equal("reply" in observed, false);
-  assert.match(observed.next, /follow-up tchild --assignment/);
+  assert.match(observed.next ?? "", /no final reply\. Do not resend/u);
+  const repeated = await followUp(context, "tchild", { assignment: unsent });
+  assert.equal(repeated.working, false);
+  assert.match(
+    repeated.next ?? "",
+    /already checked once after a quiet result, report that delivery could not be confirmed and stop/u,
+  );
   assert.equal(context.sends(), 2);
+});
+
+test("observation slices at 15 seconds and follow-up does not type into a working terminal", async (t) => {
+  const context = await fixture(t, "working");
+  const result = await start(context, { role: "implementer", brief: "Work" });
+  assert.equal(result.working, true);
+  assert.equal(context.now(), 15_000);
+  await assert.rejects(
+    followUp(context, "tchild", { brief: "Do not send" }),
+    /not confirmed idle/u,
+  );
+  assert.equal(context.sends(), 1);
 });
 
 test("reviewer uses the requested fixed route and returns exact head/base; a changed head voids the reply", async (t) => {
@@ -501,46 +541,36 @@ test("writer slot ignores missing paths outside the worktree but not missing pat
   );
 });
 
-test("wait reads the MR each minute, snapshots on change, and never accepts stale evidence", async () => {
+test("successive 15-second slices check CI and review and never accept stale evidence", async () => {
   let time = 0;
-  let snapshots = 0;
   const reads: number[] = [];
-  const lines: string[] = [];
-  const light = {
-    head,
-    pipelineStatus: "running",
-    updatedAt: "now",
-    noteCount: 1,
-  };
-  const result = await waitHosted(
-    { ...policy, deadline: 240_000 },
-    {
-      now: () => time,
-      sleep: async (ms) => {
-        time += ms;
+  const observe = () =>
+    waitHosted(
+      { ...policy, deadline: 240_000 },
+      {
+        now: () => time,
+        sleep: async (ms) => {
+          time += ms;
+        },
+        line: () => {},
+        snapshot: () => {
+          reads.push(time);
+          time += 3000;
+          return {
+            head,
+            status: reads.length < 3 ? "waiting" : "completed",
+            evidence: "receipt",
+            findings: [],
+          };
+        },
       },
-      line: (line) => lines.push(line),
-      snapshot: () => {
-        snapshots++;
-        return {
-          head,
-          status: snapshots === 1 ? "waiting" : "completed",
-          evidence: "receipt",
-          findings: [],
-          lightweight: light,
-        };
-      },
-      lightweight: () => {
-        reads.push(time);
-        return { lightweight: { ...light, noteCount: time > 60_000 ? 2 : 1 } };
-      },
-    },
-  );
+    );
+  assert.equal((await observe()).status, "waiting");
+  assert.equal((await observe()).status, "waiting");
+  const result = await observe();
   assert.equal(result.status, "completed");
   assert.equal(result.head, head);
-  assert.equal(snapshots, 2);
-  assert.deepEqual(reads, [60_000, 120_000]);
-  assert.equal(lines.length, 3);
+  assert.deepEqual(reads, [0, 15_000, 30_000]);
   const stale = await waitHosted(
     { ...policy, deadline: 60_000 },
     {
@@ -568,20 +598,23 @@ test("wait returns after one short slice so the caller can answer the user", asy
         time += ms;
       },
       line: () => {},
-      snapshot: () => ({
-        head,
-        status: "waiting",
-        evidence: "pending",
-        findings: [],
-        lightweight: light,
-      }),
+      snapshot: (budget) => {
+        assert.equal(budget, 20_000);
+        return {
+          head,
+          status: "waiting",
+          evidence: "pending",
+          findings: [],
+          lightweight: light,
+        };
+      },
       lightweight: () => ({ lightweight: light }),
     },
   );
   assert.equal(result.status, "waiting");
   assert.match(result.next ?? "", /call wait again with the same deadline/);
   assert.equal(result.deadline, new Date(40 * 60_000).toISOString());
-  assert.ok(time <= 6 * 60_000, String(time));
+  assert.equal(time, 15_000);
 });
 
 test("wait emits rate-limit resume and status without more provider reads", async () => {
@@ -589,7 +622,7 @@ test("wait emits rate-limit resume and status without more provider reads", asyn
   let reads = 0;
   const lines: string[] = [];
   const result = await waitHosted(
-    { ...policy, deadline: 180_000 },
+    { ...policy, deadline: 12_000 },
     {
       now: () => time,
       sleep: async (ms) => {
@@ -609,7 +642,8 @@ test("wait emits rate-limit resume and status without more provider reads", asyn
     },
   );
   assert.equal(reads, 1);
-  assert.equal(lines.length, 4);
+  assert.equal(lines.length, 2);
+  assert.equal(time, 12_000);
   assert.equal(result.status, "not-passed");
   assert.equal(
     "resumeAt" in result && result.resumeAt,
@@ -662,7 +696,7 @@ test("wait revalidates the MR with a lightweight read after a cooldown before an
       },
     );
   let result = await observe();
-  assert.equal(time, 300_000);
+  assert.equal(time, 15_000);
   while (result.status === "waiting") {
     assert.match(result.next ?? "", /--resume-at/);
     resumeAt = Date.parse(result.resumeAt ?? "");
@@ -672,8 +706,8 @@ test("wait revalidates the MR with a lightweight read after a cooldown before an
   assert.deepEqual(reads, [
     ["full", 0],
     ["light", 900_000],
-    ["light", 960_000],
-    ["full", 960_000],
+    ["light", 915_000],
+    ["full", 915_000],
   ]);
 });
 

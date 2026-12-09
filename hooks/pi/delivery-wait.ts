@@ -6,6 +6,7 @@ import {
   probeLightweight,
   type ProbeOptions,
   type ProbeResult,
+  snapshotBudgetMs,
   snapshotCommand,
   summarizeGitLabCI,
 } from "../../skills/finish/scripts/hosted-probe.ts";
@@ -13,13 +14,12 @@ import { isOid, requireThat } from "./delivery-session.ts";
 
 const minute = 60_000;
 export const maxWait = 45 * minute;
-const snapshotInterval = 5 * minute;
-// One call blocks its caller, so it observes for a short slice and the caller calls again.
-const callSlice = 5 * minute;
+// Poll every 15 seconds without cutting off a slow check already in progress.
+const callSlice = 15_000;
 type Observation = Pick<
   ProbeResult,
   "status" | "evidence" | "findings" | "transient" | "lightweight"
-> & { head: string; artifactRead?: boolean };
+> & { head: string };
 type Light = ReturnType<typeof probeLightweight>;
 type Options = ProbeOptions & {
   deadline: number;
@@ -184,14 +184,9 @@ export async function waitHosted(
         : probeHosted(options, command(budget)));
   const light =
     io.lightweight ?? ((budget) => probeLightweight(options, command(budget)));
-  let last: Observation | undefined;
-  let lastFull = 0;
-  let previousLight: string | undefined;
-  let consecutive = 0;
   let resumeAt = options.resumeAt ?? 0;
   let recovering = gitlab && resumeAt > 0;
-  let nextRead = 0;
-  let stale = false;
+  let findings: Observation["findings"] = [];
   let note = "awaiting first observation";
   const status = () =>
     `${head} — ${target ? "target pipeline" : `CI: ${ciPolicy}; review: ${reviewer ?? "none configured"}`} — ${note}`;
@@ -206,102 +201,71 @@ export async function waitHosted(
     ...resume(),
     next: `Still pending. Answer the user if they asked, then call wait again with the same deadline${"resumeAt" in resume() ? " and --resume-at" : ""}`,
   });
-  const sliceEnd = now() + callSlice;
-  while (now() < deadline && now() < sliceEnd) {
-    if (now() >= Math.max(nextRead, resumeAt)) {
-      const remaining = () => Math.max(1, Math.min(20_000, deadline - now()));
-      let observation: Observation | undefined;
-      let useSnapshot =
-        !last || !gitlab || !!target || now() - lastFull >= snapshotInterval;
-      if (!useSnapshot || recovering) {
-        const quick = light(remaining());
-        if ("lightweight" in quick && quick.lightweight) {
-          if (!target && quick.lightweight.head !== head) stale = true;
-          const key = JSON.stringify(quick.lightweight);
-          useSnapshot ||= recovering || key !== previousLight;
-          previousLight = key;
-          consecutive = 0;
-          recovering = false;
-          note = `pipeline ${quick.lightweight.pipelineStatus ?? "not observed"}; ${last?.status ?? "not yet observed"}`;
-        } else if ("error" in quick) {
-          useSnapshot = false;
-          observation = {
-            head,
-            status: "waiting",
-            evidence: quick.error,
-            findings: [],
-            transient: quick.transient,
-          };
-        }
-      }
-      if (useSnapshot && !stale && now() < deadline) {
-        observation = snapshot(remaining());
-        lastFull = now();
-        if (observation.lightweight)
-          previousLight = JSON.stringify(observation.lightweight);
-      }
-      if (
-        stale ||
-        (observation &&
-          (observation.head !== head ||
-            (observation.lightweight?.head &&
-              observation.lightweight.head !== head)))
-      ) {
-        const result = {
-          artifactUrl,
+  const sliceEnd = Math.min(now() + callSlice, deadline);
+  if (resumeAt > now() && resumeAt < sliceEnd) await sleep(resumeAt - now());
+  if (now() >= resumeAt && now() < sliceEnd) {
+    const remaining = () =>
+      Math.max(1, Math.min(snapshotBudgetMs, deadline - now()));
+    let observation: Observation | undefined;
+    let stale = false;
+    if (recovering) {
+      const quick = light(remaining());
+      if ("lightweight" in quick && quick.lightweight) {
+        stale = !target && quick.lightweight.head !== head;
+        recovering = false;
+      } else if ("error" in quick) {
+        observation = {
           head,
-          status: "not-passed",
-          evidence: "Hosted evidence is for a different head",
+          status: "waiting",
+          evidence: quick.error,
           findings: [],
+          transient: quick.transient,
         };
-        line(`${head} — ${result.evidence}`);
-        return result;
       }
-      if (observation) {
-        if (observation.transient?.kind === "rate-limited") {
-          consecutive = observation.artifactRead ? 1 : consecutive + 1;
-          recovering = gitlab;
-          resumeAt = cooldownUntil(
-            now(),
-            consecutive,
-            observation.transient.retryAt,
-          );
-          note = `rate limited; no host calls until ${new Date(resumeAt).toISOString()}`;
-        } else {
-          if (observation.artifactRead) consecutive = 0;
-          const changed =
-            last &&
-            (last.status !== observation.status ||
-              JSON.stringify(last.findings) !==
-                JSON.stringify(observation.findings) ||
-              // Note count and timestamps trigger a snapshot, not a gate result.
-              last.lightweight?.pipelineStatus !==
-                observation.lightweight?.pipelineStatus ||
-              (target && last.evidence !== observation.evidence));
-          last = observation;
-          note = observation.lightweight
-            ? `pipeline ${observation.lightweight.pipelineStatus ?? "not observed"}; ${observation.status}`
-            : observation.evidence.length < 240
-              ? observation.evidence
-              : observation.status;
-          if (
-            now() < deadline &&
-            !observation.transient &&
-            (observation.status !== "waiting" || changed)
-          ) {
-            line(status());
-            return {
-              artifactUrl,
-              ...observation,
-              ...(observation.status === "waiting" ? again() : {}),
-            };
-          }
-        }
-      }
-      nextRead = now() + minute;
     }
+    if (!observation && !stale && now() < sliceEnd)
+      observation = snapshot(remaining());
+    if (
+      stale ||
+      (observation &&
+        (observation.head !== head ||
+          (observation.lightweight?.head &&
+            observation.lightweight.head !== head)))
+    ) {
+      const evidence = "Hosted evidence is for a different head";
+      line(`${head} — ${evidence}`);
+      return {
+        artifactUrl,
+        head,
+        status: "not-passed",
+        evidence,
+        findings: [],
+      };
+    }
+    if (observation?.transient?.kind === "rate-limited") {
+      recovering = gitlab;
+      resumeAt = cooldownUntil(now(), 1, observation.transient.retryAt);
+      note = `rate limited; no host calls until ${new Date(resumeAt).toISOString()}`;
+    } else if (observation) {
+      findings = observation.findings;
+      note = observation.lightweight
+        ? `pipeline ${observation.lightweight.pipelineStatus ?? "not observed"}; ${observation.status}`
+        : observation.evidence.length < 240
+          ? observation.evidence
+          : observation.status;
+      if (
+        now() < deadline &&
+        !observation.transient &&
+        observation.status !== "waiting"
+      ) {
+        line(status());
+        return { artifactUrl, ...observation };
+      }
+    }
+  }
+  if (now() < sliceEnd) {
     line(status());
-    await sleep(Math.min(minute, deadline - now()));
+    await sleep(sliceEnd - now());
   }
   if (now() < deadline)
     return {
@@ -309,7 +273,7 @@ export async function waitHosted(
       head,
       status: "waiting",
       evidence: note,
-      findings: last?.findings ?? [],
+      findings,
       ...again(),
     };
   const evidence = `Deadline elapsed; no pass inferred. ${note}`;
@@ -319,7 +283,7 @@ export async function waitHosted(
     head,
     status: "not-passed",
     evidence,
-    findings: last?.findings ?? [],
+    findings,
     ...resume(),
   };
 }

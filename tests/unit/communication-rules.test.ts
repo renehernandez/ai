@@ -3,24 +3,34 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { read } from "../../scripts/charter-validator-reader.ts";
 
-test("RED complete-explanations: claim-level confidence repetition is removed", () => {
-  const communication = read("rules/communication.md");
-  const confidence = read("rules/confidence.md");
+test("the shared writing rules lead with the result and use plain words", () => {
+  const agents = read("instructions/AGENTS.md");
+  assert.match(agents, /## How to write to the user/u);
+  assert.match(agents, /Say the result first\. Then say why\./u);
+  assert.match(agents, /rules\/communication\.md/u);
 
+  const communication = read("rules/communication.md");
+  assert.match(communication, /Say the result first.*Explain why/u);
+  assert.match(communication, /Put one idea in each sentence\. Use bullets/u);
+  assert.match(communication, /Use everyday words.*explain it the first time/u);
   assert.match(
     communication,
-    /lead with the (?:result|outcome), decision, or blocker/i,
+    /Do not copy wording from tools, prompts, or rules/u,
   );
-  assert.match(communication, /one point (?:in each|per) sentence/i);
-  assert.match(communication, /material new (?:state|information)/i);
-  assert.match(communication, /omit empty sections/i);
-  assert.match(communication, /do not restate the request/i);
-  assert.match(communication, /filler.*formulaic contrast/i);
-  assert.match(communication, /required evidence/i);
-  assert.match(communication, /confidence/i);
-  // These guard instruction presence; live reader tests establish comprehension.
-  assert.match(communication, /do not simplify by removing the reason/i);
-  assert.match(communication, /reading-age scores are not proof/i);
+  assert.match(communication, /Keep the facts and the reason/u);
+  assert.match(communication, /\| Dense wording \| Plain wording \|/u);
+  for (const wording of [
+    "Gate the TypeScript validation lanes on staged paths.",
+    "Include configuration/dependency triggers.",
+    "Exact-head review is pending.",
+    "Use an idempotency key for retries.",
+  ]) {
+    assert.ok(communication.includes(`| ${wording} |`));
+  }
+});
+
+test("confidence annotations stay with the conclusion they support", () => {
+  const confidence = read("rules/confidence.md");
   assert.match(
     confidence,
     /one annotation.*coherent conclusion or recommendation block/is,
@@ -35,143 +45,5 @@ test("RED complete-explanations: claim-level confidence repetition is removed", 
     confidence,
     /Show confidence on every actionable statement/,
   );
-
-  assert.match(read("instructions/AGENTS.md"), /rules\/communication\.md/);
-});
-
-test("GREEN complete-explanations: Plain English first preserves meaning", () => {
-  const communication = read("rules/communication.md");
-
-  assert.match(communication, /simplest English.*full meaning/is);
-  assert.match(communication, /even when the reader is\s+an expert/i);
-  assert.match(communication, /replace avoidable jargon with the action/is);
-  assert.match(
-    communication,
-    /facts, exact names, and relevant limits still match/i,
-  );
-});
-
-test("GREEN complete-explanations: first-pass answers supply the causal chain", () => {
-  const communication = read("rules/communication.md");
-  assert.match(communication, /answer the exact question/i);
-  assert.match(
-    communication,
-    /state the (?:causal or structural )?mechanism.*makes.*true/is,
-  );
-  assert.match(communication, /example or contrast.*when.*helps/is);
-  assert.match(
-    communication,
-    /relevant (?:boundary|limitation).*practical consequence/is,
-  );
-  assert.match(
-    communication,
-    /prefer two or three.*sentences.*missing explanatory link/is,
-  );
-  assert.match(
-    communication,
-    /semantic responsibilities.*not.*fixed.*(?:template|headings)/is,
-  );
-});
-
-test("RED complete-explanations: the length-limit exemption does not leak into confidence", () => {
-  const communication = read("rules/communication.md");
-  const confidence = read("rules/confidence.md");
-
-  assert.doesNotMatch(
-    communication,
-    /^Concision has no arbitrary word, sentence, or length limit\./m,
-  );
   assert.doesNotMatch(confidence, /\b(?:word|sentence|length) limits?\b/i);
-});
-
-test("GREEN complete-explanations: change-request descriptions keep a word target while other prose has no limit", () => {
-  const communication = read("rules/communication.md");
-
-  assert.match(
-    communication,
-    /change-request descriptions follow the word target/i,
-  );
-  assert.match(
-    communication,
-    /elsewhere,\s+concision has no arbitrary word, sentence, or length limit/i,
-  );
-});
-
-test("clarification repairs the mental model without forcing ceremony", () => {
-  const communication = read("rules/communication.md");
-
-  assert.match(communication, /why\?.*how\?.*what do you mean\?.*incomplete/is);
-  assert.match(
-    communication,
-    /one (?:more concrete|lower)\s+abstraction level.*instead of paraphrasing/is,
-  );
-  assert.match(
-    communication,
-    /do not introduce.*abstraction.*current question/is,
-  );
-  assert.match(communication, /define.*unfamiliar term.*first use/is);
-  assert.equal(
-    (communication.match(/define an unfamiliar term/gi) ?? []).length,
-    1,
-    "term explanations have one instruction owner",
-  );
-  assert.match(communication, /keep exact code names, type expressions/is);
-  assert.match(
-    communication,
-    /name both entities.*concrete relationship.*material/is,
-  );
-  assert.match(
-    communication,
-    /do not rely on.*(?:vague pronoun|spatial metaphor).*beneath\s+it/is,
-  );
-  assert.match(
-    communication,
-    /acknowledgments.*status-only updates.*self-explanatory/is,
-  );
-  assert.match(
-    communication,
-    /machine-readable contracts.*exact provider templates/is,
-  );
-  assert.match(
-    communication,
-    /boundary is relevant only if.*omission.*misstate.*direct answer/is,
-  );
-  assert.match(
-    communication,
-    /do not add adjacent caveats.*unsolicited (?:architecture|design) advice/is,
-  );
-});
-
-test("durable prose uses reader need instead of fixed document ceremony", () => {
-  const communication = read("rules/communication.md");
-  const docs = read("rules/docs-and-specs.md");
-
-  assert.match(communication, /durable (?:document|prose)/i);
-  assert.match(communication, /correctness.*safety.*uncertainty/is);
-  assert.match(communication, /no arbitrary .*limit/i);
-  assert.match(docs, /(?:rules\/)?communication\.md/);
-  assert.match(docs, /execution diar/i);
-});
-
-test("shared communication preserves focus and cross-turn continuity", () => {
-  const communication = read("rules/communication.md");
-
-  assert.match(communication, /keep the active outcome visible/i);
-  assert.match(communication, /independent ready work.*serial narrative/is);
-  assert.match(communication, /preserve every explicitly requested outcome/i);
-  assert.match(communication, /park only out-of-scope tangents/i);
-  assert.match(
-    communication,
-    /assign the next action to the actor who owns it/i,
-  );
-  assert.match(
-    communication,
-    /continue routine authorized.*agent-owned work/is,
-  );
-  assert.match(communication, /cross-turn state needed to resume/i);
-  assert.match(communication, /ask one material question at a time/i);
-  assert.match(communication, /state the low-risk default/i);
-  assert.match(communication, /show concrete progress/i);
-  assert.match(communication, /full\s+explanation.*user requests/is);
-  assert.match(communication, /safety.*authority.*evidence.*required format/is);
 });

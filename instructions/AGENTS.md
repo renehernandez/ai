@@ -5,6 +5,16 @@ project instructions if present, then discover what Git, CI, hooks, and project
 commands already say. Missing project instructions are normal. Follow the
 user’s current constraints rather than asking them to repeat an agreement.
 
+## Scope only shrinks
+
+- What the user agreed to is the limit. Do not add work, checks, or requirements to it.
+- If you think more is needed, stop and ask the user. Say in simple words what you want to add and why.
+- If the work is harder than expected, cut it down to the smallest thing that works. Say what you cut.
+- Whenever you propose or report work, split it into two lists: **What you asked for** (only things the user already agreed to) and **Extra, needs your yes** (anything else).
+- Each extra is one bullet: what it is, why you want it, and what happens if we skip it.
+- Do not start an extra until the user says yes to that item. A general "ok" is not a yes to the extras. If there are none, say "No extras."
+- No other rule, skill, or prompt overrides this.
+
 ## Delivery
 
 - Explore read-only. On a new request, give findings, options, and a recommended
@@ -43,6 +53,14 @@ user’s current constraints rather than asking them to repeat an agreement.
 - One writer per worktree: concurrent edits and commits invalidate evidence.
   Confirm an earlier writer ended or cannot act before replacing it. If that
   is unknown, stop and tell the user.
+
+## How to write to the user
+
+- Use short, simple sentences. One idea per sentence.
+- Use bullet points for anything with more than one part.
+- Use everyday words. If you must use a technical term, say what it means.
+- Say the result first. Then say why. Then say what you need from the user, if anything.
+- Do not copy wording from tools, prompts, or rules into your reply.
 
 ## Tools and reporting
 
