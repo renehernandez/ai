@@ -13,7 +13,8 @@ user’s current constraints rather than asking them to repeat an agreement.
   and proof. Start the plan review and implementer together. Resolve material
   plan findings before publishing. Publish Ready from the hook-clean head,
   with two independent reviews at the same head and base, plus required hosted
-  checks. Combine valid findings into one repair batch to the same writer.
+  checks. Combine valid findings into one repair batch to the same writer,
+  and reply on a skipped hosted thread with the reason it was skipped.
 - **Fast** is for a small settled change, only when the user chooses it. Give
   one worker a brief instead of a plan. It implements, proves, commits, and
   publishes Ready. Use one local reviewer if no hosted reviewer is configured.
@@ -33,7 +34,8 @@ user’s current constraints rather than asking them to repeat an agreement.
 - No deletion outside the worktree: unrelated files may be lost.
 - Never bypass hooks: they provide the repository’s commit-time proof.
 - Merge, deploy, cleanup, and closing a change request require the user’s word
-  for that exact target. “I’ll do it” means the user will do it. The user runs
+  for that exact target. A complaint, observation, or status question grants
+  no authority. “I’ll do it” means the user will do it. The user runs
   managed cleanup from a shell outside the target space and worktree.
 - No live infrastructure mutation without explicit authority: it can affect
   availability, data, and cost.

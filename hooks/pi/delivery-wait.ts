@@ -14,6 +14,8 @@ import { isOid, requireThat } from "./delivery-session.ts";
 const minute = 60_000;
 export const maxWait = 45 * minute;
 const snapshotInterval = 5 * minute;
+// One call blocks its caller, so it observes for a short slice and the caller calls again.
+const callSlice = 5 * minute;
 type Observation = Pick<
   ProbeResult,
   "status" | "evidence" | "findings" | "transient" | "lightweight"
@@ -191,7 +193,11 @@ export async function waitHosted(
   let note = "awaiting first observation";
   const status = () =>
     `${head} — ${target ? "target pipeline" : `CI: ${ciPolicy}; review: ${reviewer ?? "none configured"}`} — ${note}`;
-  while (now() < deadline) {
+  const sliceEnd = now() + callSlice;
+  // A rate-limit cooldown keeps its recovery state in this call, so it outlasts the slice.
+  const observing = () =>
+    now() < deadline && (now() < sliceEnd || now() < resumeAt || recovering);
+  while (observing()) {
     if (now() >= Math.max(nextRead, resumeAt)) {
       const remaining = () => Math.max(1, Math.min(20_000, deadline - now()));
       let observation: Observation | undefined;
@@ -283,6 +289,18 @@ export async function waitHosted(
     line(status());
     await sleep(Math.min(minute, deadline - now()));
   }
+  const resume =
+    resumeAt > now() ? { resumeAt: new Date(resumeAt).toISOString() } : {};
+  if (now() < deadline)
+    return {
+      artifactUrl,
+      head,
+      status: "waiting",
+      evidence: note,
+      findings: last?.findings ?? [],
+      next: "Still pending. Answer the user if they asked, then call wait again with the same deadline",
+      ...resume,
+    };
   const evidence = `Deadline elapsed; no pass inferred. ${note}`;
   line(`${head} — ${evidence}`);
   return {
@@ -291,6 +309,6 @@ export async function waitHosted(
     status: "not-passed",
     evidence,
     findings: last?.findings ?? [],
-    ...(resumeAt > now() ? { resumeAt: new Date(resumeAt).toISOString() } : {}),
+    ...resume,
   };
 }

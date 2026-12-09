@@ -564,24 +564,29 @@ test("Nitro wait stays pending until the progress note is edited into a finished
   );
   const noCi = { ...nitroOptions, ciPolicy: "none" } as const;
   const observed: string[] = [];
-  const result = await waitHosted(
-    { ...noCi, deadline: 6 * minute },
-    {
-      now: () => time,
-      sleep: async (ms) => {
-        time += ms;
+  // One call observes for a five-minute slice; the caller calls again while it is waiting.
+  const observe = () =>
+    waitHosted(
+      { ...noCi, deadline: 6 * minute },
+      {
+        now: () => time,
+        sleep: async (ms) => {
+          time += ms;
+        },
+        line: () => {},
+        snapshot: () => {
+          const snapshot = probeHosted(noCi, run);
+          observed.push(snapshot.status);
+          if (snapshot.status === "waiting")
+            assert.deepEqual(snapshot.findings, []);
+          return snapshot;
+        },
+        command: () => run,
       },
-      line: () => {},
-      snapshot: () => {
-        const snapshot = probeHosted(noCi, run);
-        observed.push(snapshot.status);
-        if (snapshot.status === "waiting")
-          assert.deepEqual(snapshot.findings, []);
-        return snapshot;
-      },
-      command: () => run,
-    },
-  );
+    );
+  const first = await observe();
+  assert.equal(first.status, "waiting");
+  const result = await observe();
   assert.deepEqual(observed, [
     "waiting",
     "waiting",

@@ -124,9 +124,17 @@ export function validateGitLabEvidence(input: string): string {
     (note) => noteTime(note) > requestTime && note.author?.username === "nitro",
   );
   const statusNotes = new Set(currentNitroNotes.filter(isNitroStatusNote));
-  const completion = currentNitroNotes.findLast(
-    (note) => !statusNotes.has(note),
+  // A finished review ends with a machine-readable outcome for the commit it reviewed.
+  // Prefer it; older Nitro versions without the marker fall back to the first non-status note.
+  const marked = currentNitroNotes.findLast(
+    (note) => reviewOutcome(note)?.sha === payload.mr?.sha,
   );
+  const completion =
+    marked ??
+    currentNitroNotes.findLast(
+      (note) => !statusNotes.has(note) && !reviewOutcome(note),
+    );
+  const counts = marked ? reviewOutcome(marked) : undefined;
   if (completion && !/[\p{L}\p{N}]/u.test(completion.body ?? "")) {
     errors.push("raw GitLab Nitro completion must contain substantive prose");
   }
@@ -134,7 +142,7 @@ export function validateGitLabEvidence(input: string): string {
     hasUnresolvedNitroFeedback(discussion),
   );
   const outcome = completion
-    ? unresolvedNitroDiscussions.length > 0
+    ? unresolvedNitroDiscussions.length > 0 || (counts?.blockers ?? 0) > 0
       ? "blocked"
       : "passed"
     : "pending";
@@ -158,6 +166,9 @@ export function validateGitLabEvidence(input: string): string {
       request_note_id: requestNote?.id,
       completion_note_id: completion?.id,
       completion_received: Boolean(completion),
+      ...(counts
+        ? { review_blockers: counts.blockers, review_majors: counts.majors }
+        : {}),
       status_note_ids: [...statusNotes].flatMap(({ id }) => id ?? []),
       unresolved_nitro_discussions: unresolvedNitroDiscussions.map(
         (discussion) => discussion.id,
@@ -167,6 +178,17 @@ export function validateGitLabEvidence(input: string): string {
     null,
     2,
   )}\n`;
+}
+
+function reviewOutcome(
+  note: GitLabNote,
+): { blockers: number; majors: number; sha: string } | undefined {
+  const match = note.body?.match(
+    /<!-- nitro-review-outcome:blocker=(\d+):major=(\d+):sha=([a-f0-9]+) -->/u,
+  );
+  return match
+    ? { blockers: Number(match[1]), majors: Number(match[2]), sha: match[3] }
+    : undefined;
 }
 
 function isNitroStatusNote(note: GitLabNote): boolean {

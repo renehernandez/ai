@@ -8,11 +8,31 @@ export const SHELLS = new Set(["bash", "dash", "sh", "zsh"]);
 const WRAPPERS = new Set([
   "command",
   "env",
+  "eval",
   "nice",
   "nohup",
   "setsid",
+  "stdbuf",
   "sudo",
   "timeout",
+  "xargs",
+]);
+const XARGS_VALUE_OPTIONS = new Set([
+  "-a",
+  "-d",
+  "-E",
+  "-I",
+  "-L",
+  "-n",
+  "-P",
+  "-s",
+  "--arg-file",
+  "--delimiter",
+  "--eof",
+  "--max-args",
+  "--max-chars",
+  "--max-lines",
+  "--max-procs",
 ]);
 const COMMAND_PREFIXES = new Set([
   "!",
@@ -130,6 +150,7 @@ export function basename(command: string): string {
 }
 
 // `env -S` runs its split string followed by its trailing words: splitCommand and splitArgs.
+// `eval` joins its words and parses them again, so it returns a splitCommand too.
 export function unwrap(words: ShellWord[]): {
   words: ShellWord[];
   ambiguous: boolean;
@@ -158,6 +179,18 @@ export function unwrap(words: ShellWord[]): {
   while (remaining.length > 0 && WRAPPERS.has(basename(remaining[0].value))) {
     const wrapper = basename(remaining[0].value);
     let index = 1;
+    if (wrapper === "eval") {
+      const rest = remaining.slice(1);
+      return {
+        words: [],
+        ambiguous,
+        splitCommand: {
+          value: rest.map(({ value }) => value).join(" "),
+          dynamic: rest.some(({ dynamic }) => dynamic),
+        },
+        splitArgs: [],
+      };
+    }
     if (wrapper === "command") {
       while (remaining[index]?.value.startsWith("-")) index += 1;
     } else if (wrapper === "env") {
@@ -278,6 +311,21 @@ export function unwrap(words: ShellWord[]): {
         if (word.value === "-n" || word.value === "--adjustment") index += 2;
         else if (/^(?:-\d+|-n[+-]?\d+|--adjustment=)/u.test(word.value))
           index += 1;
+        else break;
+      }
+    } else if (wrapper === "stdbuf") {
+      while (index < remaining.length) {
+        const { value } = remaining[index];
+        if (/^(?:-[ioe]|--(?:input|output|error))$/u.test(value)) index += 2;
+        else if (value.startsWith("-")) index += 1;
+        else break;
+      }
+    } else if (wrapper === "xargs") {
+      ambiguous = true; // Its command's arguments arrive on stdin.
+      while (index < remaining.length) {
+        const { value } = remaining[index];
+        if (XARGS_VALUE_OPTIONS.has(value)) index += 2;
+        else if (value.startsWith("-")) index += 1;
         else break;
       }
     } else if (wrapper === "nohup" || wrapper === "setsid") {

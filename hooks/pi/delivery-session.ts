@@ -322,9 +322,12 @@ async function verifyBinding({ run, cwd }: Context, binding?: Binding) {
   );
 }
 
+// A caller's tool call stays blocked while it observes, so each observation is one short slice.
+export const observeSlice = 5 * 60_000;
+
 async function awaitTerminal(context: Context, bound: Terminal, id?: string) {
-  const { run, sleep = delay, now = Date.now } = context;
-  const deadline = now() + (id ? 45 * 60_000 : 60_000);
+  const { run, cwd, sleep = delay, now = Date.now } = context;
+  const deadline = now() + (id ? observeSlice : 60_000);
   while (now() < deadline) {
     const row = await terminal(run, bound.address);
     requireThat(
@@ -352,6 +355,17 @@ async function awaitTerminal(context: Context, bound: Terminal, id?: string) {
     );
     await sleep(2000);
   }
+  if (id)
+    return {
+      terminal: bound.address,
+      assignment: id,
+      working: true,
+      head: await git(run, cwd, "rev-parse", "HEAD"),
+      uncommitted: (await git(run, cwd, "status", "--porcelain"))
+        .split("\n")
+        .filter(Boolean).length,
+      next: `Still working. Tell the user if they asked, then observe again: follow-up ${bound.address} --assignment ${id}`,
+    };
   throw new Error(
     `Wait for ${bound.address} expired; observe the existing terminal and Git, do not replay or replace an uncertain writer`,
   );

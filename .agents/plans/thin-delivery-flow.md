@@ -88,9 +88,10 @@ review, except one local reviewer when the project has no hosted reviewer.
   request.
 - **Discovery.** The agent reads the Git host, target branch, CI, hooks and
   hosted reviewer from the repository and the MR. No policy is recorded first.
-- **Waiting.** One command reads CI and hosted review once a minute, prints a
-  status line each minute, and returns when something changes. After 45
-  minutes in total the agent reports what is pending and stops until asked.
+- **Waiting.** One command reads CI and hosted review once a minute and
+  returns when something changes, or after about five minutes so the agent can
+  answer the user before it observes again. After 45 minutes in total the
+  agent reports what is pending and stops until asked.
 - **After merge.** On the user's word the agent merges, follows the
   target-branch pipeline to the end with the same command, and runs the
   post-merge step the project file names. A failed pipeline is reported with
@@ -127,14 +128,16 @@ names each package and the reason in its report and the MR description.
   `runtime.retiredSkills`). User constraints travel as plain notes.
 - **Stateless commands.** Start a session on a role and route with a brief and
   return its final message; send a follow-up to that session and return the
-  reply; wait on CI and hosted review; clean up. The wait reuses the existing
+  reply; each returns after about five minutes with a `working` result if the
+  session is still going, and the caller observes again; wait on CI and hosted review; clean up. The wait reuses the existing
   hosted-probe and Nitro evidence scripts and their rate-limit handling. If a
   session goes quiet, the caller inspects the terminal and Git and restarts it.
 - **Problem log.** When the harness misbehaves, the agent appends one line to
   a problems file under the AX state folder and works around it. The planner
   reads that file when asked to audit.
 - **Guards.** Remove the compound-command denial and the implementer's Herdr
-  allow-list. Fix the deletion guard so a plain `cd` or a command with no
+  allow-list. A narrow deny rule keeps an implementer from controlling
+  terminals or running the delivery commands by accident; it is not a sandbox. Fix the deletion guard so a plain `cd` or a command with no
   delete passes. Keep the force-push, deletion, new-space, MCP-auth and
   fixed-route guards.
 - **Global file.** About 60 lines: the flow, the two shapes, the boundaries

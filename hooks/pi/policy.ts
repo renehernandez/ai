@@ -209,6 +209,38 @@ const controlWords = new Set([
 ]);
 const couldControl = (word: ShellWord) =>
   word.dynamic || controlWords.has(word.value);
+const scriptRunners = new Set([
+  "node",
+  "tsx",
+  "ts-node",
+  "bun",
+  "deno",
+  "npx",
+  "npm",
+  "pnpm",
+  "yarn",
+  "vp",
+  "mise",
+]);
+
+// A glob can expand to delivery.ts, so its file name is compared as a pattern.
+function namesDelivery({ value }: ShellWord): boolean {
+  const name = basename(value);
+  if (!/[*?[{]/u.test(name)) return name === "delivery.ts";
+  const pattern = name
+    .replace(/[.+^$()|\\]/gu, "\\$&")
+    .replace(/\*/gu, ".*")
+    .replace(/\?/gu, ".")
+    .replace(
+      /\{([^{}]*)\}/gu,
+      (_, choices: string) => `(?:${choices.split(",").join("|")})`,
+    );
+  try {
+    return new RegExp(`^${pattern}$`, "u").test("delivery.ts");
+  } catch {
+    return true;
+  }
+}
 
 function controlsTerminal(words: ShellWord[]): boolean {
   const { words: unwrapped, splitCommand, splitArgs = [] } = unwrap(words);
@@ -217,12 +249,17 @@ function controlsTerminal(words: ShellWord[]): boolean {
     const last = commands.pop() ?? [];
     return [...commands, [...last, ...splitArgs]].some(controlsTerminal);
   }
-  // Runners can put options and subcommands before the script. Match its name, not runner syntax.
-  if (unwrapped.some(({ value }) => basename(value) === "delivery.ts"))
-    return true;
   const [program, ...args] = unwrapped;
   if (!program) return false;
   const executable = basename(program.value);
+  // Runners can put options and subcommands before the script, so any later word may be it.
+  // Other programs, such as git or cat, only read the file.
+  if (
+    namesDelivery(program) ||
+    ((scriptRunners.has(executable) || program.dynamic) &&
+      args.some(namesDelivery))
+  )
+    return true;
   const actions = args.filter(
     ({ value }) => !["--json", "--table", "--"].includes(value),
   );

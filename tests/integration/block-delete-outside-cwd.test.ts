@@ -26,6 +26,9 @@ test("allows static deletion targets inside cwd", () => {
       "git clean -fd -- nested",
       "env FOO=bar rm nested/file",
       "{ rm nested/file; }",
+      "eval 'rm -rf nested/file'",
+      "stdbuf -o0 rm nested/file",
+      "git ls-files | xargs grep rm",
     ]) {
       assert.equal(evaluateCommand(command, cwd), undefined, command);
     }
@@ -108,6 +111,11 @@ test("fails closed for ambiguous deletion targets and traversal", () => {
       "git -c core.worktree=../outside clean -fd",
       "git clean -fd -- :/",
       "env -C nested rm file",
+      "eval 'rm -rf ../outside'",
+      "eval rm -rf ../outside",
+      "stdbuf -o0 rm -rf ../outside",
+      "echo ../outside | xargs rm -rf",
+      "echo ../outside | xargs -n 1 rm -rf",
     ]) {
       assert.ok(evaluateCommand(command, cwd), command);
     }

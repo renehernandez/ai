@@ -648,6 +648,29 @@ test("validate-gitlab-evidence ignores non-resolvable historical summary discuss
   assert.match(result.stdout, /"gate_outcome": "passed"/);
 });
 
+test("validate-gitlab-evidence reads the review outcome marker for the current head", () => {
+  const outcome = (marker: string) =>
+    runNitroGate(
+      "validate-gitlab-evidence",
+      rawGitLabEvidence({
+        completionBody: `## Review\n\nFindings are in this summary.\n\n<!-- nitro-review-outcome:${marker} -->`,
+      }),
+    ).stdout;
+
+  // Summary-only blockers have no unresolved discussion, so the marker must block.
+  const blocked = outcome("blocker=2:major=1:sha=abc123");
+  assert.match(blocked, /"gate_outcome": "blocked"/);
+  assert.match(blocked, /"review_blockers": 2/);
+  assert.match(blocked, /"review_majors": 1/);
+  assert.match(
+    outcome("blocker=0:major=0:sha=abc123"),
+    /"gate_outcome": "passed"/,
+  );
+  const stale = outcome("blocker=0:major=0:sha=def456");
+  assert.match(stale, /"completion_received": false/);
+  assert.match(stale, /"gate_outcome": "pending"/);
+});
+
 test("validate-gitlab-evidence receives completion text without classifying its wording", () => {
   const result = runNitroGate(
     "validate-gitlab-evidence",

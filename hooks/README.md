@@ -75,7 +75,9 @@ be proven to stay inside the session's `cwd`. It covers:
 - `find -delete`, and `find -exec`, `-execdir`, `-ok`, or `-okdir` when the cwd has changed or is uncertain;
 - `git clean`, including `git -C`;
 - visible commands in lists, pipelines, subshells, and literal `sh -c` strings;
-- standard `command`, `env`, and `sudo` wrappers.
+- standard `command`, `env`, `sudo`, and `stdbuf` wrappers;
+- `eval`, whose joined words are checked as a command;
+- `xargs`, which is always denied for a deletion because its targets arrive on stdin.
 
 The guard denies parent traversal, external absolute paths, dynamic variables,
 command substitution, globbing, ambiguous directory changes, and traversal
@@ -113,11 +115,14 @@ In implementer agent Bash calls, Pi allows only recognized inspection forms of
 `hc` and `herdr-core` (such as `ls`, `get`, `read`, `wait`, and `server status`).
 It also blocks `herdr-app do` and dynamic app subcommands. A variable executable
 is blocked if it has no action, a dynamic action, or a terminal-control word in
-a possible action position. Any command word with basename `delivery.ts` is
-blocked, even when it names a file argument rather than the script to run. The
-same guard inspects supported wrappers and shell `-c` strings. It does not apply
-to other roles or to commands the user types, and it is not a sandbox for scripts
-or child processes.
+a possible action position. Running `delivery.ts` is blocked: as the program
+itself, or as any word after a script runner such as `node`, `tsx`, `npx` or
+`vp`, including a glob that could expand to it. Reading it with `git` or `cat`
+is allowed. The same guard inspects supported wrappers (including `eval`,
+`xargs` and `stdbuf`) and shell `-c` strings. It does not apply to other roles
+or to commands the user types. It stops accidental terminal control by a
+cooperating agent; it is not a sandbox, and a script, child process or encoded
+command can get past it.
 
 For `start` and `follow-up`, `delivery.ts` requires a valid role contract when
 `HC_TERMINAL_ID` identifies a Herdr caller. Only the orchestrator role can
@@ -127,7 +132,9 @@ prompts direct agents to keep one writer per worktree and leave Standard
 publication to the orchestrator.
 
 Run `node ~/.agents/hooks/pi/delivery.ts --help` for the session commands. Run
-`start` once with a role and brief. After a lost result, inspect Herdr and Git,
+`start` once with a role and brief. `start`, `follow-up` and `wait` return
+within about five minutes so the caller can answer the user: a `working` or
+`waiting` result names the command that observes again. After a lost result, inspect Herdr and Git,
 then use `follow-up <terminal> --assignment <id>` with the ID printed before
 sending. It waits for that assignment's reply without sending again. Stop if
 the previous writer's status is unknown. Use `wait` with the exact head and one

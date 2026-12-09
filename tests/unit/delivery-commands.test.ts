@@ -344,10 +344,10 @@ test("observe-only recovery cannot adopt an old completion after failed delivery
   );
   const unsent = context.latestAssignment();
   assert.notEqual(unsent, initial.assignment);
-  await assert.rejects(
-    followUp(context, "tchild", { assignment: unsent }),
-    /expired/,
-  );
+  const observed = await followUp(context, "tchild", { assignment: unsent });
+  assert.equal(observed.working, true);
+  assert.equal("reply" in observed, false);
+  assert.match(observed.next, /follow-up tchild --assignment/);
   assert.equal(context.sends(), 2);
 });
 
@@ -540,6 +540,32 @@ test("wait reads the MR each minute, snapshots on change, and never accepts stal
     },
   );
   assert.equal(stale.status, "not-passed");
+});
+
+test("wait returns after one short slice so the caller can answer the user", async () => {
+  let time = 0;
+  const light = { head, pipelineStatus: "running", updatedAt: "now" };
+  const result = await waitHosted(
+    { ...policy, deadline: 40 * 60_000 },
+    {
+      now: () => time,
+      sleep: async (ms) => {
+        time += ms;
+      },
+      line: () => {},
+      snapshot: () => ({
+        head,
+        status: "waiting",
+        evidence: "pending",
+        findings: [],
+        lightweight: light,
+      }),
+      lightweight: () => ({ lightweight: light }),
+    },
+  );
+  assert.equal(result.status, "waiting");
+  assert.match(result.next ?? "", /call wait again with the same deadline/);
+  assert.ok(time <= 6 * 60_000, String(time));
 });
 
 test("wait emits rate-limit resume and status without more provider reads", async () => {
