@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
-import { main } from "../../bin/ax.mjs";
+import { fileURLToPath } from "node:url";
+import { isEntrypoint, main } from "../../bin/ax.mjs";
 import { cliOutput } from "../fixtures/cli.ts";
 
 test("the staged manifest runs the full and focused suites with native Node", () => {
@@ -48,9 +51,24 @@ test("the launcher explains how to recover when native type stripping is disable
     /native TypeScript type stripping is unavailable or disabled/,
   );
   assert.ok(result.stderr.includes(`AX supports Node.js ${engines.node}`));
-  assert.match(result.stderr, /pinned Node\.js 26\.3\.0/);
+  assert.match(result.stderr, /pinned Node\.js version/);
   assert.match(result.stderr, /vp run ax shim install.*ax sync/s);
   assert.equal(result.stdout, "");
+});
+
+test("the launcher recognizes its entrypoint when import.meta.main is absent", (t) => {
+  const url = new URL("../../bin/ax.mjs", import.meta.url).href;
+  const path = fileURLToPath(url);
+  const root = mkdtempSync(join(tmpdir(), "ax-entrypoint-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const alias = join(root, "ax");
+  symlinkSync(path, alias);
+  assert.equal(isEntrypoint({ url }, path), true);
+  assert.equal(isEntrypoint({ url }, alias), true);
+  assert.equal(isEntrypoint({ url }, process.argv[1]), false);
+  assert.equal(isEntrypoint({ url }, undefined), false);
+  assert.equal(isEntrypoint({ url }, join(root, "missing")), false);
+  assert.equal(isEntrypoint({ url, main: false }, path), false);
 });
 
 test("the launcher passes argv, cwd and executable identity to the AX entrypoint", () => {

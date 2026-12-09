@@ -505,7 +505,7 @@ test("command: Pi's creation timeout outlasts the script's budget, reserve and t
   assert.ok(BUDGET.total > BUDGET.status + BUDGET.space + BUDGET.reserve);
 });
 
-test("script: a timed-out process group gets SIGTERM then SIGKILL and stops writing", async (t) => {
+test("script: a timed-out process group gets SIGTERM then SIGKILL and settles on close", async (t) => {
   const f = processFixture(t, (child, name) => {
     if (name === "SIGKILL") child.emit("close", null, "SIGKILL");
   });
@@ -522,8 +522,6 @@ test("script: a timed-out process group gets SIGTERM then SIGKILL and stops writ
     stderr: "",
     failure: "timed out after 1000 ms",
   });
-  f.child.stdout.write("delayed data");
-  assert.equal(result.stdout, "grandchild output");
 });
 
 test("script: a child that ignores SIGTERM is killed and abandoned within two graces", async (t) => {

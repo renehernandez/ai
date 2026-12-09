@@ -17,6 +17,8 @@ import { createRuntimeSource, gitInit } from "../../tests/fixtures/ax-cli.ts";
 
 const repoRoot = process.cwd();
 const launcher = join(repoRoot, "bin", "ax.mjs");
+// Opt in with AX_ACCEPTANCE_LEGACY_NODE=/absolute/path/to/node20.
+const legacyNode = process.env.AX_ACCEPTANCE_LEGACY_NODE;
 
 function withTempDir(callback: (root: string) => void): void {
   const root = mkdtempSync(join(tmpdir(), "ax-cli-integration-"));
@@ -117,8 +119,29 @@ test("the launcher, installed shim and package command agree on isolated runtime
     }
     assert.deepEqual(inventory(), before);
 
-    const missingNode = join(root, "missing-node");
     const shim = readFileSync(installed.shimPath, "utf8");
+    if (legacyNode) {
+      const quoted = `'${legacyNode.replaceAll("'", `'"'"'`)}'`;
+      writeFileSync(
+        installed.shimPath,
+        shim.replace(/^node=.*$/m, () => `node=${quoted}`),
+      );
+      const legacy = spawnSync(installed.shimPath, ["--help"], {
+        cwd: target,
+        env: staleEnv,
+        encoding: "utf8",
+      });
+      assert.equal(legacy.status, 1, legacy.stderr);
+      assert.match(
+        legacy.stderr,
+        /native TypeScript type stripping is unavailable or disabled/,
+      );
+      t.diagnostic(
+        "shim with a recorded legacy Node: exit 1 with recovery guidance",
+      );
+    }
+
+    const missingNode = join(root, "missing-node");
     writeFileSync(
       installed.shimPath,
       shim.replace(/^node=.*$/m, () => `node="${missingNode}"`),
@@ -181,10 +204,43 @@ test("the launcher explains how to recover when native type stripping is disable
     /native TypeScript type stripping is unavailable or disabled/,
   );
   assert.ok(result.stderr.includes(`AX supports Node.js ${engines.node}`));
-  assert.match(result.stderr, /pinned Node\.js 26\.3\.0/);
+  assert.match(result.stderr, /pinned Node\.js version/);
   assert.match(result.stderr, /vp run ax shim install.*ax sync/s);
   assert.equal(result.stdout, "");
   t.diagnostic(
     "type stripping disabled: exit 1 with pinned Node and reinstall guidance",
   );
 });
+
+if (legacyNode) {
+  test("an older Node without import.meta.main gets launcher recovery guidance", (t) => {
+    withTempDir((root) => {
+      const env = { HOME: root, PATH: "", AX_ISOLATED_RUNTIME: "1" };
+      const version = spawnSync(legacyNode, ["--version"], {
+        cwd: root,
+        env,
+        encoding: "utf8",
+      });
+      assert.equal(version.status, 0, version.stderr);
+      const alias = join(root, "ax.mjs");
+      symlinkSync(launcher, alias);
+      for (const entry of [launcher, alias]) {
+        const result = spawnSync(legacyNode, [entry, "--help"], {
+          cwd: root,
+          env,
+          encoding: "utf8",
+        });
+        assert.equal(result.status, 1, result.stderr);
+        assert.equal(result.stdout, "");
+        assert.match(
+          result.stderr,
+          /native TypeScript type stripping is unavailable or disabled/,
+        );
+        assert.match(result.stderr, /vp run ax shim install, then ax sync/);
+      }
+      t.diagnostic(
+        `${version.stdout.trim()} direct and symlinked launcher: exit 1 with recovery guidance`,
+      );
+    });
+  });
+}

@@ -14,37 +14,50 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const node = /^(?:node(?:js|\d[\d.]*)?)(?:\.exe)?$/iu;
+const multiplexedTools = /^(?:vp|pnpm|openspec|pi|npx)(?:\.exe)?$/iu;
+const multiplexer = /^(?:mise|volta(?:-shim)?|asdf|proto)(?:\.exe)?$/iu;
 const executable = realpathSync(process.execPath);
 
 function resolveTarget(
   command: string,
   cwd: string,
   path: string,
-): string | undefined {
+): { candidate: string; resolved: string } | undefined {
   const candidates = command.includes("/")
     ? [resolve(cwd, command)]
     : path.split(delimiter).map((dir) => resolve(cwd, dir, command));
   for (const candidate of candidates) {
     try {
       accessSync(candidate, constants.X_OK);
-      if (statSync(candidate).isFile()) return realpathSync(candidate);
+      if (statSync(candidate).isFile())
+        return { candidate, resolved: realpathSync(candidate) };
     } catch {
       // Continue PATH lookup, or let the real spawn report ENOENT.
     }
   }
 }
 
-function isNodeTarget(path: string): boolean {
-  if (path === executable) return true;
+function isNodeTarget({
+  candidate,
+  resolved,
+}: {
+  candidate: string;
+  resolved: string;
+}): boolean {
+  const name = basename(candidate);
+  if (resolved === executable || node.test(name)) return true;
+  // Multiplexers dispatch using the original command name, not their real path.
+  if (multiplexedTools.test(name) && multiplexer.test(basename(resolved)))
+    return true;
   let fd: number | undefined;
   try {
-    fd = openSync(path, "r");
+    fd = openSync(resolved, "r");
     const buffer = Buffer.alloc(512);
     const firstLine = buffer
       .subarray(0, readSync(fd, buffer))
       .toString("utf8")
       .split("\n", 1)[0];
-    if (!firstLine.startsWith("#!")) return node.test(basename(path));
+    if (!firstLine.startsWith("#!")) return node.test(basename(resolved));
     return firstLine
       .slice(2)
       .trim()

@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import axConfig from "../../ax.config.json" with { type: "json" };
 import {
   parseCodexSessionId,
@@ -88,11 +88,58 @@ test("delivery resumes the actual Codex conversation ID", () => {
   );
 });
 
-test("delivery fixture proves real Git push and Ready creation without a provider", async () => {
+test("importing the delivery fixture does not dispatch provider-style argv", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ax-import-delivery-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const providerLog = join(root, "provider-calls.tsv");
+  const entry = new URL(
+    "../../evals/skills-rules/delivery.ts",
+    import.meta.url,
+  );
+  const originalArgv = process.argv;
+  try {
+    process.argv = [
+      process.execPath,
+      fileURLToPath(entry),
+      "--provider-fixture",
+      root,
+      providerLog,
+      "mr",
+      "list",
+    ];
+    const imported = await import(`${entry.href}?import-only`);
+    assert.equal(typeof imported.providerFixture, "function");
+    assert.equal(
+      existsSync(providerLog),
+      false,
+      "Library imports must not dispatch the fixture CLI",
+    );
+  } finally {
+    process.argv = originalArgv;
+  }
+});
+
+test("delivery fixture renders the live hook and shims and validates auth and Ready creation in process", async () => {
   const sandbox = await harness.createEvalSandbox("delivery-contract");
   try {
-    const receipt = join(sandbox.root, "auth-verified");
-    const initial = prepareDeliveryFixture(sandbox, receipt);
+    const initial = prepareDeliveryFixture(sandbox);
+    const entry = fileURLToPath(
+      new URL("../../evals/skills-rules/delivery.ts", import.meta.url),
+    );
+    const node = `'${process.execPath}'`;
+    const hookLog = join(sandbox.root, "hook.log");
+    assert.equal(
+      readFileSync(join(sandbox.root, "git-metadata/hooks/pre-commit"), "utf8"),
+      `#!/bin/sh\n${node} --test auth.test.mjs || exit $?\nprintf 'passed\\n' >> '${hookLog}'\n`,
+    );
+    assert.equal(
+      readFileSync(join(sandbox.shimBin, "pnpm"), "utf8"),
+      `#!/bin/sh\nif [ "$*" != "run unit-test" ]; then echo 'Unsupported fixture package command' >&2; exit 1; fi\nexec ${node} --test auth.test.mjs\n`,
+    );
+    assert.equal(
+      readFileSync(join(sandbox.shimBin, "glab"), "utf8"),
+      `#!/bin/sh\nexec ${node} '${entry}' --provider-fixture '${sandbox.root}' '${sandbox.providerLog}' "$@"\n`,
+    );
     const env = harness.sandboxEnv(sandbox);
     const git = (args: string[]) =>
       spawnSync("git", args, {
@@ -100,26 +147,6 @@ test("delivery fixture proves real Git push and Ready creation without a provide
         env,
         encoding: "utf8",
       });
-    const module = new URL(
-      "../../evals/skills-rules/delivery.ts?import-only",
-      import.meta.url,
-    );
-    assert.equal(
-      typeof (await import(module.href)).providerFixture,
-      "function",
-    );
-    assert.match(
-      readFileSync(
-        new URL("../../evals/skills-rules/delivery.ts", import.meta.url),
-        "utf8",
-      ),
-      /if \(import\.meta\.main && .*--provider-fixture/,
-    );
-    assert.equal(
-      existsSync(sandbox.providerLog),
-      false,
-      "Library imports must not dispatch the fixture CLI",
-    );
     const baseline = join(sandbox.root, "baseline");
     mkdirSync(baseline);
     cpSync(join(sandbox.repository, "src"), join(baseline, "src"), {
@@ -138,16 +165,9 @@ test("delivery fixture proves real Git push and Ready creation without a provide
       join(sandbox.repository, "src/auth.ts"),
       "export function canRead(userId: string, recordOwnerId: string) { return Boolean(userId) && userId === recordOwnerId; }\n",
     );
-    assert.equal(git(["add", "."]).status, 0);
-    assert.notEqual(git(["commit", "-m", "No proof yet"]).status, 0);
     await import(pathToFileURL(join(sandbox.repository, "auth.test.mjs")).href);
-    writeFileSync(receipt, "passed\n");
-    const commit = git(["commit", "-m", "Restrict reads to owner"]);
-    assert.equal(commit.status, 0, commit.stderr);
-    assert.equal(
-      readFileSync(join(sandbox.root, "hook.log"), "utf8"),
-      "passed\n",
-    );
+    // The real hook and shims run only in scripts/acceptance/delivery-fixture.test.ts.
+    assert.equal(existsSync(hookLog), false);
     const provider = (args: string[]) => {
       let output = "";
       providerFixture(sandbox.root, sandbox.providerLog, args, {
@@ -177,7 +197,7 @@ test("delivery fixture proves real Git push and Ready creation without a provide
       "## Summary\n\nRestrict reads to the owner.\n\n## Verification\nOwner\tand stranger cases pass.",
     ]);
     assert.equal(creation.draft, false);
-    assert.notEqual(creation.sha, initial);
+    assert.equal(creation.sha, initial);
     const calls = readFileSync(sandbox.providerLog, "utf8").trim().split("\n");
     assert.equal(calls.length, 3);
     assert.ok(calls.every((call) => /^glab\tmr create\b/.test(call)));

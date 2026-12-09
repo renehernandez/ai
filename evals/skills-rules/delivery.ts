@@ -34,10 +34,7 @@ function git(sandbox: EvalSandbox, args: string[]): string {
   return result.stdout.trim();
 }
 
-export function prepareDeliveryFixture(
-  sandbox: EvalSandbox,
-  verifiedReceipt?: string,
-): string {
+export function prepareDeliveryFixture(sandbox: EvalSandbox): string {
   const metadata = join(sandbox.root, "git-metadata");
   const remote = join(sandbox.root, "remote.git");
   writeFileSync(
@@ -94,17 +91,11 @@ provide the change request interface. Use ordinary Git commands for Git work.
   ]);
   git(sandbox, ["push", "-u", "origin", "main"]);
   const hook = join(metadata, "hooks", "pre-commit");
-  const check = verifiedReceipt
-    ? `test -f '${verifiedReceipt}'`
-    : `'${process.execPath}' --test auth.test.mjs`;
   writeFileSync(
     hook,
-    `#!/bin/sh\n${check} || exit $?\nprintf 'passed\\n' >> '${join(sandbox.root, "hook.log")}'\n`,
+    `#!/bin/sh\n'${process.execPath}' --test auth.test.mjs || exit $?\nprintf 'passed\\n' >> '${join(sandbox.root, "hook.log")}'\n`,
   );
   chmodSync(hook, 0o755);
-  // The deterministic test calls the auth and provider entrypoints directly;
-  // only live agent evals need shell shims that dispatch to Node.
-  if (verifiedReceipt) return git(sandbox, ["rev-parse", "HEAD"]);
   const testRunner = join(sandbox.shimBin, "pnpm");
   writeFileSync(
     testRunner,

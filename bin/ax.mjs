@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -19,7 +19,7 @@ export function main(
       readFileSync(join(sourceRoot, "package.json"), "utf8"),
     );
     err(
-      `AX cannot start: native TypeScript type stripping is unavailable or disabled. AX supports Node.js ${engines.node}; this startup probe only checks type stripping, not version compatibility. From the AI repo, use its pinned Node.js 26.3.0 with type stripping enabled to run vp run ax shim install, then ax sync.\n`,
+      `AX cannot start: native TypeScript type stripping is unavailable or disabled. AX supports Node.js ${engines.node}; this startup probe only checks type stripping, not version compatibility. From the AI repo, use its pinned Node.js version with type stripping enabled to run vp run ax shim install, then ax sync.\n`,
     );
     return 1;
   }
@@ -36,4 +36,16 @@ export function main(
   return result.status ?? 1;
 }
 
-if (import.meta.main) process.exitCode = main(process.argv.slice(2));
+export function isEntrypoint(meta, entrypoint) {
+  if (meta.main !== undefined) return meta.main;
+  if (!entrypoint) return false;
+  try {
+    return realpathSync(entrypoint) === realpathSync(fileURLToPath(meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isEntrypoint(import.meta, process.argv[1])) {
+  process.exitCode = main(process.argv.slice(2));
+}

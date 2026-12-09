@@ -90,10 +90,7 @@ export function main(args: string[], io = cliIo): number {
   let status = 0;
   const program = createProgram((input) => {
     status = executeParsedCommand(input, io.out);
-  });
-  program
-    .configureOutput({ writeOut: io.out, writeErr: io.err })
-    .exitOverride();
+  }, io);
   try {
     if (args.length === 0) program.outputHelp();
     else program.parse(args, { from: "user" });
@@ -107,9 +104,12 @@ export function main(args: string[], io = cliIo): number {
 
 export function createProgram(
   execute: CommandExecutor = executeParsedCommand,
+  io = cliIo,
 ): Command {
   const program = new Command();
   program
+    .configureOutput({ writeOut: io.out, writeErr: io.err })
+    .exitOverride()
     .name("ax")
     .description("Synchronize reusable local Agents Experience runtime assets")
     .showHelpAfterError("(add --help for additional information)")
@@ -607,4 +607,11 @@ function realPathIfPossible(path: string): string {
   }
 }
 
-if (import.meta.main) process.exitCode = main(process.argv.slice(2));
+if (
+  import.meta.main ??
+  (process.argv[1] !== undefined &&
+    realPathIfPossible(process.argv[1]) ===
+      realPathIfPossible(fileURLToPath(import.meta.url)))
+) {
+  process.exitCode = main(process.argv.slice(2));
+}
