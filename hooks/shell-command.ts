@@ -32,6 +32,30 @@ export function isShellCommandFlag(value: string): boolean {
   return /^-[A-Za-z]*c[A-Za-z]*$/u.test(value);
 }
 
+const runnerValueOptions = new Set([
+  "--import",
+  "--require",
+  "-r",
+  "--loader",
+  "--experimental-loader",
+  "--conditions",
+  "-C",
+]);
+const inlineCodeOptions = new Set(["-e", "--eval", "-p", "--print"]);
+
+// The script word's index after a Node or tsx runner's options; undefined for inline code or no script.
+export function runnerScriptIndex(words: ShellWord[]): number | undefined {
+  let index = 1;
+  while (index < words.length) {
+    const word = words[index];
+    if (word.dynamic || !word.value.startsWith("-")) return index;
+    if (inlineCodeOptions.has(word.value)) return undefined;
+    index +=
+      !word.value.includes("=") && runnerValueOptions.has(word.value) ? 2 : 1;
+  }
+  return undefined;
+}
+
 export function tokenize(command: string): ShellWord[][] {
   const commands: ShellWord[][] = [];
   let words: ShellWord[] = [];

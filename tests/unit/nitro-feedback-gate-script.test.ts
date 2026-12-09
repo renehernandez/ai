@@ -6,6 +6,7 @@ import {
   runNitroGate,
   runNitroGateCli,
 } from "../../skills/nitro-review-feedback/scripts/nitro-feedback-gate-runner.ts";
+import { nitroNotes } from "../fixtures/nitro-review-notes.ts";
 
 test("GitLab evidence collection preserves terminal pagination headers", () => {
   assert.deepEqual(
@@ -606,6 +607,21 @@ test("RED nitro-raw-evidence: unresolved Nitro discussions block even without a 
   assert.match(result.stdout, /"completion_received": true/);
   assert.match(result.stdout, /"gate_outcome": "blocked"/);
 });
+
+for (const [kind, body] of Object.entries(nitroNotes)) {
+  if (kind === "finished" || kind === "request") continue;
+  test(`validate-gitlab-evidence ignores Nitro's ${kind} notice`, () => {
+    const result = runNitroGate(
+      "validate-gitlab-evidence",
+      rawGitLabEvidence({ completionBody: body }),
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const receipt = JSON.parse(result.stdout);
+    assert.equal(receipt.completion_received, false);
+    assert.deepEqual(receipt.status_note_ids, [12, 14]);
+    assert.equal(receipt.gate_outcome, "pending");
+  });
+}
 
 test("validate-gitlab-evidence accepts note-level resolvability from the provider", () => {
   const result = runNitroGate(

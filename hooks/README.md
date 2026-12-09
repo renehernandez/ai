@@ -109,10 +109,15 @@ New spaces launch the planner. Standard opens an orchestrator that coordinates
 a single implementer; Fast opens one worker. The [role table](pi/routes/roles.json)
 sets the routes. All managed shell roles keep force-push and deletion guards.
 Reviewers get read-only Git commands and no writes or MCP. `/side` is unchanged.
-The implementer's Herdr command allow-list was intentionally removed. The
-`delivery.ts` role check restricts dispatch through that command, and the role
-prompts require one writer per worktree. This is not a tamper-proof boundary:
-a caller can unset `AX_PI_CONTRACT` or call `hc` directly.
+Pi blocks implementer agent Bash calls that visibly control Herdr terminals
+(including the `hc` picker, `run`, `send`, `keys`, `kill`, and `herdr-app do`),
+as well as direct `node …/hooks/pi/delivery.ts` calls. Inspection with `hc ls`,
+`get`, `read`, and `wait` stays available. This deny rule does not apply to
+other roles or to commands the user types. Separately, `delivery.ts` checks the
+managed role before dispatch or follow-up. Outside these guardrails, the role
+prompts tell agents to keep one writer per worktree and leave publication to the
+orchestrator in Standard. The shell guard only sees supported command forms;
+it is not a sandbox for scripts or child processes.
 
 Run `node ~/.agents/hooks/pi/delivery.ts --help` for the session commands. Run
 `start` once with a role and brief. After a lost result, inspect Herdr and Git,

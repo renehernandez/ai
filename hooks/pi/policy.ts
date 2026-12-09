@@ -4,6 +4,15 @@ import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findForcePush } from "../block-agent-force-push.ts";
 import { evaluateCommand } from "../block-delete-outside-cwd.ts";
+import {
+  basename,
+  isShellCommandFlag,
+  runnerScriptIndex,
+  SHELLS,
+  type ShellWord,
+  tokenize,
+  unwrap,
+} from "../shell-command.ts";
 import { findNewSpaceCreation } from "./new-space-policy.ts";
 import type { Route } from "./provider-route.ts";
 
@@ -165,6 +174,61 @@ function reviewerGit(command: string): boolean {
   );
 }
 
+const terminalControls = new Set([
+  "run",
+  "send",
+  "keys",
+  "interrupt",
+  "kill",
+  "rm",
+  "attach",
+  "keep",
+  "label",
+  "put",
+  "connect",
+]);
+
+function controlsTerminal(words: ShellWord[]): boolean {
+  const { words: unwrapped, splitCommand, splitArgs = [] } = unwrap(words);
+  if (splitCommand && !splitCommand.dynamic) {
+    const commands = tokenize(splitCommand.value);
+    const last = commands.pop() ?? [];
+    return [...commands, [...last, ...splitArgs]].some(controlsTerminal);
+  }
+  const [program, ...args] = unwrapped;
+  const executable = basename(program?.value ?? "");
+  if (executable === "hc") {
+    const index = args.findIndex(
+      ({ value }) => !["--json", "--table", "--"].includes(value),
+    );
+    if (index < 0) return true; // The interactive picker can start a terminal.
+    const action = args[index].value;
+    return (
+      terminalControls.has(action) ||
+      (action === "server" &&
+        ["start", "stop", "restart"].includes(args[index + 1]?.value))
+    );
+  }
+  if (executable === "herdr-app") return args[0]?.value === "do";
+  if (executable === "node") {
+    const script = runnerScriptIndex(unwrapped);
+    return (
+      script !== undefined &&
+      /(?:^|\/)hooks\/pi\/delivery\.ts$/u.test(unwrapped[script].value)
+    );
+  }
+  if (SHELLS.has(executable)) {
+    const flag = args.findIndex(({ value }) => isShellCommandFlag(value));
+    const nested = flag < 0 ? undefined : args[flag + 1];
+    return (
+      !!nested &&
+      !nested.dynamic &&
+      tokenize(nested.value).some(controlsTerminal)
+    );
+  }
+  return false;
+}
+
 export function toolDenial(
   role: string,
   name: string,
@@ -185,7 +249,10 @@ export function toolDenial(
     )
       return "Reviewer shell is read-only: use git rev-parse HEAD or git diff --no-ext-diff --no-textconv with full object IDs";
     if (origin !== "agent") return undefined;
-    const form = findNewSpaceCreation(input.command as string);
+    const command = input.command as string;
+    if (role === "implementer" && tokenize(command).some(controlsTerminal))
+      return "Implementer policy: only the orchestrator dispatches and controls delivery terminals; use read-only Herdr inspection";
+    const form = findNewSpaceCreation(command);
     return form
       ? `New-space policy: \`${form}\` creates a worktree and opens a Herdr space; agents may run only \`new-space.ts --list\` or \`--help\`. Ask the user to type \`/new-space <project>\`.`
       : undefined;

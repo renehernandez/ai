@@ -1,6 +1,7 @@
 import {
   basename,
   isShellCommandFlag,
+  runnerScriptIndex,
   SHELLS,
   type ShellWord,
   tokenize,
@@ -12,37 +13,13 @@ import {
   packageSubcommand,
 } from "./package-manager.ts";
 
-// Script runner options that consume the next word, and those that run inline code instead of a script.
-const runnerValueOptions = new Set([
-  "--import",
-  "--require",
-  "-r",
-  "--loader",
-  "--experimental-loader",
-  "--conditions",
-  "-C",
-]);
-const inlineCodeOptions = new Set(["-e", "--eval", "-p", "--print"]);
 const newSpaceReadOnly = new Set(["--list", "--help", "-h"]);
 const concealing = (value: string) => /[$`]/u.test(value);
-
-// The script word's index after a node or tsx runner's options; undefined for inline code or no script.
-function scriptPosition(words: ShellWord[]): number | undefined {
-  let index = 1;
-  while (index < words.length) {
-    const word = words[index];
-    if (word.dynamic || !word.value.startsWith("-")) return index;
-    if (inlineCodeOptions.has(word.value)) return undefined;
-    index +=
-      !word.value.includes("=") && runnerValueOptions.has(word.value) ? 2 : 1;
-  }
-  return undefined;
-}
 
 // A tsx subcommand such as `watch` or an unlisted value option shifts the script, so a word naming
 // new-space.ts other than the picked one fails closed.
 function runnerScriptPosition(words: ShellWord[]): number | undefined {
-  const picked = scriptPosition(words);
+  const picked = runnerScriptIndex(words);
   const named = words.findIndex(
     (word, index) => index > 0 && basename(word.value) === "new-space.ts",
   );

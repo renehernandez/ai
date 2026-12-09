@@ -1402,7 +1402,7 @@ test("planner scopes runtime to its two routes, and the orchestrator stays fixed
     assert.throws(() => launch([role]), /Invalid mandatory Pi role contract/);
 });
 
-test("managed writers can use Herdr and compound commands without disabling the safety guards", () => {
+test("managed writers can use ordinary shell commands without disabling the safety guards", () => {
   const cwd = process.cwd();
   for (const role of writeRoles) {
     assert.equal(
@@ -1411,8 +1411,6 @@ test("managed writers can use Herdr and compound commands without disabling the 
     );
     for (const command of [
       "git commit -m change",
-      "hc run x",
-      "hc send t0 ping",
       "a && b | c",
       "pnpm install",
     ])
@@ -1431,4 +1429,65 @@ test("managed writers can use Herdr and compound commands without disabling the 
       "",
     /Deletion policy/,
   );
+});
+
+test("implementer agents can inspect Herdr but cannot dispatch or control terminals", () => {
+  const cwd = process.cwd();
+  for (const command of [
+    "hc run x",
+    "hc --json run x",
+    "hc send t0 ping",
+    "hc kill t0",
+    "hc keys t0 enter",
+    "hc interrupt t0",
+    "hc attach t0",
+    "hc rm t0",
+    "hc keep t0",
+    "hc label t0 lane=repair",
+    "hc put t0 brief.md",
+    "hc server restart",
+    "hc connect",
+    "hc",
+    "herdr-app do tab.new",
+    "herdr-app do tab.close --id t0",
+    "node ~/.agents/hooks/pi/delivery.ts start reviewer x",
+    "node --import tsx hooks/pi/delivery.ts --help",
+    'env -u AX_PI_CONTRACT /usr/bin/node "$HOME/.agents/hooks/pi/delivery.ts" --help',
+    "git status && command /opt/bin/hc send t0 ping",
+    "bash -c 'hc keys t0 enter'",
+    "env -S 'hc kill' t0",
+  ]) {
+    assert.match(
+      toolDenial("implementer", "bash", { command }, cwd) ?? "",
+      /Implementer policy/,
+      command,
+    );
+    for (const role of ["worker", "orchestrator", "planner"])
+      assert.equal(
+        toolDenial(role, "bash", { command }, cwd),
+        undefined,
+        command,
+      );
+    assert.equal(
+      toolDenial("implementer", "bash", { command }, cwd, "user"),
+      undefined,
+      command,
+    );
+  }
+  for (const command of [
+    "hc ls",
+    "hc get --json t0",
+    "hc read t0",
+    "hc wait t0",
+    "hc server status",
+    "hc --help",
+    "herdr-app ls",
+    "echo 'hc run'",
+    "node test-fixture.js hooks/pi/delivery.ts",
+  ])
+    assert.equal(
+      toolDenial("implementer", "bash", { command }, cwd),
+      undefined,
+      command,
+    );
 });

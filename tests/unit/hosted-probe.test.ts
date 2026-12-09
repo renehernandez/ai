@@ -23,6 +23,7 @@ import {
   requestNitro,
   snapshotCommand,
 } from "../../skills/finish/scripts/hosted-probe.ts";
+import { nitroNotes } from "../fixtures/nitro-review-notes.ts";
 
 test("the hosted probe prints structured JSON through a symlink", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "probe-link-"));
@@ -370,6 +371,7 @@ function nitroFixture(
       created_at: `2026-09-14T12:00:0${index + 2}Z`,
       author: { username: "nitro" },
     })),
+  updatedAt = () => "2026-09-14T12:00:03Z",
 ) {
   const calls: string[] = [];
   const run: Command = (program, args, input) => {
@@ -407,7 +409,7 @@ function nitroFixture(
         web_url: nitroOptions.artifactUrl,
         changes_count: "3",
         user_notes_count: 1 + reviewNotes().length,
-        updated_at: "2026-09-14T12:00:03Z",
+        updated_at: updatedAt(),
         sha: race === "moved" && reread ? "b".repeat(40) : head,
         draft: false,
         state: "opened",
@@ -434,7 +436,7 @@ function nitroFixture(
                 {
                   id: 3,
                   system: true,
-                  body: "requested review from @nitro",
+                  body: nitroNotes.request,
                   created_at: "2026-09-14T12:00:01Z",
                   author: { username: "requester" },
                 },
@@ -531,30 +533,39 @@ test("GREEN pi-hosted: Nitro accepts explicit no-CI policy and waits only for th
   }
 });
 
-test("Nitro wait stays pending through size warning and status notes until the review arrives", async () => {
+test("Nitro wait stays pending until the progress note is edited into a finished review", async () => {
   const minute = 60_000;
   let time = 0;
-  const bodies = [
-    "This MR exceeds Nitro's reliable review size.\n\n<!-- nitro-mr-size-warning -->",
-    ":hourglass_flowing_sand: **Nitro is preparing to review this merge request**",
-    "Nitro review is in progress.",
-    [
-      "## Review",
-      "The `<!-- nitro-mr-size-warning -->` note and 'review is pending' message are not completed reviews.",
-    ].join("\n\n"),
+  const reviewBodies = [
+    nitroNotes.inProgress,
+    nitroNotes.finalizing,
+    nitroNotes.finished,
   ];
-  const { run } = nitroFixture("missing", false, [], () =>
-    bodies.slice(0, time / minute + 1).map((body, index) => ({
-      id: 4 + index,
-      body,
-      created_at: `2026-09-14T12:00:0${index + 2}Z`,
-      author: { username: "nitro" },
-    })),
+  const { run } = nitroFixture(
+    "missing",
+    false,
+    [],
+    () => {
+      const step = time / minute;
+      return [
+        nitroNotes.preparing,
+        nitroNotes.sizeWarning,
+        reviewBodies[Math.max(0, step - 3)],
+      ]
+        .slice(0, step)
+        .map((body, index) => ({
+          id: 4 + index,
+          body,
+          created_at: `2026-09-14T12:00:0${index + 2}Z`,
+          author: { username: "nitro" },
+        }));
+    },
+    () => `2026-09-14T12:01:0${time / minute}Z`,
   );
   const noCi = { ...nitroOptions, ciPolicy: "none" } as const;
   const observed: string[] = [];
   const result = await waitHosted(
-    { ...noCi, deadline: 4 * minute },
+    { ...noCi, deadline: 6 * minute },
     {
       now: () => time,
       sleep: async (ms) => {
@@ -564,17 +575,26 @@ test("Nitro wait stays pending through size warning and status notes until the r
       snapshot: () => {
         const snapshot = probeHosted(noCi, run);
         observed.push(snapshot.status);
+        if (snapshot.status === "waiting")
+          assert.deepEqual(snapshot.findings, []);
         return snapshot;
       },
       command: () => run,
     },
   );
-  assert.deepEqual(observed, ["waiting", "waiting", "waiting", "completed"]);
+  assert.deepEqual(observed, [
+    "waiting",
+    "waiting",
+    "waiting",
+    "waiting",
+    "waiting",
+    "completed",
+  ]);
   assert.equal(result.status, "completed");
-  assert.equal(JSON.parse(result.evidence).receipt.completion_note_id, 7);
+  assert.equal(JSON.parse(result.evidence).receipt.completion_note_id, 6);
   assert.deepEqual(
     result.findings.map(({ id }) => id),
-    ["review-feedback:7:0"],
+    ["review-feedback:6:0"],
   );
 });
 

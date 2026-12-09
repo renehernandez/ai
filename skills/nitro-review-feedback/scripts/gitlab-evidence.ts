@@ -173,8 +173,19 @@ function isNitroStatusNote(note: GitLabNote): boolean {
   if (note.system === true) return true;
   const text = note.body?.trim() ?? "";
   if (/(?:^|\n)<!-- nitro-mr-size-warning -->$/u.test(text)) return true;
-  // Progress notices lead with status; a review can quote the same wording.
-  const opening = text.replace(/^(?::[\w+-]+:|[^\p{L}\p{N}\r\n])*/u, "");
+  // The progress note is edited in place. Only inspect its opening, not quoted
+  // status text or markup elsewhere in a finished review.
+  const reviewOpening = text.match(/^## Review[ \t]*\r?\n\s*(.*)/u)?.[1] ?? "";
+  if (
+    /^<img\s+src=["'][^"']*\/nitro-progress\.gif["']/iu.test(reviewOpening) ||
+    /^✅ (?:Completed: |Nitro has finished its work and is preparing a final response\b)/u.test(
+      reviewOpening,
+    )
+  )
+    return true;
+  const opening = text
+    .replace(/^<!-- HEADER -->\s*/u, "")
+    .replace(/^(?::[\w+-]+:|[^\p{L}\p{N}\r\n])*/u, "");
   return /^(?:(?:nitro (?:is )?)?preparing to review|nitro is (?:now |currently )?reviewing|(?:nitro |the )?review (?:is )?(?:pending|queued|in progress))\b/iu.test(
     opening,
   );
