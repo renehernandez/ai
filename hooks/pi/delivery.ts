@@ -18,7 +18,7 @@ const usage = `node delivery.ts start <implementer|reviewer> '<brief>' [--route 
 node delivery.ts follow-up <terminal> '<brief>'
 node delivery.ts follow-up <terminal> --assignment <id>  # observe without sending
 # start, follow-up and wait return within about five minutes; on working or waiting, observe again
-node delivery.ts wait <artifact-url> <head> <required|not-required|none> --policy '<evidence>' --deadline <ISO timestamp> [--reviewer nitro|genie --bot <login>] [--draft] [--target <merged-branch>]
+node delivery.ts wait <artifact-url> <head> <required|not-required|none> --policy '<evidence>' --deadline <ISO timestamp> [--resume-at <ISO timestamp>] [--reviewer nitro|genie --bot <login>] [--draft] [--target <merged-branch>]
 node delivery.ts cleanup <worktree> <branch> <head> <space> --tab <id> [--tab <id> ...] --authorized '<user authorization>'  # user shell outside target space/worktree
 node delivery.ts problem '<short non-sensitive description>'`;
 
@@ -53,6 +53,7 @@ export async function main(args = process.argv.slice(2)) {
       reviewer: { type: "string" },
       bot: { type: "string" },
       deadline: { type: "string" },
+      "resume-at": { type: "string" },
       draft: { type: "boolean" },
       target: { type: "string" },
       tab: { type: "string", multiple: true },
@@ -132,7 +133,15 @@ export async function main(args = process.argv.slice(2)) {
     );
   }
   if (command === "wait") {
-    assertFlags("policy", "reviewer", "bot", "deadline", "draft", "target");
+    assertFlags(
+      "policy",
+      "reviewer",
+      "bot",
+      "deadline",
+      "resume-at",
+      "draft",
+      "target",
+    );
     requireThat(params.length === 3 && values.policy && values.deadline, usage);
     requireThat(
       !values.target || (c === "required" && !values.reviewer && !values.draft),
@@ -149,6 +158,9 @@ export async function main(args = process.argv.slice(2)) {
             reviewer: values.reviewer as "nitro" | "genie" | undefined,
             botLogin: values.bot,
             deadline: Date.parse(values.deadline),
+            resumeAt: values["resume-at"]
+              ? Date.parse(values["resume-at"])
+              : undefined,
             target: values.target,
             draft: values.draft,
           },

@@ -610,44 +610,54 @@ test("wait emits rate-limit resume and status without more provider reads", asyn
 test("wait revalidates the MR with a lightweight read after a cooldown before another snapshot", async () => {
   let time = 0;
   const reads: [string, number][] = [];
-  const result = await waitHosted(
-    { ...policy, deadline: 1_500_000 },
-    {
-      now: () => time,
-      sleep: async (ms) => {
-        time += ms;
-      },
-      line: () => {},
-      snapshot: () => {
-        reads.push(["full", time]);
-        return time === 0
-          ? {
-              head,
-              status: "waiting",
-              evidence: "429",
-              findings: [],
-              transient: { kind: "rate-limited" },
-            }
-          : { head, status: "completed", evidence: "settled", findings: [] };
-      },
-      lightweight: () => {
-        reads.push(["light", time]);
-        return time === 900_000
-          ? {
-              error: "transport unavailable",
-              transient: { kind: "read-failed" },
-            }
-          : {
-              lightweight: {
+  // Each call is one slice; the caller passes the returned resume time back.
+  let resumeAt: number | undefined;
+  const observe = () =>
+    waitHosted(
+      { ...policy, deadline: 1_500_000, resumeAt },
+      {
+        now: () => time,
+        sleep: async (ms) => {
+          time += ms;
+        },
+        line: () => {},
+        snapshot: () => {
+          reads.push(["full", time]);
+          return time === 0
+            ? {
                 head,
-                pipelineStatus: "success",
-                updatedAt: "now",
-                noteCount: 1,
-              },
-            };
+                status: "waiting",
+                evidence: "429",
+                findings: [],
+                transient: { kind: "rate-limited" },
+              }
+            : { head, status: "completed", evidence: "settled", findings: [] };
+        },
+        lightweight: () => {
+          reads.push(["light", time]);
+          return time === 900_000
+            ? {
+                error: "transport unavailable",
+                transient: { kind: "read-failed" },
+              }
+            : {
+                lightweight: {
+                  head,
+                  pipelineStatus: "success",
+                  updatedAt: "now",
+                  noteCount: 1,
+                },
+              };
+        },
       },
-    },
-  );
+    );
+  let result = await observe();
+  assert.equal(time, 300_000);
+  while (result.status === "waiting") {
+    assert.match(result.next ?? "", /--resume-at/);
+    resumeAt = Date.parse(result.resumeAt ?? "");
+    result = await observe();
+  }
   assert.equal(result.status, "completed");
   assert.deepEqual(reads, [
     ["full", 0],

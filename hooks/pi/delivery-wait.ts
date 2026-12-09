@@ -23,6 +23,8 @@ type Observation = Pick<
 type Light = ReturnType<typeof probeLightweight>;
 type Options = ProbeOptions & {
   deadline: number;
+  // The rate-limit resume time a previous call returned.
+  resumeAt?: number;
   target?: string;
   draft?: boolean;
 };
@@ -186,23 +188,26 @@ export async function waitHosted(
   let lastFull = 0;
   let previousLight: string | undefined;
   let consecutive = 0;
-  let resumeAt = 0;
-  let recovering = false;
+  let resumeAt = options.resumeAt ?? 0;
+  let recovering = gitlab && resumeAt > 0;
   let nextRead = 0;
   let stale = false;
   let note = "awaiting first observation";
   const status = () =>
     `${head} — ${target ? "target pipeline" : `CI: ${ciPolicy}; review: ${reviewer ?? "none configured"}`} — ${note}`;
-  // Every waiting result carries the deadline to pass back and what to do next.
+  // A rate-limit cooldown outlasts one call, so the caller passes its resume time back.
+  const resume = () =>
+    recovering || resumeAt > now()
+      ? { resumeAt: new Date(resumeAt).toISOString() }
+      : {};
+  // Every waiting result carries what to pass back and what to do next.
   const again = () => ({
     deadline: new Date(deadline).toISOString(),
-    next: "Still pending. Answer the user if they asked, then call wait again with the same deadline",
+    ...resume(),
+    next: `Still pending. Answer the user if they asked, then call wait again with the same deadline${"resumeAt" in resume() ? " and --resume-at" : ""}`,
   });
   const sliceEnd = now() + callSlice;
-  // A rate-limit cooldown keeps its recovery state in this call, so it outlasts the slice.
-  const observing = () =>
-    now() < deadline && (now() < sliceEnd || now() < resumeAt || recovering);
-  while (observing()) {
+  while (now() < deadline && now() < sliceEnd) {
     if (now() >= Math.max(nextRead, resumeAt)) {
       const remaining = () => Math.max(1, Math.min(20_000, deadline - now()));
       let observation: Observation | undefined;
@@ -298,8 +303,6 @@ export async function waitHosted(
     line(status());
     await sleep(Math.min(minute, deadline - now()));
   }
-  const resume =
-    resumeAt > now() ? { resumeAt: new Date(resumeAt).toISOString() } : {};
   if (now() < deadline)
     return {
       artifactUrl,
@@ -308,7 +311,6 @@ export async function waitHosted(
       evidence: note,
       findings: last?.findings ?? [],
       ...again(),
-      ...resume,
     };
   const evidence = `Deadline elapsed; no pass inferred. ${note}`;
   line(`${head} — ${evidence}`);
@@ -318,6 +320,6 @@ export async function waitHosted(
     status: "not-passed",
     evidence,
     findings: last?.findings ?? [],
-    ...resume,
+    ...resume(),
   };
 }
