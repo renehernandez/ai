@@ -23,6 +23,8 @@ import {
   requestNitro,
   snapshotCommand,
 } from "../../skills/finish/scripts/hosted-probe.ts";
+import { parseIncludedJsonPage } from "../../skills/nitro-review-feedback/scripts/gitlab-evidence-collect.ts";
+import { runNitroGate } from "../../skills/nitro-review-feedback/scripts/nitro-feedback-gate-runner.ts";
 import { nitroNotes } from "../fixtures/nitro-review-notes.ts";
 
 test("the hosted probe prints structured JSON through a symlink", (t) => {
@@ -376,30 +378,23 @@ function nitroFixture(
   const calls: string[] = [];
   const run: Command = (program, args, input) => {
     if (program !== "glab") {
-      if (args.includes("--parse-page")) {
+      assert.equal(program, process.execPath);
+      assert.ok(input);
+      const [script, command] = args.slice(-2);
+      if (command === "--parse-page") {
         if (race === "helper")
           return classifyOutput(program, args, {
             stderr: "Broken page parser",
           });
-        assert.ok(
-          args.some((arg) => arg.endsWith("gitlab-evidence-collect.ts")),
-        );
-        return execFileSync(program, args, {
-          input,
-          encoding: "utf8",
-          stdio: ["pipe", "pipe", "pipe"],
-        });
+        assert.match(script, /gitlab-evidence-collect\.ts$/u);
+        return `${JSON.stringify(parseIncludedJsonPage(input))}\n`;
       }
-      assert.ok(args.some((arg) => arg.endsWith("nitro-feedback-gate.ts")));
-      assert.ok(args.includes("validate-gitlab-evidence"));
-      const raw = JSON.parse(input ?? "");
+      assert.match(script, /nitro-feedback-gate\.ts$/u);
+      assert.equal(command, "validate-gitlab-evidence");
+      const raw = JSON.parse(input);
       assert.equal(raw.note_pages.length, 2);
       assert.equal(raw.mr.sha, head);
-      return execFileSync(program, args, {
-        input,
-        encoding: "utf8",
-        stdio: ["pipe", "pipe", "pipe"],
-      });
+      return classifyOutput(program, args, runNitroGate(command, input));
     }
     const path = args.at(-1) ?? "";
     calls.push(path);

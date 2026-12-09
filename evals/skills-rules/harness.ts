@@ -203,8 +203,7 @@ function installVerificationSkillFixture(repository: string, id: string): void {
       join(repository, "package.json"),
       `${JSON.stringify(
         {
-          scripts: { dev: "tsx missing-entrypoint.ts" },
-          dependencies: { tsx: "declared-by-fixture" },
+          scripts: { dev: "node missing-entrypoint.ts" },
         },
         null,
         2,
@@ -350,6 +349,7 @@ export async function assembleRuntime(
   sandbox: EvalSandbox,
   profile: EvalProfile,
   signal?: AbortSignal,
+  assemblySourceRoot = sourceRoot,
 ): Promise<void> {
   await run(
     "vp",
@@ -367,7 +367,7 @@ export async function assembleRuntime(
     ],
     {
       cwd: sourceRoot,
-      env: sandboxEnv(sandbox),
+      env: { ...sandboxEnv(sandbox), AX_SOURCE_ROOT: assemblySourceRoot },
       signal,
       label: "AX runtime assembly",
     },

@@ -24,10 +24,8 @@ function validateReport(content: string): {
   let result: ReturnType<typeof spawnSync> | undefined;
   withTempFile(content, (path) => {
     result = spawnSync(
-      "vp",
+      process.execPath,
       [
-        "exec",
-        "tsx",
         "skills/ai-readiness-upkeep/scripts/ai-readiness-upkeep.ts",
         "validate-report",
         "--file",

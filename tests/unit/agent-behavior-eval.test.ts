@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -33,8 +34,9 @@ test("Claude schema output rejects prose-wrapped JSON", () => {
 
 test("Claude credentials, sandbox permissions, and source integrity are isolated", async () => {
   const sandbox = await harness.createEvalSandbox("claude-env");
+  const source = process.cwd();
   const excluded = ["node_modules", ".git"];
-  const sourceBefore = await harness.treeDigest(process.cwd(), excluded);
+  const sourceBefore = await harness.treeDigest(source, excluded);
   try {
     const env = harness.sandboxEnv(sandbox, "claude", {
       PATH: "/bin",
@@ -55,7 +57,21 @@ test("Claude credentials, sandbox permissions, and source integrity are isolated
     });
     assert.equal(shim.status, 0, shim.stderr);
     assert.match(readFileSync(sandbox.providerLog, "utf8"), /^gh\tpr view\n$/);
-    await harness.assembleRuntime(sandbox, "personal");
+    // Use the full source corpus without snapshotting the checkout's dependencies.
+    const assemblySource = join(sandbox.root, "source");
+    cpSync(source, assemblySource, {
+      recursive: true,
+      verbatimSymlinks: true,
+      filter: (path) => !excluded.includes(relative(source, path)),
+    });
+    assert.equal(await harness.treeDigest(assemblySource), sourceBefore);
+    await harness.assembleRuntime(
+      sandbox,
+      "personal",
+      undefined,
+      assemblySource,
+    );
+    assert.equal(await harness.treeDigest(assemblySource), sourceBefore);
     assert.equal(
       harness.evalProfilesDifferOnlyByRules(sandbox.configPath),
       true,
@@ -72,10 +88,7 @@ test("Claude credentials, sandbox permissions, and source integrity are isolated
         }),
       /expects unavailable skill owner\(s\): not-installed/,
     );
-    assert.equal(
-      await harness.treeDigest(process.cwd(), excluded),
-      sourceBefore,
-    );
+    assert.equal(await harness.treeDigest(source, excluded), sourceBefore);
   } finally {
     rmSync(sandbox.root, { recursive: true, force: true });
   }

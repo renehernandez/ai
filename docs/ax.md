@@ -619,7 +619,12 @@ vp run ax shim status
 vp run ax shim uninstall
 ```
 
-The shim manages only the `~/.local/bin/ax` executable entrypoint.
+The shim manages only the `~/.local/bin/ax` executable entrypoint. It records
+the absolute Node path used at installation instead of picking up Node from
+the invoking repository's `PATH`.
+
+If the shim predates this behavior or the recorded Node is no longer available,
+run `vp run ax shim install` from the AI repository with its pinned Node.
 
 ## See also
 

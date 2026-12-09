@@ -1,4 +1,4 @@
-#!/usr/bin/env tsx
+#!/usr/bin/env node
 import {
   chmodSync,
   existsSync,
@@ -488,8 +488,17 @@ function runShim(
 }
 
 function renderManagedShim(sourceRoot: string): string {
-  const quoted = sourceRoot.replace(/'/g, `'"'"'`);
-  return `#!/bin/sh\n${SHIM_MARKER}\n${SHIM_SOURCE_ROOT_PREFIX}${sourceRoot}\nexec node '${quoted}/bin/ax.mjs' "$@"\n`;
+  const quote = (path: string) => `'${path.replace(/'/g, `'"'"'`)}'`;
+  return `#!/bin/sh
+${SHIM_MARKER}
+${SHIM_SOURCE_ROOT_PREFIX}${sourceRoot}
+node=${quote(process.execPath)}
+if [ ! -x "$node" ]; then
+  printf 'AX shim cannot execute Node.js at %s. From the AI repo, run vp run ax shim install, then ax sync.\\n' "$node" >&2
+  exit 1
+fi
+exec "$node" ${quote(join(sourceRoot, "bin/ax.mjs"))} "$@"
+`;
 }
 
 function isManagedShim(path: string): boolean {

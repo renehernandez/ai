@@ -2065,7 +2065,7 @@ test("first objective proof requires three independent reviewers and targeted pr
     ],
     targetedProof: {
       status: "passed",
-      entrypoint: "pnpm exec node --import tsx --test focused.test.ts",
+      entrypoint: "node --test focused.test.ts",
       evidence: "real decision path passed",
     },
     architectureAffectingChangeSinceReview: false,

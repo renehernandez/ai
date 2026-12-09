@@ -55,14 +55,8 @@ test("openspec-tasks CLI preserves parse and audit exit behavior", () => {
   const cli = (command: string, content: string) =>
     withTasks(content, (path) =>
       spawnSync(
-        "vp",
-        [
-          "exec",
-          "tsx",
-          "skills/openspec-tasks/scripts/openspec-tasks.ts",
-          command,
-          path,
-        ],
+        process.execPath,
+        ["skills/openspec-tasks/scripts/openspec-tasks.ts", command, path],
         { encoding: "utf8" },
       ),
     );

@@ -1,4 +1,4 @@
-#!/usr/bin/env tsx
+#!/usr/bin/env node
 import { readFileSync } from "node:fs";
 
 const VERDICTS = ["passed", "findings", "blocked", "not_applicable"] as const;

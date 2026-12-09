@@ -92,8 +92,6 @@ test("delivery fixture proves real Git push and Ready creation without a provide
     const command = (name: string, args: string[]) =>
       spawnSync(name, args, { cwd: sandbox.repository, env, encoding: "utf8" });
     const imported = command(process.execPath, [
-      "--import",
-      import.meta.resolve("tsx"),
       "--input-type=module",
       "-e",
       `process.argv = ${JSON.stringify([process.execPath, "importer.ts", "--provider-fixture", sandbox.root, sandbox.providerLog, "mr", "list"])}; await import(${JSON.stringify(new URL("../../evals/skills-rules/delivery.ts", import.meta.url).href)});`,

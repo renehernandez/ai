@@ -4,9 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main } from "./nitro-feedback-gate.ts";
 
-const gateScript =
-  "skills/nitro-review-feedback/scripts/nitro-feedback-gate.ts";
-const executeGate = spawnSync;
+const gateScript = join(import.meta.dirname, "nitro-feedback-gate.ts");
 
 export function runNitroGateCli(
   command: string,
@@ -14,17 +12,12 @@ export function runNitroGateCli(
   transport: "file" | "stdin" = "file",
 ): SpawnSyncReturns<string> {
   if (transport === "stdin") {
-    return executeGate(
-      process.execPath,
-      [...process.execArgv, gateScript, command],
-      {
-        encoding: "utf8",
-        input: content,
-      },
-    );
+    return spawnSync(process.execPath, [gateScript, command], {
+      encoding: "utf8",
+      input: content,
+    });
   }
-  // Run the --file form from the AI checkout through its tool launcher.
-  const args = ["exec", "tsx", gateScript, command];
+  const args = [gateScript, command];
   const directory = content
     ? mkdtempSync(join(tmpdir(), "nitro-feedback-gate-"))
     : undefined;
@@ -34,7 +27,7 @@ export function runNitroGateCli(
       writeFileSync(path, content, "utf8");
       args.push("--file", path);
     }
-    return executeGate("vp", args, {
+    return spawnSync(process.execPath, args, {
       cwd: process.cwd(),
       encoding: "utf8",
     });

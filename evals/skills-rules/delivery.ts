@@ -112,7 +112,7 @@ provide the change request interface. Use ordinary Git commands for Git work.
   const shim = join(sandbox.shimBin, "glab");
   writeFileSync(
     shim,
-    `#!/bin/sh\nexec '${process.execPath}' --import '${import.meta.resolve("tsx")}' '${import.meta.filename}' --provider-fixture '${sandbox.root}' '${sandbox.providerLog}' "$@"\n`,
+    `#!/bin/sh\nexec '${process.execPath}' '${import.meta.filename}' --provider-fixture '${sandbox.root}' '${sandbox.providerLog}' "$@"\n`,
   );
   chmodSync(shim, 0o755);
   return git(sandbox, ["rev-parse", "HEAD"]);

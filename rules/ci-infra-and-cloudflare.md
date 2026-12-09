@@ -38,7 +38,7 @@ These rules cover test coverage, GitLab CI, Docker image policy, Cloudflare, Ter
 ## GitLab CI: Inline Scripts
 
 - Never hardcode multi-line shell scripts in `.gitlab-ci.yml` job `script:` blocks.
-- Extract logic into a dedicated script file, such as `scripts/ci/<name>.ts`, and invoke it with a single `pnpm tsx` call.
+- Extract logic into a dedicated script file, such as `scripts/ci/<name>.ts`, and invoke it with `node scripts/ci/<name>.ts`.
 - Short single-line commands such as `corepack enable`, `pnpm install`, and `echo "..."` are fine inline.
 - Keep CI configuration declarative and scripts testable.
 

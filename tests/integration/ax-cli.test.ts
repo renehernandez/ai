@@ -19,9 +19,7 @@ import { pathToFileURL } from "node:url";
 
 const repoRoot = process.cwd();
 const runtimeScript = join(repoRoot, "scripts", "ax.ts");
-const tsxLoader = pathToFileURL(
-  join(repoRoot, "node_modules", "tsx", "dist", "loader.mjs"),
-).href;
+const launcher = join(repoRoot, "bin", "ax.mjs");
 
 function withTempDir(callback: (root: string) => void): void {
   const root = mkdtempSync(join(tmpdir(), "ax-cli-integration-"));
@@ -36,20 +34,16 @@ function runAx(
   args: string[],
   input: { cwd: string; sourceRoot: string; env?: NodeJS.ProcessEnv },
 ): { status: number | null; stdout: string; stderr: string } {
-  const result = spawnSync(
-    process.execPath,
-    ["--import", tsxLoader, runtimeScript, ...args],
-    {
-      cwd: input.cwd,
-      encoding: "utf-8",
-      env: {
-        ...process.env,
-        AX_SOURCE_ROOT: input.sourceRoot,
-        AX_ISOLATED_RUNTIME: "1",
-        ...input.env,
-      },
+  const result = spawnSync(process.execPath, [runtimeScript, ...args], {
+    cwd: input.cwd,
+    encoding: "utf-8",
+    env: {
+      ...process.env,
+      AX_SOURCE_ROOT: input.sourceRoot,
+      AX_ISOLATED_RUNTIME: "1",
+      ...input.env,
     },
-  );
+  });
   return {
     status: result.status,
     stdout: result.stdout ?? "",
@@ -207,6 +201,110 @@ function createWorkSkillRemote(root: string): string {
   }
   return pathToFileURL(remoteRoot).href;
 }
+
+test("the launcher, installed shim and package command agree on isolated runtime state", () => {
+  withTempDir((root) => {
+    const fixture = createRuntimeSource(root);
+    const target = join(root, "target");
+    const home = join(root, "home");
+    gitInit(target);
+    mkdirSync(home);
+    const env = {
+      HOME: home,
+      PATH: `${dirname(process.execPath)}:${process.env.PATH}`,
+      AX_ISOLATED_RUNTIME: "1",
+    };
+    const run = (
+      command: string,
+      args: string[],
+      cwd: string,
+      childEnv = env,
+    ) => {
+      const result = spawnSync(command, args, {
+        cwd,
+        env: childEnv,
+        encoding: "utf8",
+      });
+      assert.equal(
+        result.status,
+        0,
+        result.stderr || result.stdout || result.error?.message,
+      );
+      const json =
+        command === "vp"
+          ? result.stdout.replace(/^\$ [^\n]*\n/u, "")
+          : result.stdout;
+      return JSON.parse(json);
+    };
+    const installed = run("vp", ["run", "ax", "shim", "install"], repoRoot);
+    assert.equal(installed.sourceRoot, repoRoot);
+    assert.equal(installed.shimPath, join(home, ".local/bin/ax"));
+    assert.equal(installed.executable, true);
+
+    const staleBin = join(root, "stale-bin");
+    mkdirSync(staleBin);
+    writeFileSync(
+      join(staleBin, "node"),
+      "#!/bin/sh\necho stale-node >&2\nexit 99\n",
+      { mode: 0o755 },
+    );
+    const staleEnv = { ...env, PATH: `${staleBin}:${env.PATH}` };
+    // These sources exist only in the durable checkout, not in the fixture
+    // config directory or the empty caller repository.
+    writeFileSync(
+      fixture.configPath,
+      readFileSync(fixture.configPath, "utf8").replaceAll(
+        "rules/base.md",
+        "rules/confidence.md",
+      ),
+    );
+    const args = [
+      "--config",
+      fixture.configPath,
+      "--runtime-root",
+      fixture.runtimeRoot,
+    ];
+    const synced = run(
+      installed.shimPath,
+      [...args, "sync", "--profile", "personal", "--json"],
+      target,
+      staleEnv,
+    );
+    assert.equal(synced.status, "synchronized");
+    const inventory = () => readdirSync(root, { recursive: true }).sort();
+    const before = inventory();
+    for (const command of ["status", "validate"]) {
+      const offline = [...args, command, "--json"];
+      const shim = run(installed.shimPath, offline, target, staleEnv);
+      const direct = run(process.execPath, [launcher, ...offline], target);
+      const pkg = run("vp", ["run", "ax", ...offline], repoRoot);
+      assert.equal(shim.ok, true);
+      assert.deepEqual(shim, direct);
+      // The package command runs in the checkout, but describes the same runtime.
+      const { targetOpenSpec: callerOpenSpec, ...callerRuntime } = shim;
+      const { targetOpenSpec: packageOpenSpec, ...packageRuntime } = pkg;
+      assert.equal(callerOpenSpec.state, "missing");
+      assert.ok(packageOpenSpec);
+      assert.deepEqual(callerRuntime, packageRuntime);
+    }
+    assert.deepEqual(inventory(), before);
+
+    const missingNode = join(root, "missing-node");
+    const shim = readFileSync(installed.shimPath, "utf8");
+    writeFileSync(
+      installed.shimPath,
+      shim.replace(/^node=.*$/m, () => `node="${missingNode}"`),
+    );
+    const missing = spawnSync(installed.shimPath, ["--help"], {
+      cwd: target,
+      env: staleEnv,
+      encoding: "utf8",
+    });
+    assert.equal(missing.status, 1, missing.stderr);
+    assert.ok(missing.stderr.includes(missingNode));
+    assert.match(missing.stderr, /vp run ax shim install, then ax sync/);
+  });
+});
 
 test("CLI synchronizes an isolated runtime and reports offline local state", () => {
   withTempDir((root) => {
