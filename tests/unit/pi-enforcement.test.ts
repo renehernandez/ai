@@ -1647,9 +1647,9 @@ test("planner scopes runtime to its two routes, and the orchestrator stays fixed
     assert.throws(() => launch([role]), /Invalid mandatory Pi role contract/);
 });
 
-test("interactive roles can write and use Herdr while implementer agent calls remain restricted", () => {
+test("managed writers can use Herdr and compound commands without disabling the safety guards", () => {
   const cwd = process.cwd();
-  for (const role of ["planner", "orchestrator"]) {
+  for (const role of writeRoles) {
     assert.equal(
       toolDenial(role, "edit", { path: "README.md" }, cwd),
       undefined,
@@ -1672,18 +1672,8 @@ test("interactive roles can write and use Herdr while implementer agent calls re
     );
   }
   assert.match(
-    toolDenial("implementer", "bash", { command: "hc send t0 ping" }, cwd) ??
+    toolDenial("implementer", "bash", { command: "cd .. && rm file" }, cwd) ??
       "",
-    /herdr-core policy/,
-  );
-  assert.equal(
-    toolDenial(
-      "implementer",
-      "bash",
-      { command: "hc send t0 ping" },
-      cwd,
-      "user",
-    ),
-    undefined,
+    /Deletion policy/,
   );
 });

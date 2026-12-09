@@ -4,14 +4,6 @@ import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findForcePush } from "../block-agent-force-push.ts";
 import { evaluateCommand } from "../block-delete-outside-cwd.ts";
-import {
-  basename,
-  isShellCommandFlag,
-  SHELLS,
-  type ShellWord,
-  tokenize,
-  unwrap,
-} from "../shell-command.ts";
 import { findNewSpaceCreation } from "./new-space-policy.ts";
 import type { Route } from "./provider-route.ts";
 
@@ -74,114 +66,6 @@ export function allowedTools(role: string): string[] {
 // Only roles whose tool list holds `mcp` load the pinned MCP adapter or accept an MCP config.
 export function usesMcp(role: string): boolean {
   return allowedTools(role).includes("mcp");
-}
-
-// herdr-core and the Herdr app are default-deny: only these read-only forms run for managed roles.
-const herdrAllowed: Record<string, string[][]> = {
-  hc: [
-    ["ls"],
-    ["get"],
-    ["read"],
-    ["wait"],
-    ["events"],
-    ["templates"],
-    ["schema"],
-    ["machine", "ls"],
-    ["file", "read"],
-    ["server", "status"],
-    ["--help"],
-    ["--skill"],
-    ["-V"],
-  ],
-  "herdr-app": [
-    ["ls"],
-    ["status"],
-    ["commands"],
-    ["shot"],
-    ["--help"],
-    ["--skill"],
-    ["--version"],
-  ],
-};
-herdrAllowed["herdr-core"] = herdrAllowed.hc;
-// Command words of either CLI outside its allow-list; a variable executable followed by one could conceal it.
-const herdrDeniedWords = new Set([
-  "run",
-  "attach",
-  "kill",
-  "rm",
-  "label",
-  "keep",
-  "send",
-  "keys",
-  "interrupt",
-  "put",
-  "exec",
-  "file",
-  "server",
-  "update",
-  "machine",
-  "do",
-  "check",
-  "feedback",
-]);
-
-function herdrForm(words: ShellWord[]): string | undefined {
-  const { words: unwrapped, splitCommand } = unwrap(words);
-  if (splitCommand)
-    return splitCommand.dynamic
-      ? "<dynamic split command>"
-      : findHerdrDenial(splitCommand.value);
-  if (unwrapped.length === 0) return undefined;
-  const executable = basename(unwrapped[0].value);
-  // A variable executable such as `$H run` could conceal either CLI.
-  if (unwrapped[0].dynamic && /[$`]/u.test(executable)) {
-    const next = unwrapped[1];
-    const concealed = (word: ShellWord) =>
-      word.dynamic || herdrDeniedWords.has(word.value);
-    // Leading options such as `$H --session x run` can push the subcommand to any later word, so every word must be provably harmless.
-    const denied =
-      !next ||
-      concealed(next) ||
-      (next.value.startsWith("-") && unwrapped.slice(2).some(concealed));
-    return denied
-      ? `${unwrapped[0].value} ${next?.value || ""}`.trim()
-      : undefined;
-  }
-  if (SHELLS.has(executable)) {
-    const flag = unwrapped.findIndex((word) => isShellCommandFlag(word.value));
-    const nested = flag >= 0 ? unwrapped[flag + 1] : undefined;
-    if (!nested) return undefined;
-    return nested.dynamic
-      ? "<dynamic shell payload>"
-      : findHerdrDenial(nested.value);
-  }
-  const forms = herdrAllowed[executable];
-  if (!forms) return undefined;
-  const args = unwrapped.slice(1);
-  const allowed = forms.some(
-    (form) =>
-      form.length <= args.length &&
-      form.every(
-        (word, index) => !args[index].dynamic && args[index].value === word,
-      ) &&
-      // Global flags stand alone; subcommands accept their own arguments.
-      (!form[0].startsWith("-") || args.length === form.length),
-  );
-  if (allowed) return undefined;
-  const shown = args
-    .slice(0, 2)
-    .map((word) => word.value || "<dynamic>")
-    .join(" ");
-  return shown ? `${executable} ${shown}` : executable;
-}
-
-export function findHerdrDenial(command: string): string | undefined {
-  for (const words of tokenize(command)) {
-    const denied = herdrForm(words);
-    if (denied) return denied;
-  }
-  return undefined;
 }
 
 export const isOrchestratorRole = (role: string): boolean =>
@@ -265,19 +149,12 @@ function sideReadDenial(
     return "Side policy: a pattern that is absolute, starts with `~` or `file:`, or has a `..` segment can leave the worktree";
 }
 
-export function shellDenial(
-  command: unknown,
-  cwd: string,
-  restrictHerdr: boolean,
-): string | undefined {
+export function shellDenial(command: unknown, cwd: string): string | undefined {
   if (typeof command !== "string") return "Shell command must be a string";
   const force = findForcePush(command);
   if (force) return `Force-push policy: ${force.detail}`;
   const deletion = evaluateCommand(command, cwd);
   if (deletion) return `Deletion policy: ${deletion.detail}`;
-  const herdr = restrictHerdr && findHerdrDenial(command);
-  if (herdr)
-    return `herdr-core policy: \`${herdr}\` is not on the managed allow-list; the workflow runner is the only dispatcher. Allowed: hc ls, get, read, wait, events, templates, schema, machine ls, file read, server status, --help, --skill, -V; herdr-app ls, status, commands, shot, --help, --skill, --version`;
 }
 
 export function toolDenial(
@@ -285,7 +162,6 @@ export function toolDenial(
   name: string,
   input: Record<string, unknown>,
   cwd: string,
-  // The Herdr allow-list applies to implementer agent calls, not a person's `!` commands.
   origin: "agent" | "user" = "agent",
 ): string | undefined {
   // pi-mcp-adapter runs each `mcp({ tool })` call as a nested `mcp__<server>__<tool>` call.
@@ -293,11 +169,7 @@ export function toolDenial(
   if (!allowedTools(role).includes(nestedMcp ? "mcp" : name))
     return `Tool ${name} is unavailable for fixed role ${role}`;
   if (name === "bash") {
-    const denial = shellDenial(
-      input.command,
-      cwd,
-      origin === "agent" && role === "implementer",
-    );
+    const denial = shellDenial(input.command, cwd);
     if (denial || origin !== "agent") return denial;
     const form = findNewSpaceCreation(input.command as string);
     return form
