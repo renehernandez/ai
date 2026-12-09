@@ -1,5 +1,21 @@
 // Route parsing, provider packages, and the launch environment, importable without the managed policy.
-import { withoutSessionEnvironment } from "../../skills/herdr-orchestration/scripts/session-environment.ts";
+export function withoutSessionEnvironment(
+  env: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(env).filter(
+      ([name]) =>
+        !/^(?:AX_PI_|PASEO_|PI_SESSION_)/u.test(name) &&
+        ![
+          "PI_PROVIDER",
+          "PI_MODEL",
+          "PI_REASONING_LEVEL",
+          "PI_CODING_AGENT",
+          "AI_AGENT",
+        ].includes(name),
+    ),
+  );
+}
 
 const claudeBridgePackage = "npm:pi-claude-bridge@0.13.0";
 export function providerPackage(provider: string): string | undefined {
@@ -30,7 +46,10 @@ export function launchEnvironment(
 }
 
 export type Route = { provider: string; model: string; thinking: string };
-export type RouteTable = Record<string, { label: string; routes: string[] }>;
+export type RouteTable = Record<
+  string,
+  { label: string; routes: string[]; aliases?: string[] }
+>;
 
 export function routeSpec(route: Route): string {
   return `${route.provider}/${route.model}:${route.thinking}`;

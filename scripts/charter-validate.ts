@@ -1,309 +1,128 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { posix, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import {
-  type Change,
-  canonicalOwnerFor,
-  isPotentialBehaviorSurface,
-  validateBehaviorContractCoverage,
-} from "./charter-validator-contracts.ts";
-import {
-  addedText,
-  optionalStagedContent,
-  rangeDiff,
-  rangePaths,
-  revisionContent,
-  stagedContent,
-  stagedDiff,
-  stagedPaths,
-} from "./charter-validator-git.ts";
-import { prohibitedAddedGuidance } from "./charter-validator-policy.ts";
+import { validateSkillFrontmatter } from "./skill-validate.ts";
 
-const charterPath = "rules/agent-development-workflow-charter.md";
+const globalPath = "instructions/AGENTS.md";
+const limits = new Map([
+  [globalPath, 6_000],
+  ["hooks/pi/prompts/orchestrator.md", 4_000],
+  ["hooks/pi/prompts/worker.md", 4_000],
+]);
+const rulesLimit = 59_500;
+const applies = (path: string) =>
+  path === "AGENTS.md" ||
+  path === globalPath ||
+  /^(?:rules|hooks\/pi\/prompts|skills)\/.*\.md$/u.test(path);
 
-const behaviorTestPattern = /^tests\/(?:unit|integration)\/.+\.test\.ts$/;
-
-function requireText(
-  content: string,
-  pattern: RegExp,
-  label: string,
-  errors: string[],
-): void {
-  if (!pattern.test(content)) {
-    errors.push(`${label}: missing charter contract ${pattern.source}`);
-  }
-}
-
-function isGuidanceSurface(path: string): boolean {
-  return (
-    path.endsWith(".md") || path.endsWith(".yaml") || path.endsWith(".yml")
+export function markdownTargets(markdown: string): string[] {
+  const prose = markdown
+    .replace(/^\s*(?:```|~~~)[^\n]*\n[\s\S]*?^\s*(?:```|~~~)[^\n]*$/gmu, "")
+    .replace(/`[^`\n]+`/gu, "");
+  return Array.from(
+    prose.matchAll(
+      /\]\((?:<([^>]+)>|([^\s)]+))(?:\s+"[^"]*")?\)|^\s*\[[^\]\n]+\]:\s+(?:<([^>]+)>|([^\s]+))/gmu,
+    ),
+    (match) => match[1] ?? match[2] ?? match[3] ?? match[4],
   );
 }
 
-function validateChanges(
-  changes: Change[],
-  ownerExists: (path: string) => boolean,
-  requireBehaviorContracts: boolean,
+export function validateStructure(
+  paths: string[],
+  read: (path: string) => string,
 ): string[] {
-  const errors: string[] = [];
-  const behaviorChanges = changes.filter((change) =>
-    isPotentialBehaviorSurface(change.path),
-  );
-
-  for (const change of behaviorChanges) {
-    const owner = canonicalOwnerFor(change.path);
-    if (!owner) {
-      errors.push(
-        `${change.path}: unclassified agent-behavior surface has no canonical owner`,
-      );
-      continue;
-    }
-    // A deleted surface needs no surviving owner, but keeps its behavior contracts.
-    if (!change.deleted && !ownerExists(owner)) {
-      errors.push(`${change.path}: canonical owner ${owner} does not exist`);
-    }
-    if (isGuidanceSurface(change.path)) {
-      for (const prohibited of prohibitedAddedGuidance) {
-        if (
-          prohibited.message ===
-            "raw provider creation or update bypasses change-request-create" &&
-          (change.path ===
-            "skills/change-request-create/references/gitlab-provider.md" ||
-            change.path ===
-              "skills/change-request-create/references/github-provider.md")
-        ) {
-          continue;
-        }
-        if (prohibited.pattern.test(change.content)) {
-          errors.push(`${change.path}: ${prohibited.message}`);
-        }
-      }
-      if (
-        change.path !==
-          "skills/change-request-create/references/gitlab-provider.md" &&
-        change.path !==
-          "skills/change-request-create/references/github-provider.md" &&
-        /\b(?:glab mr|gh pr)\s+(?:create|update)\b/i.test(change.additions)
-      ) {
-        errors.push(
-          `${change.path}: raw provider creation or update bypasses change-request-create`,
-        );
-      }
-    }
-    if (
-      /\b(?:exception|deviation)\b/i.test(change.additions) &&
-      !/(?:accepted[ _-]?outcome|explicit[ _-]?user|authority)/i.test(
-        change.additions,
+  const files = new Set(paths);
+  const dirs = new Set(
+    paths.flatMap((path) => {
+      const parents: string[] = [];
+      for (
+        let parent = posix.dirname(path);
+        parent !== ".";
+        parent = posix.dirname(parent)
       )
-    ) {
-      errors.push(
-        `${change.path}: an intended deviation must name its accepted outcome or authority`,
-      );
-    }
-  }
-
-  if (behaviorChanges.length > 0) {
-    if (requireBehaviorContracts) {
-      validateBehaviorContractCoverage(changes, behaviorChanges, errors);
-    }
-  }
-  return errors;
-}
-
-function validateCoreFiles(
-  read: (path: string) => string | undefined,
-): string[] {
+        parents.push(parent);
+      return parents;
+    }),
+  );
   const errors: string[] = [];
-  const requiredFiles = [charterPath, "AGENTS.md", "instructions/AGENTS.md"];
-  const contents = new Map(
-    requiredFiles.map((path) => [path, read(path)] as const),
-  );
-  for (const path of requiredFiles) {
-    if (contents.get(path) === undefined) {
-      errors.push(`${path}: required charter surface is missing`);
+  for (const path of [
+    ...limits.keys(),
+    "AGENTS.md",
+    "rules/agent-development-workflow-charter.md",
+  ]) {
+    if (!files.has(path)) errors.push(`${path}: required instructions missing`);
+  }
+  let rulesSize = 0;
+  for (const path of paths.filter(applies)) {
+    const content = read(path);
+    const count = Array.from(content).length;
+    if (path.startsWith("rules/")) rulesSize += count;
+    const limit = limits.get(path);
+    if (limit !== undefined && count > limit)
+      errors.push(`${path}: ${count} characters exceeds ${limit}`);
+    if (/^skills\/[^/]+\/SKILL\.md$/u.test(path)) {
+      for (const error of validateSkillFrontmatter(
+        content,
+        posix.basename(posix.dirname(path)),
+      ))
+        errors.push(`${path}: ${error}`);
+    }
+    for (const href of markdownTargets(content)) {
+      // Site-root URLs in mirrored documentation are external, as are fully qualified links.
+      if (/^(?:[a-z][a-z0-9+.-]*:|#|\/)/iu.test(href)) continue;
+      const raw = href.split(/[?#]/u)[0];
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(raw);
+      } catch {
+        errors.push(`${path}: invalid link ${href}`);
+        continue;
+      }
+      const target = posix
+        .normalize(
+          posix.join(path === globalPath ? "." : posix.dirname(path), decoded),
+        )
+        .replace(/\/$/u, "");
+      if (!files.has(target) && !dirs.has(target))
+        errors.push(`${path}: broken link ${href}`);
     }
   }
-  if (errors.length > 0) {
-    return errors;
-  }
-  const charter = contents.get(charterPath) ?? "";
-  requireText(charter, /applies to every kind of work/i, charterPath, errors);
-  requireText(charter, /one canonical owner/i, charterPath, errors);
-  requireText(
-    charter,
-    /clean-context RED\/GREEN pressure scenarios/i,
-    charterPath,
-    errors,
-  );
-  for (const path of ["AGENTS.md", "instructions/AGENTS.md"]) {
-    requireText(
-      contents.get(path) ?? "",
-      /agent-development-workflow-charter\.md/,
-      path,
-      errors,
-    );
-  }
+  if (rulesSize > rulesLimit)
+    errors.push(`rules/: ${rulesSize} characters exceeds ${rulesLimit}`);
   return errors;
-}
-
-export function validateCharterFixture(
-  root: string,
-  contentByPath: Readonly<Record<string, string>>,
-  requireBehaviorContracts = false,
-): string[] {
-  const readFixture = (path: string): string | undefined =>
-    existsSync(join(root, path))
-      ? readFileSync(join(root, path), "utf8")
-      : undefined;
-  const coreErrors = validateCoreFiles(readFixture);
-  if (coreErrors.length > 0) {
-    return coreErrors;
-  }
-  const changes = Object.entries(contentByPath).map(([path, content]) => ({
-    path,
-    content,
-    additions: content,
-  }));
-  return validateChanges(
-    changes,
-    (path) => readFixture(path) !== undefined,
-    requireBehaviorContracts,
-  );
 }
 
 export function validateCharterRepository(
   root: string,
-  indexFile = process.env.GIT_INDEX_FILE,
+  revision?: string,
 ): string[] {
-  const readIndex = (path: string): string | undefined =>
-    optionalStagedContent(root, path, indexFile);
-  const coreErrors = validateCoreFiles(readIndex);
-  if (coreErrors.length > 0) {
-    return coreErrors;
-  }
-  let paths: string[];
-  try {
-    paths = stagedPaths(root, indexFile);
-  } catch (error) {
-    return [
-      `git: unable to discover staged agent-behavior surfaces: ${error instanceof Error ? error.message : String(error)}`,
-    ];
-  }
-  const changes: Change[] = [];
-  for (const path of paths) {
-    try {
-      const content = optionalStagedContent(root, path, indexFile);
-      if (content === undefined) {
-        changes.push({ path, content: "", additions: "", deleted: true });
-        continue;
-      }
-      const diff = stagedDiff(root, path, indexFile);
-      changes.push({
-        path,
-        content,
-        additions: addedText(diff),
-      });
-    } catch (error) {
-      return [
-        `${path}: unable to inspect staged behavior: ${error instanceof Error ? error.message : String(error)}`,
-      ];
-    }
-  }
-  for (const { path } of changes.filter(
-    ({ path, deleted }) => !deleted && behaviorTestPattern.test(path),
-  )) {
-    try {
-      const indexContent = stagedContent(root, path, indexFile);
-      if (
-        !existsSync(join(root, path)) ||
-        readFileSync(join(root, path), "utf8") !== indexContent
-      ) {
-        return [
-          `${path}: worktree scenario differs from the staged executable scenario`,
-        ];
-      }
-      const change = changes.find((candidate) => candidate.path === path);
-      if (change) {
-        change.content = indexContent;
-      }
-    } catch (error) {
-      return [
-        `${path}: unable to inspect staged pressure scenario: ${error instanceof Error ? error.message : String(error)}`,
-      ];
-    }
-  }
-  return validateChanges(
-    changes,
-    (path) => readIndex(path) !== undefined,
-    true,
-  );
-}
-
-export function validateCharterRange(
-  root: string,
-  targetBase: string,
-  sourceHead: string,
-): string[] {
-  const readHead = (path: string): string | undefined =>
-    revisionContent(root, sourceHead, path);
-  const coreErrors = validateCoreFiles(readHead);
-  if (coreErrors.length > 0) {
-    return coreErrors;
-  }
-  let paths: string[];
-  try {
-    paths = rangePaths(root, targetBase, sourceHead);
-  } catch (error) {
-    return [
-      `git: unable to discover range agent-behavior surfaces: ${error instanceof Error ? error.message : String(error)}`,
-    ];
-  }
-  const changes: Change[] = paths.flatMap((path) => {
-    const content = readHead(path);
-    if (content === undefined) {
-      return [{ path, content: "", additions: "", deleted: true as const }];
-    }
-    const diff = rangeDiff(root, targetBase, sourceHead, path);
-    return [{ path, content, additions: addedText(diff) }];
-  });
-  return validateChanges(changes, (path) => readHead(path) !== undefined, true);
-}
-
-function runScenarios(root: string): void {
-  const paths = stagedPaths(root).filter(
-    (path) =>
-      behaviorTestPattern.test(path) &&
-      optionalStagedContent(root, path) !== undefined,
-  );
-  if (paths.length > 0) {
-    execFileSync(process.execPath, ["--import", "tsx", "--test", ...paths], {
-      cwd: root,
+  const git = (args: string[]) =>
+    execFileSync("git", ["-C", root, ...args], {
       encoding: "utf8",
-      stdio: "inherit",
+      maxBuffer: 32 * 1024 * 1024,
     });
-  }
-}
-
-function main(): void {
-  const root = resolve(process.cwd());
-  const errors = validateCharterRepository(root);
-  if (errors.length > 0) {
-    for (const error of errors) {
-      process.stderr.write(`${error}\n`);
-    }
-    process.exitCode = 1;
-    return;
-  }
-  runScenarios(root);
-  process.stdout.write(
-    "Charter validation passed for the exact staged behavior.\n",
+  const paths = git(
+    revision
+      ? ["ls-tree", "-rz", "--name-only", revision, "--"]
+      : ["ls-files", "-z", "--cached"],
+  )
+    .split("\0")
+    .filter(Boolean);
+  return validateStructure([...new Set(paths)], (path) =>
+    git(["show", `${revision ?? ""}:${path}`]),
   );
 }
 
-const invokedPath = process.argv[1]
-  ? pathToFileURL(resolve(process.argv[1])).href
-  : "";
-if (import.meta.url === invokedPath) {
-  main();
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+) {
+  const errors = validateCharterRepository(process.cwd());
+  if (errors.length) {
+    console.error(errors.join("\n"));
+    process.exitCode = 1;
+  } else
+    console.log(
+      "Instruction structure validated: links, skill metadata and character limits.",
+    );
 }

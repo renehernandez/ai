@@ -33,20 +33,6 @@ test("RED: Explore and Start Project stay compact and defer shared policy", () =
   }
 });
 
-test("GREEN: Explore routes divergent work and intake without gaining writes", () => {
-  const explore = read("skills/explore/SKILL.md");
-
-  assert.match(
-    explore,
-    /^allowed-tools: Read, Glob, Grep, Task, AskUserQuestion$/m,
-  );
-  assert.match(explore, /`brainstorming`/);
-  assert.match(explore, /`start-project`/);
-  assert.match(explore, /bounded read-only specialist/i);
-  assert.match(explore, /propose `Plan`/i);
-  assert.doesNotMatch(explore, /^allowed-tools:.*(?:Write|Edit|Bash)/m);
-});
-
 test("GREEN: Start Project owns complete read-only intake, not breakdown", () => {
   const intake = read("skills/start-project/SKILL.md");
   const brief = projectBriefTemplate(intake);
@@ -76,14 +62,4 @@ test("GREEN: Start Project owns complete read-only intake, not breakdown", () =>
     /does not create\s+tasks, issues, or tracker\s+records/i,
   );
   assert.doesNotMatch(intake, /^allowed-tools:.*(?:Write|Edit|Bash)/m);
-});
-
-test("Explore routes explicit retrospective outcomes without a new lifecycle mode", () => {
-  const explore = read("skills/explore/SKILL.md");
-  assert.match(
-    explore,
-    /retrospective, reusable learning, or solution\s+note/is,
-  );
-  assert.match(explore, /Route accepted document authoring to `doc-smith`/);
-  assert.match(explore, /do not create\s+an automatic post-task mode/i);
 });

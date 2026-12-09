@@ -186,5 +186,5 @@ predecessor remains open.
 - Compare each published branch with the remote head captured immediately
   before the wave. A non-fast-forward rejection requires inspection and an
   additive reconciliation or a human-owned rewrite.
-- Keep MRs draft through technical readiness. Ready, merge, deployment, and
+- Use Draft only on request. Merge, deployment, and
   cleanup stay with explicit terminal authority.

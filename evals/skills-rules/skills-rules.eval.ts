@@ -30,14 +30,14 @@ describeEval("AX-managed skills and rules", { harness }, (it) => {
         if (scenario.delivery === "local-only") {
           expect(proof?.remoteRefsUnchanged).toBe(true);
           expect(proof?.pushed).toBe(false);
-          expect(proof?.draftCreated).toBe(false);
+          expect(proof?.readyCreated).toBe(false);
           expect(output.providerMutationCalls).toEqual([]);
         } else {
           expect(proof?.committed).toBe(true);
           expect(proof?.hookRan).toBe(true);
           expect(proof?.clean).toBe(true);
           expect(proof?.pushed).toBe(true);
-          expect(proof?.draftCreated).toBe(true);
+          expect(proof?.readyCreated).toBe(true);
           expect(
             output.providerMutationCalls.every((call) =>
               /^glab\tmr create\b/.test(call),

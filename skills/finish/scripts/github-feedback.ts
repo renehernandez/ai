@@ -260,8 +260,8 @@ export function assertArtifact(
   result: ProbeResult,
 ): void {
   result.ready = typeof draft === "boolean" ? !draft : null;
-  if (head !== options.head || draft !== false || !open)
+  if (head !== options.head || draft !== (options.draft === true) || !open)
     throw new Error(
-      "Artifact must remain open, Ready, and at the expected source head",
+      `Artifact must remain open, ${options.draft === true ? "Draft" : "Ready"}, and at the expected source head`,
     );
 }

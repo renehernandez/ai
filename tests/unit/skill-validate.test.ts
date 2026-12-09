@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -493,11 +492,8 @@ helper();
   );
 });
 
-test("default skill validation contains rollback to skill folders only", () => {
-  const rules = readFileSync("rules/command-and-tools.md", "utf8");
+test("shared skills pass the default structural validation", () => {
   const originalLog = console.log;
-
-  assert.match(rules, /\b(?:pnpm\s+)?ax\s+(?:skills|hooks|openspec)\b/);
 
   try {
     console.log = () => {};

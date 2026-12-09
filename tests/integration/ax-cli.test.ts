@@ -442,8 +442,6 @@ test("top-level sync applies the selected profile's configs and Pi route table",
       );
       assert.equal(existsSync(join(installedPi, "routes")), false);
       assert.deepEqual(readdirSync(templates).sort(), [
-        "ax-consult-primary.md",
-        "ax-consult-secondary.md",
         "ax-plan-claude-fable-5-2.md",
         "ax-plan.md",
         "reviewer.md",
@@ -454,10 +452,10 @@ test("top-level sync applies the selected profile's configs and Pi route table",
           /launch\.ts planner --provider /,
         );
       assert.match(
-        readFileSync(join(templates, "ax-consult-secondary.md"), "utf-8"),
+        readFileSync(join(templates, "ax-plan-claude-fable-5-2.md"), "utf-8"),
         profile === "personal"
-          ? / claude-bridge claude-fable-/
-          : / work-gateway claude-fable-/,
+          ? /--provider claude-bridge --model claude-fable-/
+          : /--provider work-gateway --model claude-fable-/,
       );
       assert.equal(
         JSON.parse(readFileSync(join(home, ".pi/agent/models.json"), "utf-8"))

@@ -53,7 +53,8 @@ pinned in all three places; a unit test keeps them in agreement.
 
 Tracked `ax.config.json` is authoritative for available profile definitions,
 source refs, exact targets, instructions, hooks, managed tool-config leaves,
-and `runtime.retiredSkills`. Each machine stores one selected profile in
+and `runtime.retiredSkills`. `runtime.retiredInstructionLinks` removes only
+named dangling instruction symlinks. Each machine stores one selected profile in
 `<runtime-root>/selected-profile.json`; that profile controls both installed
 assets and workflow policy.
 
@@ -199,7 +200,7 @@ compare contents, so use `vp run ax configs status` and
 
 `runtime.configs.herdrTemplates` owns the `ax-*.md` files in
 `~/.config/herdr-core/templates`: one planner template per planner
-route (`ax-plan` on the default route) and one per consult role.
+route (`ax-plan` on the default route).
 AX generates each from the selected profile's route table, so a person can start
 `hc run ax-plan "task"` on exactly a tracked route. Each template has
 an empty body, because herdr-core sends a nonempty body as a first prompt.
@@ -307,7 +308,7 @@ a new one fails to load, and writes the error next to it.
 Role routes live in one table per profile, `hooks/pi/routes/<profile>.json`.
 Every table lists the same roles and labels; only each role's provider and
 model may differ. Hook sync installs the selected profile's table as
-`~/.agents/hooks/pi/routes.json`, which the launcher and workflow runner read
+`~/.agents/hooks/pi/routes.json`, which the managed launcher reads
 and the templates derive from. Change a route in its profile's table, in source.
 The `work` table starts as a copy of `personal`. Credentials, sessions
 and Pi's `auth.json` are never AX targets. Top-level sync applies configs,
@@ -361,32 +362,23 @@ Bedrock provider. Both use `openai-codex` for OpenAI models.
 Reviewers are read-only and receive no MCP. Route
 changes apply to new sessions; existing sessions keep their launch
 configuration.
-If a saved workflow still points to a previous route, initialize a new workflow
-before launching more workers. The old launch argument `plan` is refused.
-If an `ax-plan` template still passes it, sync from the merged default branch
-to regenerate the template; the template name stays the same.
-After the post-merge `ax sync`, relaunch any planner session started as `plan`:
-the updated policy rejects its old contract on `/reload` or on restart with
-that contract.
+A new Herdr space starts `planner`; `hc run ax-plan "task"` uses the same
+route. Use `/model` to switch among the planner's listed routes. The planner
+first reports findings and options; after the user chooses and says go, it
+opens Standard delivery with a plan, or Fast delivery with an inline brief.
+You can also type `/orchestrate .agents/plans/<slug>.md [notes]` for Standard.
 
-A new Herdr space starts `planner` on its default route, as does
-`hc run ax-plan "task"`. Use `/model` to switch to the other listed route.
-The planner is a session role, not a lifecycle mode. It loads the skills that
-match the request. In Explore it reports findings in chat without writing and
-can use [`web_search`](#web-search) for current evidence. It writes a plan in `.agents/plans/`
-only in Plan, after settling material decisions in conversation. It can ship a
-small change when asked and allowed by repository policy. Type `/orchestrate`
-followed by the plan path and any standing orders to launch the
-[light workflow](../skills/herdr-orchestration/references/workflow.md) in a
-new tab in the same space. The orchestrator runs one review per phase, then
-publishes Ready and follows required hosted feedback. Workers are hidden sub-agents under the orchestrator's Herdr tab. To
-see one, use the `agents` mod, `terminal.peek`, or Cmd-click its address. To
-give it a pane, use `terminal.keep`. To hide a kept one, including workers
-launched before this change, use `terminal.park`. A workflow watcher wakes the
-orchestrator through its managed Pi
-extension while work is in flight, without typing into its terminal, so you do
-not need to ask for status and an unsent draft is never submitted. You do not
-choose a model each time a reviewer or implementation worker starts.
+Standard opens an orchestrator in the same space. It starts the plan review
+and implementer together, publishes Ready after the plan has settled, and
+follows the exact-head implementation and hosted reviews. Fast opens one worker
+that implements and publishes; it uses a local reviewer only when no hosted
+reviewer is configured. Both flows allow up to two repair pushes. Ask for Draft
+explicitly if needed. Merge, deploy, and cleanup require separate authorization.
+
+The [managed commands](../hooks/README.md#managed-pi-roles) use Herdr terminals,
+Pi replies, the live worktree, and hosted evidence. If a session stops, inspect
+the existing terminal and Git before replacing a writer; nothing replays. Finish
+or explicitly abandon in-flight runs before syncing the new runtime.
 
 ### Use Herdr Mobile
 
@@ -401,14 +393,9 @@ Mobile:
 If a work-machine policy forbids Remote Login, desktop and orchestration still
 work; only mobile access is lost on that machine.
 
-Two consult roles, named so a model swap only edits the route table, give
-advice: `consult-primary` and `consult-secondary`. Ask the orchestrator to
-"ask the primary consult", "get both consults' advice", or name a
-model such as "ask Fable"; it runs the runner's `consult` action and passes the
-advice to the user. Consults never block review or handoff. Start an advisory
-session directly with `hc run ax-consult-primary "question"` or
-`hc run ax-consult-secondary "question"`. These sessions can read files and
-use MCP for research; they have no shell or write tools and launch no workers.
+Ask the planner, orchestrator, or worker to “ask Astra” or name another
+configured reviewer route for a second opinion. It returns the answer without
+giving the reviewer writes or permission to publish.
 
 Managed launches require Node 26, Pi on PATH, and the synchronized mandatory
 adapter. Nonreview roles explicitly load the pinned MCP adapter, and Claude-model
@@ -427,7 +414,7 @@ limit to 64,000 tokens. AX manages the GPT route models' context window
 separately; see
 [Synchronize managed tool configs](#synchronize-managed-tool-configs). Pi uses its normal context compaction when the context fills.
 AX manages no credentials.
-Reviewers only receive read/search tools.
+Reviewers get read/search tools and a narrow read-only Git shell.
 
 Managed launches follow the project trust you save with Pi's `/trust`, kept in
 `~/.pi/agent/trust.json`, where the closest saved folder decides. In a trusted
@@ -496,8 +483,7 @@ session and cannot be resumed.
 A side session can only `read`, `grep`, `find`, and `ls` inside the worktree,
 after following symlinks, and use `web_search`. It has no shell, edits, MCP, or
 browser tools, refuses your own `!` commands, and refuses `/side` itself. Its
-terminal is labelled `ax.role=side` without `ax.workflow`, so the workflow
-runner never treats it as a worker. The question reaches the side session as a
+terminal is labelled `ax.role=side` and never owns code writes. The question reaches the side session as a
 launcher argument that the adapter sends as the first prompt after its
 handshake; it is never typed into the tab, where a shell could read it.
 
@@ -526,10 +512,9 @@ To roll back, run no `ax sync` between steps 1 and 3:
    uses it.
 4. Close open side tabs.
 
-A successful config validation does not prove model availability or subscription
-eligibility: the workflow rejects authentication, quota, provider, model-identity,
-empty/truncated review-output, and missing-reviewer-evidence failures without a
-billing or model fallback.
+Successful config validation does not establish model availability or subscription
+eligibility. A failed or incomplete session is not review evidence; managed
+launches do not select a different model or billing route on failure.
 
 ### Web search
 

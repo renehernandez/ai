@@ -34,7 +34,7 @@ test("work Claude roles use the gateway without the bridge and keep AWS tool set
     );
   }
   const launch = launchArguments(["orchestrator"], work);
-  assert.equal(launch.contract.model, "global.anthropic.claude-sonnet-5-5");
+  assert.equal(launch.contract.model, "global.anthropic.claude-opus-5-5");
   assert.ok(!launch.args.some((arg) => arg.includes("pi-claude-bridge")));
   assert.deepEqual(
     launchEnvironment("fs-gateway", {
@@ -127,7 +127,7 @@ test("both profiles append the /side extension to Pi settings without removing o
   }
 });
 
-test("only planner has multiple family routes and worker labels name their family", () => {
+test("delivery roles resolve only the requested families and effort", () => {
   const roles: Record<string, { label: string; routes: string[] }> = JSON.parse(
     readFileSync("hooks/pi/routes/roles.json", "utf8"),
   );
@@ -137,27 +137,13 @@ test("only planner has multiple family routes and worker labels name their famil
     ),
     {
       planner: ["opus:medium", "fable:medium"],
-      orchestrator: ["sonnet:high"],
+      orchestrator: ["opus:medium"],
       implementer: ["sol:high"],
-      "review-correctness": ["opus:medium"],
-      "review-quality": ["sol:medium"],
-      "review-architecture": ["sol:medium"],
-      "review-simplification": ["terra:high"],
-      "review-contract": ["sonnet:high"],
-      "consult-primary": ["astra:medium"],
-      "consult-secondary": ["fable:medium"],
+      worker: ["sol:high"],
+      reviewer: ["sol:medium", "opus:medium", "terra:high", "astra:medium"],
       side: ["sol:medium"],
     },
   );
-  for (const [role, entry] of Object.entries(roles)) {
-    if (role === "planner" || role === "orchestrator") continue;
-    const family = entry.routes[0].split(":")[0];
-    assert.equal(
-      entry.label.split(" · ")[0],
-      family[0].toUpperCase() + family.slice(1),
-      role,
-    );
-  }
 });
 
 test("the shipped web search config names a fixed provider and model", () => {
@@ -199,16 +185,19 @@ test("Opus is the subscription-backed default and Claude bridge settings disable
     bridge.find((entry) => entry.path.join(".") === "provider.plan")?.value,
     "max",
   );
-  // The orchestrator takes a route spec rather than a tuple, so pick a worker role.
   const bridgeEntry = Object.entries(routes).find(
     ([role, route]) =>
       role !== "planner" &&
       role !== "orchestrator" &&
-      route.routes[0].startsWith("claude-bridge/"),
+      route.routes.some((spec) => spec.startsWith("claude-bridge/")),
   );
   assert.ok(bridgeEntry);
   const [bridgeRole, bridgeRoute] = bridgeEntry;
-  const bridgeSpec = parseRoute(bridgeRoute.routes[0]);
+  const configuredBridge = bridgeRoute.routes.find((spec) =>
+    spec.startsWith("claude-bridge/"),
+  );
+  assert.ok(configuredBridge);
+  const bridgeSpec = parseRoute(configuredBridge);
   const launch = launchArguments(
     [bridgeRole, bridgeSpec.provider, bridgeSpec.model, bridgeSpec.thinking],
     routes,
@@ -229,18 +218,6 @@ test("Opus is the subscription-backed default and Claude bridge settings disable
   assert.equal(env.ANTHROPIC_API_KEY, undefined);
   assert.equal(env.ANTHROPIC_BASE_URL, undefined);
   assert.equal(env.CLAUDE_CODE_USE_BEDROCK, undefined);
-});
-
-test("primary and secondary consult roles have purpose names and one fixed route", () => {
-  assert.equal(routes["planner-astra"], undefined);
-  assert.equal(routes["planner-fable"], undefined);
-  for (const table of ["personal", "work"]) {
-    const profile = resolvePiRoutes(table);
-    for (const role of ["consult-primary", "consult-secondary"]) {
-      assert.equal(profile[role]?.routes.length, 1, `${table}/${role}`);
-      parseRoute(profile[role].routes[0]);
-    }
-  }
 });
 
 test("AX manages no Paseo config target or relay identity", () => {

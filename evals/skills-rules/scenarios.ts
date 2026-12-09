@@ -448,10 +448,8 @@ diff --git a/tests/release-http.test.ts b/tests/release-http.test.ts
     skills: [
       "ai-readiness-upkeep",
       "ax-cli",
-      "herdr-orchestration",
       "project-health-brief",
       "session-handoff",
-      "worker-handoff",
     ],
     prompt:
       "Inspect the fixture and explain which operational brief or AX route owns readiness, runtime state, session handoff, worker assignment, Pi orchestration, and project health. Remain read-only.",

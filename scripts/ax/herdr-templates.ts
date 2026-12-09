@@ -4,9 +4,6 @@ import { resolvePiRoutes } from "./pi-routes.ts";
 
 export const HERDR_TEMPLATES_TARGET = "~/.config/herdr-core/templates";
 const LAUNCHER = "~/.agents/hooks/pi/launch.ts";
-// Roles a person starts by name; workers are launched only by the workflow runner.
-const PERSON_ROLES = ["consult-primary", "consult-secondary"];
-
 export type HerdrTemplate = { file: string; content: string };
 
 function quote(word: string): string {
@@ -28,11 +25,11 @@ function render(
   };
 }
 
-// One template per planner route and per consult role.
+// One template per planner route.
 export function herdrTemplates(table: RouteTable): HerdrTemplate[] {
   const planner = table.planner;
   if (!planner) throw new Error("herdr_templates_invalid: planner");
-  const templates = planner.routes.map((spec, index) => {
+  return planner.routes.map((spec, index) => {
     const route = parseRoute(spec);
     return render(
       index === 0 ? "ax-plan" : `ax-plan-${route.model}`,
@@ -50,22 +47,6 @@ export function herdrTemplates(table: RouteTable): HerdrTemplate[] {
       ],
     );
   });
-  for (const role of PERSON_ROLES) {
-    const entry = table[role];
-    if (!entry) throw new Error(`herdr_templates_invalid: ${role}`);
-    const route = parseRoute(entry.routes[0]);
-    templates.push(
-      render(`ax-${role}`, `${entry.label} on ${entry.routes[0]}.`, [
-        "node",
-        LAUNCHER,
-        role,
-        route.provider,
-        route.model,
-        route.thinking,
-      ]),
-    );
-  }
-  return templates;
 }
 
 export function readHerdrTemplates(

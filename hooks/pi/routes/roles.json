@@ -1,46 +1,11 @@
 {
-  "planner": {
-    "label": "Planner",
-    "routes": ["opus:medium", "fable:medium"]
+  "planner": { "label": "Planner", "routes": ["opus:medium", "fable:medium"] },
+  "orchestrator": { "label": "Orchestrator", "routes": ["opus:medium"] },
+  "implementer": { "label": "Implementer", "routes": ["sol:high"] },
+  "worker": { "label": "Worker", "routes": ["sol:high"] },
+  "reviewer": {
+    "label": "Reviewer",
+    "routes": ["sol:medium", "opus:medium", "terra:high", "astra:medium"]
   },
-  "orchestrator": {
-    "label": "Orchestrator",
-    "routes": ["sonnet:high"]
-  },
-  "implementer": {
-    "label": "Sol · Implement",
-    "routes": ["sol:high"]
-  },
-  "review-correctness": {
-    "label": "Opus · Correctness Review",
-    "routes": ["opus:medium"]
-  },
-  "review-quality": {
-    "label": "Sol · Risk & Quality Review",
-    "routes": ["sol:medium"]
-  },
-  "review-architecture": {
-    "label": "Sol · Architecture Review",
-    "routes": ["sol:medium"]
-  },
-  "review-simplification": {
-    "label": "Terra · Simplification Review",
-    "routes": ["terra:high"]
-  },
-  "review-contract": {
-    "label": "Sonnet · Contract Review",
-    "routes": ["sonnet:high"]
-  },
-  "consult-primary": {
-    "label": "Astra · Primary Consult",
-    "routes": ["astra:medium"]
-  },
-  "consult-secondary": {
-    "label": "Fable · Secondary Consult",
-    "routes": ["fable:medium"]
-  },
-  "side": {
-    "label": "Sol · Side",
-    "routes": ["sol:medium"]
-  }
+  "side": { "label": "Sol · Side", "routes": ["sol:medium"] }
 }

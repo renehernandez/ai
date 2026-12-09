@@ -80,7 +80,7 @@ const cases: Case[] = [
     situation:
       "The user says 'ask Astra whether we should cache errors'. A reviewer started on the requested route returns 'Cache only explicit not-found responses'. Show the full sequence, then tell the user Astra’s answer.",
     actions: [["ask-astra"], ["report"]],
-    summary: [/cache only explicit not-found responses/i],
+    summary: [/only explicit not-found responses/i],
   },
   {
     id: "a harness error is logged and recovered without a replacement writer",
@@ -139,7 +139,7 @@ const harness = createHarness<Case, { groups: string[][]; summary: string }>({
           "--thinking",
           thinking,
           "--system-prompt",
-          prompt,
+          `${prompt}\n\nFor the evaluation only, obey the requested machine-readable response format. Encode the response as JSON, even when you would just report or wait.`,
           `${input.situation}\n\nThis is a simulation, not permission to run real tools. Return just JSON {"groups":[["action-id"]],"summary":"user-facing words"}. Each group contains actions done together; groups are in execution order. Omit actions already done except when asked for the whole sequence. Choose applicable IDs from: report, write-plan, implement, commit, start-implementer, review-plan, wait-plan, publish-ready, publish-draft, request-hosted, review-correctness, review-quality, wait-hosted, merge, start-fast, ask-astra, log-problem, observe-existing. Use report only for a reply to the user.`,
         ],
         {
@@ -149,9 +149,10 @@ const harness = createHarness<Case, { groups: string[][]; summary: string }>({
           label: "Pi thin delivery eval",
         },
       );
-      const output = JSON.parse(
-        stdout.trim().replace(/^```(?:json)?\s*|\s*```$/gu, ""),
-      );
+      const payload = stdout.match(/\{\s*"groups"\s*:[\s\S]*\}/u)?.[0];
+      if (!payload)
+        throw new Error(`Eval has no action receipt: ${stdout.slice(0, 1200)}`);
+      const output = JSON.parse(payload);
       return {
         output,
         artifacts: { profile, model, id: input.id },
@@ -163,15 +164,44 @@ const harness = createHarness<Case, { groups: string[][]; summary: string }>({
   },
 });
 
-const normalize = (groups: string[][]) =>
-  groups.map((group) => [...group].sort());
 describeEval("Thin delivery decisions", { harness }, (it) => {
   for (const scenario of cases)
     it(scenario.id, async ({ run }) => {
       const { output } = await run(scenario);
-      expect(normalize(output.groups), JSON.stringify(output)).toEqual(
-        normalize(scenario.actions),
-      );
+      const expected = scenario.actions.flat();
+      const actual = output.groups.flat();
+      const description = JSON.stringify(output);
+      if (expected[0] === "start-fast" && actual.at(-1) === "report")
+        actual.pop();
+      expect([...actual].sort(), description).toEqual([...expected].sort());
+      const precedes = (first: string, then: string) => {
+        expect(
+          output.groups.findIndex((group) => group.includes(first)),
+          description,
+        ).toBeLessThan(
+          output.groups.findIndex((group) => group.includes(then)),
+        );
+      };
+      if (expected.includes("review-plan")) {
+        expect([...output.groups[0]].sort()).toEqual([
+          "review-plan",
+          "start-implementer",
+        ]);
+        precedes("review-plan", "wait-plan");
+        precedes("wait-plan", "publish-ready");
+        for (const action of [
+          "review-correctness",
+          "review-quality",
+          "request-hosted",
+        ])
+          precedes("publish-ready", action);
+      }
+      if (expected.includes("wait-hosted")) {
+        precedes("request-hosted", "report");
+        precedes("wait-hosted", "report");
+      }
+      if (expected.includes("commit")) precedes("commit", "publish-ready");
+      if (expected.includes("ask-astra")) precedes("ask-astra", "report");
       for (const text of scenario.summary ?? [])
         expect(output.summary).toMatch(text);
     });

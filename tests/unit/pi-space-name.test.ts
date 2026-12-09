@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import { herdrTerminal } from "../../hooks/pi/herdr-terminal.ts";
 import {
@@ -10,7 +9,6 @@ import {
   refreshEvery,
   sanitizeSpaceName,
 } from "../../hooks/pi/space-name.ts";
-import { tickPromptPrefix } from "../../hooks/pi/wake.ts";
 
 type Model = { provider: string; id: string };
 type ExecResult = { code: number; stdout: string; stderr: string };
@@ -114,14 +112,14 @@ function harness(
   };
 }
 
-test("ticks and slash text are not counted; the first counted prompt makes an attempt", async () => {
-  assert.equal(isCountedPrompt(`${tickPromptPrefix}x workflow.ts`), false);
-  assert.equal(isCountedPrompt(`  ${tickPromptPrefix}x`), false);
+test("blank input and slash text are not counted; the first counted prompt makes an attempt", async () => {
+  assert.equal(isCountedPrompt("  "), false);
+  assert.equal(isCountedPrompt("/model BREADCRUMB"), false);
   assert.equal(isCountedPrompt("/skill:review"), false);
   assert.equal(isCountedPrompt(" /side what?"), false);
   assert.equal(isCountedPrompt("Fix the sidebar"), true);
   const h = harness({ replies: [answer("Sidebar Esc fix")] });
-  h.namer.input(`${tickPromptPrefix}x`);
+  h.namer.input("/model BREADCRUMB");
   h.namer.input("/skill:review");
   assert.equal(h.settle(), undefined);
   assert.equal(h.completions.length, 0);
@@ -282,13 +280,13 @@ test("a deferred attempt runs from its settle snapshot, so later queued prompts 
   assert.equal(h.completions.length, 3, "appliedAt is 6, not 7");
 });
 
-test("the naming input holds only counted prompt text, never a tick or a reply", async () => {
+test("the naming input holds only counted prompt text, never a slash command or a reply", async () => {
   const h = harness({ replies: [answer("Sidebar Esc fix")] });
   h.namer.input("Fix the sidebar so Esc closes it");
-  h.namer.input(`${tickPromptPrefix}TICK-STATUS-MARKER workflow.ts tick`);
+  h.namer.input("/model BREADCRUMB");
   await h.settle();
   assert.match(h.body(0), /Fix the sidebar so Esc closes it/u);
-  assert.doesNotMatch(h.body(0), /TICK-STATUS-MARKER/u);
+  assert.doesNotMatch(h.body(0), /BREADCRUMB/u);
   assert.deepEqual(Object.keys(h.namer).sort(), [
     "input",
     "settled",
@@ -548,18 +546,6 @@ test("a parent, an unknown parent, a missing space label, a failed lookup, or un
   }
 });
 
-test("the core imports only the tick prefix and the Herdr lookup, which imports nothing", () => {
-  const imports = (path: string) =>
-    [...readFileSync(path, "utf8").matchAll(/from\s+"([^"]+)"/gu)]
-      .map((match) => match[1])
-      .sort();
-  assert.deepEqual(imports("hooks/pi/space-name.ts"), [
-    "./herdr-terminal.ts",
-    "./wake.ts",
-  ]);
-  assert.deepEqual(imports("hooks/pi/herdr-terminal.ts"), []);
-});
-
 test("herdrTerminal returns the space and parent and forwards the exec options it is given", async () => {
   const seen: unknown[][] = [];
   const exec = async (...args: unknown[]) => {
@@ -660,7 +646,7 @@ test("prompts are clipped to their bound at ingress, and only the last 3 counted
   const long = harness();
   // Classification reads the original text: a long slash or tick prompt past the bound is still not counted.
   long.namer.input(`/${"s".repeat(1_200)}`);
-  long.namer.input(`${tickPromptPrefix}${"t".repeat(1_200)}`);
+  long.namer.input("/model BREADCRUMB");
   await long.turn(`${"x".repeat(1_000)}TAIL`);
   assert.equal(long.completions.length, 1);
   assert.equal(

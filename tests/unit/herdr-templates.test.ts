@@ -28,12 +28,7 @@ test("herdr-core templates are generated from a profile's route table and launch
   const templates = herdrTemplates(table);
   assert.deepEqual(
     templates.map((template) => template.file),
-    [
-      "ax-plan.md",
-      "ax-plan-claude-fable-5-2.md",
-      "ax-consult-primary.md",
-      "ax-consult-secondary.md",
-    ],
+    ["ax-plan.md", "ax-plan-claude-fable-5-2.md"],
   );
   const selected = templates.map((template) => {
     const header = frontmatter(template.content);
@@ -49,9 +44,8 @@ test("herdr-core templates are generated from a profile's route table and launch
     assert.ok(!args.includes("--mode"));
     return `${contract.role} ${contract.provider}/${contract.model}:${contract.thinking}`;
   });
-  assert.deepEqual(selected, [
-    ...table.planner.routes.map((spec) => `planner ${spec}`),
-    `consult-primary ${table["consult-primary"].routes[0]}`,
-    `consult-secondary ${table["consult-secondary"].routes[0]}`,
-  ]);
+  assert.deepEqual(
+    selected,
+    table.planner.routes.map((spec) => `planner ${spec}`),
+  );
 });

@@ -23,22 +23,6 @@ import {
   snapshotCommand,
 } from "../../skills/finish/scripts/hosted-probe.ts";
 
-test("native Node workflow CLI prints usage without a TypeScript loader", () => {
-  const script = fileURLToPath(
-    new URL(
-      "../../skills/herdr-orchestration/scripts/workflow.ts",
-      import.meta.url,
-    ),
-  );
-  const { error, status, stderr } = spawnSync(process.execPath, [script], {
-    encoding: "utf8",
-    env: { ...process.env, NODE_OPTIONS: "" },
-  });
-  assert.ifError(error);
-  assert.equal(status, 1, stderr);
-  assert.equal(stderr, "Usage: workflow.ts STATE ACTION [INPUT.json]\n");
-});
-
 test("the hosted probe prints structured JSON through a symlink", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "probe-link-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

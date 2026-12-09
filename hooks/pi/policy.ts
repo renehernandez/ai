@@ -11,14 +11,8 @@ export const roles = [
   "planner",
   "orchestrator",
   "implementer",
-  "review-correctness",
-  "review-quality",
-  "review-architecture",
-  "review-simplification",
-  "review-contract",
-  "consult-primary",
-  "consult-secondary",
-  // A person's `/side` command starts this role in a Herdr tab; the workflow runner never launches it.
+  "worker",
+  "reviewer",
   "side",
 ];
 export type Contract = {
@@ -31,8 +25,6 @@ export type Contract = {
 };
 export const readTools = ["read", "grep", "find", "ls"];
 export const writeTools = [...readTools, "bash", "edit", "write", "mcp"];
-// Consult roles get no shell, edit, or write tools; their user-configured MCP stays available.
-export const consultTools = [...readTools, "mcp"];
 // Side sessions read only inside their worktree and search the web through pi-web-search; no shell, edits, or MCP.
 export const sideTools = [...readTools, "web_search"];
 
@@ -57,19 +49,17 @@ export function parseContract(value: unknown): Contract {
 }
 
 export function allowedTools(role: string): string[] {
-  if (role.startsWith("review-")) return readTools;
+  if (role === "reviewer") return [...readTools, "bash"];
   if (role === "side") return sideTools;
   if (role === "planner") return [...writeTools, "web_search", "orchestrate"];
-  return role.startsWith("consult-") ? consultTools : writeTools;
+  if (role === "orchestrator") return [...readTools, "bash", "mcp"];
+  return writeTools;
 }
 
 // Only roles whose tool list holds `mcp` load the pinned MCP adapter or accept an MCP config.
 export function usesMcp(role: string): boolean {
   return allowedTools(role).includes("mcp");
 }
-
-export const isOrchestratorRole = (role: string): boolean =>
-  role === "orchestrator";
 
 // Pi's tools normalize Unicode spaces, strip one leading `@`, then expand `~` or a `file://` URL
 // (Pi `resolveToCwd`); the policy resolves the same way so it judges the path the tool opens.
@@ -157,6 +147,24 @@ export function shellDenial(command: unknown, cwd: string): string | undefined {
   if (deletion) return `Deletion policy: ${deletion.detail}`;
 }
 
+// Reviewers have a narrow Git shell. No redirects, arbitrary programs, pathspecs or Git options
+// that can write, invoke commands, load config or hand off to an external diff driver.
+function reviewerGit(command: string): boolean {
+  const [git, action, ...args] = command.trim().split(/[ \t]+/u);
+  if (git !== "git") return false;
+  if (action === "rev-parse") return args.length === 1 && args[0] === "HEAD";
+  return (
+    action === "diff" &&
+    args.includes("--no-ext-diff") &&
+    args.includes("--no-textconv") &&
+    args.every((arg) =>
+      /^(?:--no-ext-diff|--no-textconv|--stat|--name-only|--name-status|[a-f0-9]{40}(?:\.{2,3}[a-f0-9]{40})?|[a-f0-9]{64}(?:\.{2,3}[a-f0-9]{64})?)$/u.test(
+        arg,
+      ),
+    )
+  );
+}
+
 export function toolDenial(
   role: string,
   name: string,
@@ -170,7 +178,13 @@ export function toolDenial(
     return `Tool ${name} is unavailable for fixed role ${role}`;
   if (name === "bash") {
     const denial = shellDenial(input.command, cwd);
-    if (denial || origin !== "agent") return denial;
+    if (denial) return denial;
+    if (
+      role === "reviewer" &&
+      (typeof input.command !== "string" || !reviewerGit(input.command))
+    )
+      return "Reviewer shell is read-only: use git rev-parse HEAD or git diff --no-ext-diff --no-textconv with full object IDs";
+    if (origin !== "agent") return undefined;
     const form = findNewSpaceCreation(input.command as string);
     return form
       ? `New-space policy: \`${form}\` creates a worktree and opens a Herdr space; agents may run only \`new-space.ts --list\` or \`--help\`. Ask the user to type \`/new-space <project>\`.`
@@ -186,7 +200,7 @@ export function toolDenial(
       mcpTool,
     )
   )
-    return "Agent orchestration must use the bounded workflow runner";
+    return "Use the managed session commands for agent launches";
 }
 
 export function runtimeDenial(

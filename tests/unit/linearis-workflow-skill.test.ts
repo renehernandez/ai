@@ -101,21 +101,3 @@ test("Linear semantic skills prefer the integration and fall back to linearis", 
     /only description-free bounded scalar mutations may\s+proceed/i,
   );
 });
-
-test("shared policy selects the Linear integration before the linearis fallback", () => {
-  const config = JSON.parse(read("ax.config.json")) as {
-    blocks: { "personal-skills": { skills: Array<{ names: string[] }> } };
-  };
-  const instructions = normalized("instructions/AGENTS.md");
-  const commands = normalized("rules/command-and-tools.md");
-
-  assert.equal(
-    config.blocks["personal-skills"].skills[0].names.includes("linearis"),
-    true,
-  );
-  for (const policy of [instructions, commands]) {
-    assert.match(policy, /Linear.*integration/i);
-    assert.match(policy, /fall back to `linearis`/i);
-  }
-  assert.match(commands, /Do not require integration.*login/i);
-});

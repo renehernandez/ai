@@ -182,8 +182,8 @@ Do not infer this adapter from ordinary language. Route ordinary work through th
 
 ## AX Lifecycle Overlay
 
-This adapter runs only inside Plan. It may create the selected OpenSpec planning artifacts, but it does not implement, publish, merge, deploy, or clean up.
+This adapter runs only inside Plan. It may create the selected OpenSpec planning artifacts, but it does not implement, publish, merge, deploy, or clean up. The proposal owns scope and outcomes; design owns durable decisions; specs own behavior; each top-level task is one independently reviewable final unit. Treat the units as provisional until a complete disposable POC proves the accepted behavior on its real entrypoint and receives review and user acceptance of the exact head. Record what the POC taught, resolve material changes with the user, and only close the draft POC unmerged when explicitly asked or authorized to proceed to final breakdown.
 
 <!-- ax-openspec-lifecycle: Plan -->
 
-<!-- ax-openspec-content-sha256: sha256:277223da68612f8d24270b945b9111035d9cb46b3ac9e2051af1a86078b6096e -->
+<!-- ax-openspec-content-sha256: sha256:a74291f2258972d235b307632d0a66d289527f14d8c52ecb5a34dc60bcade351 -->

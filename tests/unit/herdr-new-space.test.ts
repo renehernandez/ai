@@ -730,19 +730,16 @@ test("command: only planner registers /new-space", () => {
   const dir = mkdtempSync(join(tmpdir(), "new-space-enforcement-"));
   const saved = {
     contract: process.env.AX_PI_CONTRACT,
-    workflow: process.env.AX_PI_WORKFLOW_FILE,
     terminal: process.env.HC_TERMINAL_ID,
   };
   try {
-    writeFileSync(join(dir, "workflow.md"), "Publish Ready.");
-    process.env.AX_PI_WORKFLOW_FILE = join(dir, "workflow.md");
     delete process.env.HC_TERMINAL_ID;
     for (const role of [
       "orchestrator",
       "planner",
       "implementer",
-      "review-correctness",
-      "consult-primary",
+      "reviewer",
+      "worker",
       "side",
     ]) {
       process.env.AX_PI_CONTRACT = JSON.stringify({
@@ -774,7 +771,6 @@ test("command: only planner registers /new-space", () => {
   } finally {
     for (const [name, value] of [
       ["AX_PI_CONTRACT", saved.contract],
-      ["AX_PI_WORKFLOW_FILE", saved.workflow],
       ["HC_TERMINAL_ID", saved.terminal],
     ] as const)
       if (value === undefined) delete process.env[name];
@@ -1020,9 +1016,12 @@ test("policy: listing, help, and commands that only name the file stay available
     assert.equal(denial("implementer", command), undefined, command);
   for (const role of shellRoles)
     assert.equal(denial(role, `node ${SCRIPT} ai`, "user"), undefined, role);
-  for (const role of ["review-correctness", "consult-primary", "side"])
-    assert.equal(
-      denial(role, `node ${SCRIPT} ai`),
-      `Tool bash is unavailable for fixed role ${role}`,
-    );
+  assert.match(
+    denial("reviewer", `node ${SCRIPT} ai`) ?? "",
+    /Reviewer shell is read-only/,
+  );
+  assert.equal(
+    denial("side", `node ${SCRIPT} ai`),
+    "Tool bash is unavailable for fixed role side",
+  );
 });

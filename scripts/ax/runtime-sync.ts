@@ -56,6 +56,7 @@ export type AxRuntimeConfig = {
   version: 1;
   runtime: {
     retiredSkills?: string[];
+    retiredInstructionLinks?: string[];
     canonicalSkillsDir: string;
     skillSymlinkTargets: string[];
     instructionSymlinkTargets?: Record<string, string>;
@@ -388,6 +389,11 @@ function inspectRuntimeState(
       if (existsOrSymlink(path)) {
         findings.push(`retired_runtime_path_present: ${path}`);
       }
+    }
+  }
+  if (selection && (!input.surface || input.surface === "instructions")) {
+    for (const path of retiredInstructionLinks(input.config, sourceRoot)) {
+      findings.push(`retired_runtime_path_present: ${path}`);
     }
   }
   if (!existsSync(paths.cacheRoot)) {
@@ -754,6 +760,10 @@ function runtimeTransactionOperations(input: {
       removalPaths.add(path);
     }
   }
+  if (!input.surface || input.surface === "instructions") {
+    for (const path of retiredInstructionLinks(input.config, input.sourceRoot))
+      removalPaths.add(path);
+  }
   if (!input.surface) {
     removalPaths.add(join(input.runtimeRoot, "managed-runtime.json"));
   }
@@ -1109,6 +1119,36 @@ function retiredLifecyclePaths(
   );
 }
 
+function retiredInstructionLinks(
+  config: AxRuntimeConfig,
+  sourceRoot: string,
+): string[] {
+  return Object.values(config.runtime.instructionSymlinkTargets ?? {}).flatMap(
+    (root) => {
+      const directory = expandPath(root, sourceRoot);
+      return (config.runtime.retiredInstructionLinks ?? []).flatMap(
+        (relativePath) => {
+          const path = join(directory, relativePath);
+          assertRuntimeTargetContained(
+            directory,
+            path,
+            `retired_instruction_target_escape: ${relativePath}`,
+          );
+          assertInstructionTargetIsIndependent(
+            config,
+            sourceRoot,
+            path,
+            relativePath,
+          );
+          return pathKind(path) === "symlink" && !existsSync(path)
+            ? [path]
+            : [];
+        },
+      );
+    },
+  );
+}
+
 function expandSkillNames(root: string, names: string[]): string[] {
   if (!names.includes("*")) {
     return [...new Set(names)].sort();
@@ -1147,6 +1187,8 @@ function validateConfig(config: AxRuntimeConfig, sourceRoot: string): void {
   ) {
     throw new Error("invalid_config: runtime.retiredSkills has duplicates");
   }
+  for (const path of config.runtime.retiredInstructionLinks ?? [])
+    assertSafeRelativePath(path, "retired_instruction_link_invalid", false);
   validateRuntimeAssetRoots(config, sourceRoot);
   const instructionRoots = Object.values(
     config.runtime.instructionSymlinkTargets ?? {},

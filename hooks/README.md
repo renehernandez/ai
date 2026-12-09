@@ -105,8 +105,21 @@ Then run hook validation against isolated runtime roots before publication.
 
 ## Managed Pi roles
 
-New spaces launch `planner`; `/orchestrate` opens the runner session on the
-chosen plan. The [role table](pi/routes/roles.json) owns route assignments and the
-[light workflow](../skills/herdr-orchestration/references/workflow.md) owns
-session behavior. `planner` and `orchestrator` keep Git force-push and deletion
-protection; the implementer alone has a Herdr command allow-list.
+New spaces launch the planner. Standard opens an orchestrator that coordinates
+a single implementer; Fast opens one worker. The [role table](pi/routes/roles.json)
+sets the routes. All managed shell roles keep force-push and deletion guards.
+Reviewers get read-only Git commands and no writes or MCP. `/side` is unchanged.
+
+Run `node ~/.agents/hooks/pi/delivery.ts --help` for the session commands. Run
+`start` once with a role and brief; `follow-up` with a terminal and no brief
+observes the existing reply without sending anything. A lost start or send is
+not permission to duplicate it. Inspect Herdr and Git first, and stop if the
+previous writer's status is unknown. Use `wait` with the exact head and one
+45-minute deadline; honor a returned rate-limit resume time. Use `problem` to
+append a short non-sensitive line to `ax/problems.log` under the state root.
+
+After explicit cleanup permission, run `cleanup` from outside the worktree with
+the exact worktree, branch, full head, space and all intended tab IDs. It
+refuses dirty worktrees, active or unverified terminals, and unrelated tabs. If
+it stops partway, it names completed and remaining actions and never forces a
+removal or branch deletion.

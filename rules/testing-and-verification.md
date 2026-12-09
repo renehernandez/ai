@@ -58,42 +58,9 @@ verification.
 Do not use vague shortcut labels for verification. Report skipped layers,
 external blockers, and CI-only coverage as verification gaps.
 
-## Planning, POC, and final targets
-
-- Planning artifacts receive one discovery pass against one artifact
-  fingerprint. Cover every planning review type: implementation readiness,
-  edge cases and risk, `code-simplifier`, refactoring, and delivery shape. One
-  inline execution may cover them for a small coherent artifact, but
-  `code-simplifier` keeps its own recorded outcome. Review verifies the reuse
-  and deviation contract against live repository evidence.
-- After an accepted OpenSpec POC, the delivery-shape result also binds to the
-  POC head and reconciled OpenSpec fingerprint, assesses every final unit,
-  accounts for every material footprint entry, and blocks incomplete,
-  unassigned, split-required, merge-required, or unaccepted topology changes.
-  Its mandatory lifecycle discriminator prevents a post-POC handoff from using
-  the atomic or pre-POC fast path, and accepted-footprint fingerprints reject
-  reviewer-self-declared coverage.
-- At first objective proof, a POC uses separate `code-simplifier`,
-  `code-quality-review`, and `scrutinize` reviewers plus targeted verification
-  of the real entrypoint and visible outcome.
-- Completed POC and final implementation targets receive one findings-only
-  discovery pass against the exact hosted target-base diff and HEAD, covering
-  every completed-code review type. One integrated inline pass may cover a
-  small coherent change; use subagents only when delegation is expected to
-  finish faster. Add affected-domain specialists when the diff exposes them.
-- Every OpenSpec POC proves the complete accepted contract, including applicable
-  operational, migration, rollback, compatibility, security, performance, and
-  accessibility concerns. Explicit requirements cannot be waived by a receipt.
-- Exercise central decision boundaries directly or in a fidelity-equivalent
-  environment. A mock that bypasses the decision is not verification.
-- Run pre-merge AX proof only with isolated HOME and runtime roots. Live runtime
-  activation waits for verified merged default branch source and `ax sync`.
-- Repair changes receive one closure check limited to the enumerated findings
-  plus affected review types and verification. New discovery is required only
-  for a material contract or review-risk change. A patch-equivalent rebase may preserve
-  discovery after Review confirms unchanged effective patch, base-sensitive
-  context, required coverage, and affected proof, then emits a fresh exact-target
-  checkpoint.
+Exercise central decision boundaries directly or in a fidelity-equivalent
+environment. A mock that bypasses the decision is not proof. For prompts,
+prefer on-demand behavior evals over assertions about exact wording.
 
 ## Progressive Verification
 

@@ -11,7 +11,6 @@ import {
   providerPackage,
 } from "../../hooks/pi/provider-route.ts";
 import { sanitizeSpaceName } from "../../hooks/pi/space-name.ts";
-import { tickPromptPrefix } from "../../hooks/pi/wake.ts";
 import { run } from "./harness.ts";
 import {
   type EvalModel,
@@ -246,7 +245,7 @@ describeEval(
       expect(userText(output, 0)).toContain(task);
     });
 
-    it("cadence: one call for the first task, none for ticks, slash text, or four more prompts, one at the fifth", async ({
+    it("cadence: one call for the first task, none for slash text or four more prompts, one at the fifth", async ({
       run,
     }) => {
       const task =
@@ -254,7 +253,7 @@ describeEval(
       const steps: Step[] = [
         { input: task },
         {
-          input: `${tickPromptPrefix}TICK-STATUS-MARKER ~/.agents/skills/herdr-orchestration/scripts/workflow.ts state.json tick`,
+          input: "/model INTERNAL-COMMAND-MARKER",
         },
         settle,
         ...turn("/skill:review"),
@@ -269,13 +268,13 @@ describeEval(
       );
       const { output } = await run({ scenario: { steps }, calls: 2 });
       expectBoundedCalls(output);
-      // Settle 1 follows the task and tick, settle 7 the fifth related prompt; no other settle calls.
+      // Settle 1 follows the task and slash command, settle 7 the fifth related prompt; no other settle calls.
       expect(output.completions.map((call) => call.step)).toEqual([
         settles[0],
         settles[6],
       ]);
       expect(userText(output, 0)).toContain(task);
-      expect(userText(output, 0)).not.toContain("TICK-STATUS-MARKER");
+      expect(userText(output, 0)).not.toContain("INTERNAL-COMMAND-MARKER");
       const [first, fifth] = output.completions.map((call) =>
         sanitizeSpaceName(call.text ?? ""),
       );

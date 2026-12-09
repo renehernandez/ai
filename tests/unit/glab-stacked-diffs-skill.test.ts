@@ -8,9 +8,6 @@ const skillRoot = join(root, "skills", "glab-stacked-diffs");
 const read = (path: string): string => readFileSync(join(root, path), "utf8");
 const skill = read("skills/glab-stacked-diffs/SKILL.md");
 const workflows = read("skills/glab-stacked-diffs/references/workflows.md");
-const commands = read(
-  "skills/glab-stacked-diffs/references/command-reference.md",
-);
 const troubleshooting = read(
   "skills/glab-stacked-diffs/references/troubleshooting.md",
 );
@@ -83,16 +80,6 @@ test("published corrections preserve descendants until predecessor promotion", (
   assert.match(skill, /ordinary push/i);
   assert.match(workflows, /preserve the\s+descendants' existing source heads/i);
   assert.match(workflows, /Do not amend any published MR/i);
-});
-
-test("new stacks publish real diffs sequentially and stay draft", () => {
-  assert.match(skill, /Publish coherent real-diff draft MRs sequentially/i);
-  assert.match(skill, /Never create empty\s+placeholders/i);
-  assert.match(skill, /Technical readiness leaves every MR draft/i);
-  assert.match(commands, /git push <selected-GitLab-url>/);
-  assert.match(commands, /Agents do not run `stack sync`/i);
-  assert.doesNotMatch(workflows, /git push --force/);
-  assert.match(workflows, /Invoke `change-request-create`/);
 });
 
 test("unsupported or divergent topology fails closed", () => {

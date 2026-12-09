@@ -52,7 +52,7 @@ managed description is also the commit subject, so keep it semantic.
 ### 4. Publish real diffs sequentially
 
 After each branch contains a coherent implementation, invoke
-`change-request-create` and publish its draft MR. Create the root first, then
+`change-request-create` and publish its MR. Create the root first, then
 each child one after another in total Git order so its immediate predecessor
 branch already exists. Never create an empty placeholder MR.
 

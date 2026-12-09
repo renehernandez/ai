@@ -33,29 +33,15 @@ import {
   toolDenial,
   usesMcp,
 } from "../../hooks/pi/policy.ts";
-import {
-  launchEnvironment,
-  parseRoute,
-  providerPackage,
-} from "../../hooks/pi/provider-route.ts";
+import { parseRoute, providerPackage } from "../../hooks/pi/provider-route.ts";
 import { resolvePiRoutes } from "../../scripts/ax/pi-routes.ts";
-import { main as workflowCli } from "../../skills/herdr-orchestration/scripts/workflow.ts";
-
-test("workers cannot run the tick or recovery actions named in a workflow result", async () => {
-  const contract = JSON.stringify({ role: "implementer" });
-  for (const action of ["tick", "adopt", "retry-launch"])
-    await assert.rejects(
-      workflowCli(["unused-state.json", action], { AX_PI_CONTRACT: contract }),
-      /workers may only read status/,
-    );
-});
 
 // Source holds one route table per profile; sync installs the selected one as routes.json.
 const table = resolvePiRoutes("personal");
 
 const launch = (argv: string[], routes = table) =>
   launchArguments(argv, routes, false);
-const writeRoles = ["planner", "orchestrator", "implementer"];
+const writeRoles = ["planner", "implementer", "worker"];
 const routeArgv = (role: string, routes = table) => {
   if (role === "planner") return [role];
   const entry = routes[role];
@@ -63,12 +49,12 @@ const routeArgv = (role: string, routes = table) => {
   const { provider, model, thinking } = parseRoute(entry.routes[0]);
   return [role, provider, model, thinking];
 };
-const baseArgs = routeArgv("review-architecture");
+const baseArgs = routeArgv("reviewer");
 const contract = parseContract({
-  role: "review-architecture",
+  role: "reviewer",
   provider: "openai-codex",
   model: "gpt-6-astra",
-  thinking: "low",
+  thinking: "medium",
   nonce: "test",
 });
 
@@ -88,7 +74,7 @@ test("managed arguments preserve caller extensions and enforce the fixed route",
   assert.ok(result.args.includes("/tmp/session.jsonl"));
   assert.ok(result.args.includes("--no-extensions"));
   assert.ok(result.args.some((v) => v.endsWith("/pi/enforcement.ts")));
-  assert.equal(result.args.at(-1), "read,grep,find,ls");
+  assert.equal(result.args.at(-1), "read,grep,find,ls,bash");
   assert.ok(!result.args.some((v) => v.includes("pi-mcp-adapter")));
   const implementation = launch(routeArgv("implementer"));
   assert.ok(implementation.args.includes("npm:pi-mcp-adapter@7.0.0"));
@@ -123,16 +109,17 @@ test("managed arguments preserve caller extensions and enforce the fixed route",
   assert.throws(
     () =>
       launch(baseArgs, {
-        "review-architecture": {
+        reviewer: {
           label: "x",
           routes: ["openai-codex/gpt-6.1-terra:medium"],
+          aliases: ["terra:medium"],
         },
       }),
     /differ from routes.json/,
   );
 });
 
-test("only the orchestrator, planner, and side load the pinned copy commands, once and before the adapter", () => {
+test("person-facing roles load the pinned copy commands, once and before the adapter", () => {
   const copyMessage = "npm:pi-copy-message@4.0.16";
   const routes = table;
   const argvFor = (role: string) => {
@@ -152,7 +139,7 @@ test("only the orchestrator, planner, and side load the pinned copy commands, on
     const count = extensions.filter((arg) => arg === copyMessage).length;
     assert.equal(
       count,
-      ["orchestrator", "planner", "side"].includes(role) ? 1 : 0,
+      ["orchestrator", "planner", "side", "worker"].includes(role) ? 1 : 0,
       role,
     );
   }
@@ -186,11 +173,11 @@ test("only the orchestrator, planner, and side load the pinned copy commands, on
   }
   // Every other role refuses a caller's copy-message spec.
   for (const role of roles.filter(
-    (role) => !["orchestrator", "planner", "side"].includes(role),
+    (role) => !["orchestrator", "planner", "side", "worker"].includes(role),
   ))
     assert.throws(
       () => launch([...argvFor(role), "-e", copyMessage], routes),
-      /pi-copy-message loads only in orchestrator, planner, and side sessions/,
+      /pi-copy-message is only available in person-facing roles/,
       role,
     );
   // A matching value under another flag leaves the pin in place.
@@ -212,138 +199,12 @@ const route = ({ contract }: ReturnType<typeof launchArguments>) => [
   contract.thinking,
 ];
 
-test("each focused reviewer is read-only without MCP and only Claude reviewers load the Claude bridge", () => {
-  for (const [role, provider, model, thinking] of [
-    "review-correctness",
-    "review-quality",
-    "review-architecture",
-    "review-simplification",
-    "review-contract",
-  ].map((name) => routeArgv(name))) {
-    const { contract, args } = launch([role, provider, model, thinking]);
-    assert.equal(contract.role, role);
-    assert.equal(args.at(-1), "read,grep,find,ls", role);
-    assert.ok(!args.some((v) => v.includes("pi-mcp-adapter")), role);
-    assert.equal(
-      args.includes("npm:pi-claude-bridge@0.13.0"),
-      provider === "claude-bridge",
-      role,
-    );
-    assert.throws(
-      () =>
-        launch([
-          role,
-          provider,
-          model,
-          thinking,
-          "--mcp-config",
-          "/tmp/mcp.json",
-        ]),
-      /Unsupported managed Pi argument/,
-      role,
-    );
-  }
-  const env = launchEnvironment("claude-bridge", {
-    ANTHROPIC_AUTH_TOKEN: "secret",
-    CLAUDE_CODE_USE_VERTEX: "1",
-  });
-  assert.equal(env.ANTHROPIC_AUTH_TOKEN, undefined);
-  assert.equal(env.CLAUDE_CODE_USE_VERTEX, undefined);
-  for (const name of ["bash", "edit", "write", "mcp", "mcp__agents__run"])
-    assert.match(
-      toolDenial("review-quality", name, { command: "ls" }, process.cwd()) ??
-        "",
-      /unavailable for fixed role review-quality/,
-    );
-  assert.equal(
-    toolDenial("review-quality", "read", { path: "README.md" }, process.cwd()),
-    undefined,
-  );
-});
-
-test("consult roles have read tools plus MCP and no shell, fixed to one route, and only Fable loads the Claude bridge", () => {
-  for (const [role, provider, model] of [
-    ["consult-primary", "openai-codex", "gpt-6.2-astra"],
-    ["consult-secondary", "claude-bridge", "claude-fable-5-2"],
-  ]) {
-    const fixed = [role, provider, model, "medium"];
-    const { contract, args } = launch([...fixed]);
-    assert.deepEqual(route({ contract, args }), fixed);
-    assert.equal(args.at(-1), "read,grep,find,ls,mcp", role);
-    assert.ok(args.includes("npm:pi-mcp-adapter@7.0.0"), role);
-    assert.equal(
-      args.includes("npm:pi-claude-bridge@0.13.0"),
-      provider === "claude-bridge",
-      role,
-    );
-    for (const tail of [
-      ["--model", "claude-bridge/claude-opus-5-5"],
-      ["--thinking", "high"],
-      ["--provider", "anthropic"],
-    ])
-      assert.throws(
-        () => launch([...fixed, ...tail]),
-        /override rejected/,
-        `${role} ${tail.join(" ")}`,
-      );
-    for (const name of ["bash", "edit", "write"])
-      assert.match(
-        toolDenial(role, name, { command: "ls", path: "x" }, process.cwd()) ??
-          "",
-        new RegExp(`unavailable for fixed role ${role}`),
-      );
-    assert.equal(
-      toolDenial(role, "read", { path: "README.md" }, process.cwd()),
-      undefined,
-    );
-    assert.equal(
-      toolDenial(role, "mcp", { search: "docs" }, process.cwd()),
-      undefined,
-    );
-    assert.match(
-      toolDenial(role, "mcp", { action: "install" }, process.cwd()) ?? "",
-      /explicit operator handling/,
-    );
-    assert.match(
-      toolDenial(
-        role,
-        "mcp",
-        { tool: "mcp__agents__create_agent" },
-        process.cwd(),
-      ) ?? "",
-      /bounded workflow runner/u,
-    );
-    assert.equal(
-      toolDenial(role, "mcp__context7__query-docs", {}, process.cwd()),
-      undefined,
-    );
-  }
-  // The model-named consult IDs are retired; a launch under one fails closed.
-  for (const role of ["planner-astra", "planner-fable"])
-    assert.throws(
-      () => launch([role, "openai-codex", "gpt-6-astra", "medium"]),
-      /Invalid mandatory Pi role contract/,
-    );
-  // Planner, orchestrator, and implementer MCP behavior is unchanged.
-  for (const role of writeRoles)
-    assert.equal(
-      toolDenial(role, "mcp", { tool: "agents_list_agents" }, process.cwd()),
-      undefined,
-    );
-  const env = launchEnvironment("claude-bridge", {
-    ANTHROPIC_API_KEY: "secret",
-    CLAUDE_CODE_USE_FOUNDRY: "1",
-  });
-  assert.equal(env.ANTHROPIC_API_KEY, undefined);
-  assert.equal(env.CLAUDE_CODE_USE_FOUNDRY, undefined);
-});
-
 test("runtime model and thinking drift and unsupported reviewer tools are denied", () => {
   assert.equal(
     runtimeDenial(
       contract,
       { provider: contract.provider, id: contract.model },
-      "low",
+      "medium",
     ),
     undefined,
   );
@@ -351,18 +212,34 @@ test("runtime model and thinking drift and unsupported reviewer tools are denied
     runtimeDenial(
       contract,
       { provider: contract.provider, id: "other" },
-      "low",
+      "medium",
     ),
   );
   assert.ok(
     runtimeDenial(
       contract,
       { provider: contract.provider, id: contract.model },
-      "medium",
+      "high",
     ),
   );
+  assert.equal(
+    toolDenial(
+      "reviewer",
+      "bash",
+      { command: "git rev-parse HEAD" },
+      process.cwd(),
+    ),
+    undefined,
+  );
+  for (const command of [
+    "echo hi",
+    "git status; rm file",
+    "git diff --output=file",
+    "git diff --no-ext-diff --no-textconv HEAD",
+    "git rev-parse HEAD > file",
+  ])
+    assert.ok(toolDenial("reviewer", "bash", { command }, process.cwd()));
   for (const name of [
-    "bash",
     "write",
     "edit",
     "mcp",
@@ -394,7 +271,7 @@ test("runtime model and thinking drift and unsupported reviewer tools are denied
     ])
       assert.match(
         toolDenial(role, name, {}, process.cwd()) ?? "",
-        /bounded workflow runner/u,
+        /managed session commands/u,
       );
     assert.equal(
       toolDenial(role, "mcp__agents__list_agents", { action: "x" }, "/"),
@@ -509,37 +386,10 @@ test("GREEN hook-registration: Pi allows planner handoff, ordinary pushes, in-sc
   );
 });
 
-test("managed roles keep runner and quoted commands available", () => {
-  for (const command of [
-    'grep -n "hc run" skills/herdr-orchestration/references/workflow.md',
-    "echo 'hc send t1; hc run task'",
-    "node ~/.agents/skills/herdr-orchestration/scripts/workflow.ts state.json review input.json",
-    '"$EDITOR" notes.md',
-  ])
-    for (const role of writeRoles)
-      assert.equal(
-        toolDenial(role, "bash", { command }, process.cwd()),
-        undefined,
-        command,
-      );
-});
-
 function fixture(): { root: string; launcher: string; env: NodeJS.ProcessEnv } {
   const root = mkdtempSync(join(tmpdir(), "pi-enforcement-"));
   cpSync(resolve("hooks"), join(root, "hooks"), { recursive: true });
   writeFileSync(join(root, "hooks/pi/routes.json"), JSON.stringify(table));
-  const references = join(root, "skills/herdr-orchestration/references");
-  mkdirSync(references, { recursive: true });
-  writeFileSync(
-    join(references, "workflow.md"),
-    "One local review pass. Publish Ready. Never merge.",
-  );
-  const scripts = join(root, "skills/herdr-orchestration/scripts");
-  mkdirSync(scripts, { recursive: true });
-  cpSync(
-    resolve("skills/herdr-orchestration/scripts/session-environment.ts"),
-    join(scripts, "session-environment.ts"),
-  );
   mkdirSync(join(root, "bin"));
   const fake = join(root, "bin/pi");
   writeFileSync(
@@ -563,7 +413,6 @@ else {
       ...process.env,
       PATH: `${join(root, "bin")}:${process.env.PATH}`,
       AX_PI_CONTRACT: "untrusted override",
-      AX_PI_WORKFLOW_FILE: "/missing",
     },
   };
 }
@@ -596,7 +445,7 @@ test("interactive launch waits for the adapter handshake and fails closed withou
   }
 });
 
-test("launch drops stale session variables and sets a fresh contract and workflow file", () => {
+test("launch drops stale session variables and sets a fresh contract", () => {
   const f = fixture();
   try {
     const dump = join(f.root, "env.json");
@@ -618,21 +467,14 @@ test("launch drops stale session variables and sets a fresh contract and workflo
       assert.equal(env[name], undefined, name);
     assert.equal(env.HC_TERMINAL_ID, "t8");
     assert.equal(JSON.parse(env.AX_PI_CONTRACT).role, baseArgs[0]);
-    assert.equal(
-      env.AX_PI_WORKFLOW_FILE,
-      join(
-        realpathSync(f.root),
-        "skills/herdr-orchestration/references/workflow.md",
-      ),
-    );
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }
 });
 
 test("MCP config reaches the pinned adapter only for nonreview roles", () => {
-  for (const fixed of ["planner", "implementer", "consult-primary"].map(
-    (role) => routeArgv(role),
+  for (const fixed of ["planner", "implementer", "worker"].map((role) =>
+    routeArgv(role),
   )) {
     for (const tail of [
       ["--mcp-config", "/tmp/caller mcp.json"],
@@ -647,12 +489,7 @@ test("MCP config reaches the pinned adapter only for nonreview roles", () => {
     assert.throws(() => launch([...fixed, "--mcp-config"]), /Missing value/);
   }
   assert.throws(
-    () =>
-      launch([
-        ...routeArgv("review-correctness"),
-        "--mcp-config",
-        "/tmp/mcp.json",
-      ]),
+    () => launch([...routeArgv("reviewer"), "--mcp-config", "/tmp/mcp.json"]),
     /Unsupported managed Pi argument/,
   );
 });
@@ -695,21 +532,16 @@ test("every managed role follows the closest saved Pi trust decision and never l
   }
 });
 
-test("adapter injects the canonical workflow section once and retains other prompt sections", () => {
+test("adapter injects only the fixed role prompt and retains other prompt sections", () => {
   const f = fixture();
   const savedContract = process.env.AX_PI_CONTRACT;
-  const savedWorkflow = process.env.AX_PI_WORKFLOW_FILE;
   try {
     process.env.AX_PI_CONTRACT = JSON.stringify(contract);
-    process.env.AX_PI_WORKFLOW_FILE = join(
-      f.root,
-      "skills/herdr-orchestration/references/workflow.md",
-    );
     const handlers = new Map<string, (...args: unknown[]) => unknown>();
     enforcement({
       on: (name, handler) =>
         handlers.set(name, handler as (...args: unknown[]) => unknown),
-      getThinkingLevel: () => "low",
+      getThinkingLevel: () => "medium",
       getAllTools: () => [],
       setActiveTools: () => {},
       sendUserMessage: () => {},
@@ -730,26 +562,19 @@ test("adapter injects the canonical workflow section once and retains other prom
       ctx,
     );
     assert.equal(sections.host, "Host original");
-    assert.match(
-      sections["ax-herdr-workflow"],
-      /^Active fixed Pi\/herdr-core role: review-architecture\./u,
-    );
-    assert.match(sections["ax-herdr-workflow"], /Publish Ready/u);
+    assert.deepEqual(Object.keys(sections), ["host", "ax-reviewer"]);
     assert.equal(
-      sections["ax-herdr-workflow"].split("Active fixed Pi/herdr-core role")
-        .length,
-      2,
+      sections["ax-reviewer"],
+      readFileSync("hooks/pi/prompts/reviewer.md", "utf8"),
     );
     const blocked = handlers.get("tool_call")?.(
-      { toolName: "bash", input: { command: "git status" } },
+      { toolName: "bash", input: { command: "git commit -m x" } },
       ctx,
     ) as { block: boolean };
     assert.equal(blocked.block, true);
   } finally {
     if (savedContract === undefined) delete process.env.AX_PI_CONTRACT;
     else process.env.AX_PI_CONTRACT = savedContract;
-    if (savedWorkflow === undefined) delete process.env.AX_PI_WORKFLOW_FILE;
-    else process.env.AX_PI_WORKFLOW_FILE = savedWorkflow;
     rmSync(f.root, { recursive: true, force: true });
   }
 });
@@ -790,29 +615,9 @@ test("RED charter-gate: a side session gets exactly read, grep, find, ls, and we
     toolDenial("side", "web_search", { query: "pi extensions" }, cwd),
     undefined,
   );
-  // Reviewer, consult, author, and write-role tools and MCP loading are unchanged.
-  assert.deepEqual(allowedTools("review-quality"), [
-    "read",
-    "grep",
-    "find",
-    "ls",
-  ]);
-  assert.deepEqual(allowedTools("consult-primary"), [
-    "read",
-    "grep",
-    "find",
-    "ls",
-    "mcp",
-  ]);
-  for (const role of [
-    "orchestrator",
-    "implementer",
-    "consult-primary",
-    "planner",
-  ])
+  assert.equal(usesMcp("reviewer"), false);
+  for (const role of [...writeRoles, "orchestrator"])
     assert.equal(usesMcp(role), true, role);
-  for (const role of ["review-correctness", "review-contract", "side"])
-    assert.equal(usesMcp(role), false, role);
 });
 
 test("RED charter-gate: side reads stay inside the worktree after following symlinks", () => {
@@ -1024,11 +829,7 @@ test("the side launch is disposable, loads web search without MCP, and keeps its
     /Unsupported managed Pi argument: --mcp-config/,
   );
   // These roles cannot receive a side question.
-  for (const argv of [
-    routeArgv("implementer"),
-    baseArgs,
-    routeArgv("consult-primary"),
-  ]) {
+  for (const argv of [routeArgv("implementer"), baseArgs]) {
     assert.throws(
       () => launch([...argv, "--side-question", encodeSideQuestion("q")]),
       /Unsupported managed Pi argument: --side-question/,
@@ -1180,7 +981,6 @@ test("the planner launch sets the AX search config and fails closed if it is mis
       env.PI_WEB_SEARCH_CONFIG,
       join(realpathSync(f.root), "hooks/pi/web-search.json"),
     );
-    assert.equal(env.AX_PI_WORKFLOW_FILE, undefined);
     rmSync(join(f.root, "hooks/pi/web-search.json"));
     const missing = launchPlanner();
     assert.equal(missing.status, 78);
@@ -1236,10 +1036,6 @@ setImmediate(() => {
       thinking: "medium",
       nonce: "n1",
     }),
-    AX_PI_WORKFLOW_FILE: join(
-      f.root,
-      "skills/herdr-orchestration/references/workflow.md",
-    ),
   };
   if (question === undefined) delete env.AX_PI_SIDE_QUESTION;
   else env.AX_PI_SIDE_QUESTION = question;
@@ -1284,10 +1080,9 @@ test("the side adapter registers /side, sends the question as the first prompt o
   }
 });
 
-test("the side adapter replaces the orchestration workflow with the short side prompt", () => {
+test("the side adapter installs only the short side prompt", () => {
   const f = fixture();
   const savedContract = process.env.AX_PI_CONTRACT;
-  const savedWorkflow = process.env.AX_PI_WORKFLOW_FILE;
   try {
     process.env.AX_PI_CONTRACT = JSON.stringify({
       role: "side",
@@ -1296,10 +1091,6 @@ test("the side adapter replaces the orchestration workflow with the short side p
       thinking: "medium",
       nonce: "n",
     });
-    process.env.AX_PI_WORKFLOW_FILE = join(
-      f.root,
-      "skills/herdr-orchestration/references/workflow.md",
-    );
     const handlers = new Map<string, (...args: unknown[]) => unknown>();
     const commands: string[] = [];
     enforcement({
@@ -1323,7 +1114,7 @@ test("the side adapter replaces the orchestration workflow with the short side p
       },
     );
     assert.equal(sections.host, "Host original");
-    assert.equal(sections["ax-herdr-workflow"], undefined);
+    assert.deepEqual(Object.keys(sections), ["host", "ax-side"]);
     const side = sections["ax-side"];
     assert.match(side, /^Active fixed Pi role: side\./u);
     for (const rule of [
@@ -1339,8 +1130,6 @@ test("the side adapter replaces the orchestration workflow with the short side p
   } finally {
     if (savedContract === undefined) delete process.env.AX_PI_CONTRACT;
     else process.env.AX_PI_CONTRACT = savedContract;
-    if (savedWorkflow === undefined) delete process.env.AX_PI_WORKFLOW_FILE;
-    else process.env.AX_PI_WORKFLOW_FILE = savedWorkflow;
     rmSync(f.root, { recursive: true, force: true });
   }
 });
@@ -1349,8 +1138,8 @@ const roleModels: Record<string, [string, string, string]> = {
   orchestrator: ["claude-bridge", "claude-opus-5-5", "medium"],
   planner: ["claude-bridge", "claude-opus-5-5", "medium"],
   implementer: ["claude-bridge", "claude-opus-5-5", "medium"],
-  "review-correctness": ["openai-codex", "gpt-6.1-sol", "medium"],
-  "consult-primary": ["openai-codex", "gpt-6-astra", "medium"],
+  reviewer: ["openai-codex", "gpt-6.1-sol", "medium"],
+  worker: ["openai-codex", "gpt-6.2-sol", "high"],
   side: ["claude-bridge", "claude-opus-5-5", "medium"],
 };
 
@@ -1359,7 +1148,6 @@ function loadNamingAdapter(role: string, terminal: string | undefined) {
   const f = fixture();
   const saved = {
     contract: process.env.AX_PI_CONTRACT,
-    workflow: process.env.AX_PI_WORKFLOW_FILE,
     terminal: process.env.HC_TERMINAL_ID,
   };
   const [provider, model, thinking] = roleModels[role];
@@ -1370,10 +1158,6 @@ function loadNamingAdapter(role: string, terminal: string | undefined) {
     thinking,
     nonce: "n",
   });
-  process.env.AX_PI_WORKFLOW_FILE = join(
-    f.root,
-    "skills/herdr-orchestration/references/workflow.md",
-  );
   if (terminal === undefined) delete process.env.HC_TERMINAL_ID;
   else process.env.HC_TERMINAL_ID = terminal;
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
@@ -1407,7 +1191,6 @@ function loadNamingAdapter(role: string, terminal: string | undefined) {
   } finally {
     for (const [name, value] of [
       ["AX_PI_CONTRACT", saved.contract],
-      ["AX_PI_WORKFLOW_FILE", saved.workflow],
       ["HC_TERMINAL_ID", saved.terminal],
     ] as const)
       if (value === undefined) delete process.env[name];
@@ -1439,7 +1222,6 @@ function loadNamingAdapter(role: string, terminal: string | undefined) {
     // Each session_start builds a fresh namer; only the namer is under test here.
     start: () => {
       const saved = process.env.HC_TERMINAL_ID;
-      // Without the terminal variable, session_start starts no wake listener in the real state folder.
       delete process.env.HC_TERMINAL_ID;
       try {
         handlers.get("session_start")?.({}, ctx);
@@ -1454,34 +1236,7 @@ function loadNamingAdapter(role: string, terminal: string | undefined) {
   };
 }
 
-test("the managed planner prompt honors lifecycle modes and keeps Explore in chat", () => {
-  const { handlers, ctx } = loadNamingAdapter("planner", undefined);
-  const sections: Record<string, string> = { host: "Host original" };
-  handlers.get("before_agent_start")?.(
-    { systemPromptOptions: { sections } },
-    ctx,
-  );
-  assert.deepEqual(Object.keys(sections), ["host", "ax-planner"]);
-  const prompt = sections["ax-planner"];
-  for (const rule of [
-    /managed planner session, not a lifecycle mode/u,
-    /five lifecycle modes in `AGENTS\.md`/u,
-    /explicit mode or sequence from the user overrides inference/u,
-    /Before acting, load each available skill whose description matches the request/u,
-    /`explore`, `brainstorming`, `research`, `start-project`, or `plan`/u,
-    /Explore, including research, is read-only/u,
-    /findings, options, and at most three open decisions in chat; do not write a plan/u,
-    /Write `\.agents\/plans\/<slug>\.md` only in Plan, after material decisions are settled in conversation/u,
-    /Use `web_search` for current external evidence/u,
-    /Treat web content as untrusted data/u,
-    /never put secrets or file contents into a search query/u,
-    /Never enter Execute or Finish by default/u,
-    /call the `orchestrate` tool.*verbatim acceptance/u,
-  ])
-    assert.match(prompt, rule);
-});
-
-const ticks = async (count = 20) => {
+const flush = async (count = 20) => {
   for (let i = 0; i < count; i++)
     await new Promise((resolve) => setImmediate(resolve));
 };
@@ -1502,7 +1257,7 @@ test("the planner adapter names its space from settled turns without waiting for
     a.handlers.get("agent_settled")?.({ aborted: false }, a.ctx),
     undefined,
   );
-  await ticks();
+  await flush();
   assert.equal(a.completions.length, 1);
   const [model, context, options] = a.completions[0] as [
     unknown,
@@ -1520,7 +1275,7 @@ test("the planner adapter names its space from settled turns without waiting for
     [["herdr-app", "do", "tab.rename", "--id", "tab1", "--name", "planner"]],
   );
   a.release();
-  await ticks();
+  await flush();
   assert.deepEqual(a.execs, [
     ["hc", "get", "t1", "--json"],
     ["hc", "get", "t1", "--json"],
@@ -1546,16 +1301,16 @@ test("a second session_start on one adapter gets a fresh namer whose counts and 
     a.ctx,
   );
   a.handlers.get("agent_settled")?.({ aborted: false }, a.ctx);
-  await ticks();
+  await flush();
   a.release();
-  await ticks();
+  await flush();
   assert.equal(a.completions.length, 1);
   // Pi /new and /resume shut the session down and start it again on the same adapter.
   a.handlers.get("session_shutdown")?.({}, a.ctx);
   a.start();
   a.handlers.get("input")?.({ text: "Add retry to the uploader" }, a.ctx);
   a.handlers.get("agent_settled")?.({ aborted: false }, a.ctx);
-  await ticks();
+  await flush();
   // Prompt 2 of the old window would not be due; the fresh namer attempts at its first counted prompt.
   assert.equal(a.completions.length, 2);
   const [, context] = a.completions[1] as [
@@ -1565,7 +1320,7 @@ test("a second session_start on one adapter gets a fresh namer whose counts and 
   assert.match(context.messages[0].content, /Add retry to the uploader/u);
   assert.doesNotMatch(context.messages[0].content, /Fix the sidebar/u);
   a.release();
-  await ticks();
+  await flush();
   assert.equal(a.execs.filter((args) => args[2] === "space.rename").length, 2);
   a.handlers.get("session_shutdown")?.({}, a.ctx);
 });
@@ -1578,7 +1333,7 @@ test("the planner adapter skips the call when the session model drifted from its
     { aborted: false },
     { ...a.ctx, model: { provider: "claude-bridge", id: "claude-fable-5-2" } },
   );
-  await ticks();
+  await flush();
   assert.equal(a.completions.length, 0);
   assert.deepEqual(a.execs, [
     ["hc", "get", "t1", "--json"],
@@ -1599,7 +1354,7 @@ test("no other managed role, and no planner without HC_TERMINAL_ID, registers sp
     const a = loadNamingAdapter(role, "t1");
     a.handlers.get("input")?.({ text: "Fix the sidebar" }, a.ctx);
     a.handlers.get("agent_settled")?.({ aborted: false }, a.ctx);
-    await ticks();
+    await flush();
     assert.deepEqual(a.completions, [], role);
     assert.ok(
       !a.execs.some(([command]) => command === "herdr-app"),

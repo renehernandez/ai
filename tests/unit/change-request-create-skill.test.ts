@@ -7,9 +7,6 @@ const skill = read("skills/change-request-create/SKILL.md");
 const policy = read(
   "skills/change-request-create/references/description-policy.md",
 );
-const github = read(
-  "skills/change-request-create/references/github-provider.md",
-);
 const gitlab = read(
   "skills/change-request-create/references/gitlab-provider.md",
 );
@@ -21,62 +18,6 @@ test("RED change-request-owner: retired provider adapters are not selectable", (
   const names = config.blocks["personal-skills"].skills[0].names;
   assert.ok(!names.includes("github-pr-create"));
   assert.ok(!names.includes("glab-mr-create"));
-});
-
-test("GREEN change-request-owner: one host-neutral owner routes both providers", () => {
-  assert.match(
-    read("skills/change-request-create/SKILL.md"),
-    /^name: change-request-create$/m,
-  );
-  assert.match(
-    skill,
-    /only selectable PR\/MR creation,\s+description, and update owner/i,
-  );
-  for (const behavior of [
-    /existing artifact URL/i,
-    /explicit user host choice/i,
-    /project or workflow-policy profile/i,
-    /target push remote/i,
-    /blocking routing question/i,
-  ]) {
-    assert.match(skill, behavior);
-  }
-  assert.match(skill, /Do not infer the host from the first remote/i);
-  assert.match(
-    skill,
-    /Reuse an open artifact[\s\S]*never create a\s+duplicate/i,
-  );
-  assert.match(
-    skill,
-    /PR\/MR titles and descriptions.*do not require.*destination-bound confirmation/is,
-  );
-  assert.match(skill, /create\s+or update the artifact/is);
-  assert.match(
-    skill,
-    /without previewing the title or body.*new permission\s+prompt/is,
-  );
-  assert.match(skill, /finalized policy-compliant title and body/);
-  for (const adapter of [github, gitlab]) {
-    assert.match(adapter, /not a selectable skill/);
-    assert.match(adapter, /finalized policy-compliant title and body/);
-    assert.doesNotMatch(
-      adapter,
-      /approved (?:title|body)|title and body approved/i,
-    );
-  }
-});
-
-test("RED change-request-owner: generic urgency cannot create Ready", () => {
-  assert.match(skill, /Standard creates Draft/i);
-  assert.match(skill, /explicit eligible Fast creates or updates\s+Ready/is);
-  assert.doesNotMatch(skill, /urgency.*creates or updates\s+Ready/is);
-});
-
-test("GREEN change-request-owner: Finish supplies the delivery profile and Fast Ready scope", () => {
-  assert.match(skill, /authorized mutation scope, and delivery profile/i);
-  assert.match(skill, /Under explicit eligible Fast delivery/i);
-  assert.match(skill, /return its verified live state/i);
-  assert.match(skill, /Neither state transition authorizes merge/i);
 });
 
 test("description policy is progressively loaded and reviewer-facing", () => {
@@ -178,8 +119,8 @@ test("GitLab Linear relationships are decided before provider mutation", () => {
   assert.match(policy, /under `## Tracking`/);
   assert.match(policy, /relationship is unclear, block\s+publication/i);
   assert.match(skill, /explicit no-issue result/i);
-  assert.match(gitlab, /task-local Linear relationship expectations/);
-  assert.match(gitlab, /Reject Markdown-linked issue keys/);
+  assert.match(gitlab, /Linear relationships are expected/);
+  assert.match(gitlab, /Block ambiguous or Markdown-linked issue/);
   assert.match(fixture, /reject before provider mutation/);
   assert.match(fixture, /preserve the section unchanged/);
 });
