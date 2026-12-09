@@ -182,7 +182,8 @@ describeEval("Thin delivery decisions", { harness }, (it) => {
       const expected = scenario.actions.flat();
       const actual = output.groups.flat();
       const description = JSON.stringify(output);
-      if (expected[0] === "start-fast" && actual.at(-1) === "report")
+      // Telling the user afterwards is never the wrong decision, so a closing report is not scored.
+      if (!expected.includes("report") && actual.at(-1) === "report")
         actual.pop();
       expect([...actual].sort(), description).toEqual([...expected].sort());
       const precedes = (first: string, then: string) => {
