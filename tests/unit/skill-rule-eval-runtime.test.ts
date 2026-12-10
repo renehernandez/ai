@@ -150,7 +150,6 @@ test("loading the thin delivery eval reaches neither the hook guards nor runtime
   ])
     assert.equal(reached.has(denied), false, denied);
   for (const owner of [
-    "hooks/pi/provider-route.ts",
     "scripts/ax/pi-families.ts",
     "scripts/ax/profile-state.ts",
   ])

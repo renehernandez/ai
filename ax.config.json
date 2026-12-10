@@ -39,6 +39,13 @@
       "canonicalDir": "~/.agents/hooks"
     },
     "configs": {
+      "piWebSearch": {
+        "target": "~/.pi/agent/web-search.json",
+        "managedPaths": [
+          { "path": ["provider"], "value": "openai-codex" },
+          { "path": ["model"], "value": "gpt-6.1-terra" }
+        ]
+      },
       "mise": {
         "target": "~/.config/mise/config.toml",
         "managed": {
@@ -108,7 +115,8 @@
               "path": ["packages"],
               "value": [
                 "npm:pi-claude-bridge@0.13.0",
-                "npm:pi-mcp-adapter@7.0.0"
+                "npm:pi-mcp-adapter@7.0.0",
+                "npm:pi-web-search@1.7.0"
               ],
               "merge": "append-unique"
             },
@@ -169,7 +177,7 @@
           "managedPaths": [
             {
               "path": ["packages"],
-              "value": "npm:pi-mcp-adapter@7.0.0",
+              "value": ["npm:pi-mcp-adapter@7.0.0", "npm:pi-web-search@1.7.0"],
               "merge": "append-unique"
             },
             {

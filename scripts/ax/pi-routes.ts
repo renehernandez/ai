@@ -3,9 +3,14 @@ import { join } from "node:path";
 import {
   parseRoute,
   providerPackage,
-  type RouteTable,
-} from "../../hooks/pi/provider-route.ts";
-import { readProfileModels, resolveAssignment } from "./pi-families.ts";
+  readProfileModels,
+  resolveAssignment,
+} from "./pi-families.ts";
+
+type RouteTable = Record<
+  string,
+  { label: string; routes: string[]; aliases?: string[] }
+>;
 
 type RoleAssignments = Record<
   string,

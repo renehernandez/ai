@@ -4,10 +4,9 @@ import { expect } from "vitest";
 import { describeEval } from "vitest-evals";
 import { createHarness } from "vitest-evals/harness";
 import {
-  launchEnvironment,
   providerPackage,
-} from "../../hooks/pi/provider-route.ts";
-import { resolvePiFamily } from "../../scripts/ax/pi-families.ts";
+  resolvePiFamily,
+} from "../../scripts/ax/pi-families.ts";
 import { run } from "./harness.ts";
 
 const source = resolve(import.meta.dirname, "../..");
@@ -149,7 +148,7 @@ const harness = createHarness<Case, { groups: string[][]; summary: string }>({
         ],
         {
           cwd: directory,
-          env: launchEnvironment(provider),
+          env: process.env,
           signal,
           label: "Pi thin delivery eval",
         },

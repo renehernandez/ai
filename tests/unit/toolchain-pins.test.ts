@@ -119,3 +119,20 @@ test("Pi provider pre-download covers the exact configured bridge pin", () => {
   assert.deepEqual(packages, ["npm:pi-claude-bridge@0.13.0"]);
   assert.ok(settingsPackages.includes(packages[0]));
 });
+
+test("both profiles pin web search and configure its native Pi settings file", () => {
+  for (const profile of ["personal", "work"]) {
+    const packages = config.profiles[profile].configs.pi.managedPaths.find(
+      (entry: { path: string[] }) => entry.path.join(".") === "packages",
+    );
+    assert.ok(packages.value.includes("npm:pi-web-search@1.7.0"));
+    assert.equal(packages.merge, "append-unique");
+  }
+  assert.deepEqual(config.runtime.configs.piWebSearch, {
+    target: "~/.pi/agent/web-search.json",
+    managedPaths: [
+      { path: ["provider"], value: "openai-codex" },
+      { path: ["model"], value: "gpt-6.1-terra" },
+    ],
+  });
+});

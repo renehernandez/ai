@@ -2,15 +2,14 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  launchEnvironment,
-  parseRoute,
-  providerPackage,
-} from "../../hooks/pi/provider-route.ts";
-import {
   resolveJsonPaths,
   updateJsonDocument,
 } from "../../scripts/ax/json-config.ts";
-import { resolvePiFamily } from "../../scripts/ax/pi-families.ts";
+import {
+  parseRoute,
+  providerPackage,
+  resolvePiFamily,
+} from "../../scripts/ax/pi-families.ts";
 import {
   packagesForRoutes,
   resolvePiRoutes,
@@ -20,7 +19,7 @@ const config = JSON.parse(readFileSync("ax.config.json", "utf8"));
 const personal = config.profiles.personal.configs;
 const routes = resolvePiRoutes("personal");
 
-test("work Claude roles use the gateway without the bridge and keep AWS tool settings", () => {
+test("work Claude roles use the gateway without the bridge", () => {
   const work = resolvePiRoutes("work");
   assert.deepEqual(packagesForRoutes(work), []);
   assert.equal(
@@ -35,13 +34,6 @@ test("work Claude roles use the gateway without the bridge and keep AWS tool set
       ),
     );
   }
-  assert.deepEqual(
-    launchEnvironment("fs-gateway", {
-      AWS_PROFILE: "work",
-      AWS_REGION: "us-east-1",
-    }),
-    { AWS_PROFILE: "work", AWS_REGION: "us-east-1" },
-  );
 });
 
 test("every profile has a route table with the same roles and labels", () => {
@@ -113,7 +105,7 @@ test("delivery roles resolve only the requested families and effort", () => {
   );
 });
 
-test("Opus is the subscription-backed default and Claude bridge settings disable paid fallbacks", () => {
+test("Opus is the default and Claude bridge settings disable Extra Usage", () => {
   const pi = Object.fromEntries(
     personal.pi.managedPaths.map((entry) => [
       entry.path.join("."),
@@ -145,16 +137,6 @@ test("Opus is the subscription-backed default and Claude bridge settings disable
     bridge.find((entry) => entry.path.join(".") === "provider.plan")?.value,
     "max",
   );
-  const env = launchEnvironment("claude-bridge", {
-    ANTHROPIC_API_KEY: "secret",
-    ANTHROPIC_BASE_URL: "https://gateway.example",
-    CLAUDE_CODE_USE_BEDROCK: "1",
-    SAFE: "kept",
-  });
-  assert.equal(env.SAFE, "kept");
-  assert.equal(env.ANTHROPIC_API_KEY, undefined);
-  assert.equal(env.ANTHROPIC_BASE_URL, undefined);
-  assert.equal(env.CLAUDE_CODE_USE_BEDROCK, undefined);
 });
 
 test("AX manages no Paseo config target or relay identity", () => {

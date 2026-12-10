@@ -168,8 +168,8 @@ Only the `personal` profile manages the Claude bridge settings:
 `profiles.personal.configs` sets `~/.pi/agent/settings.json` and
 `~/.pi/agent/claude-bridge.json` for the Claude bridge on the Max plan. The
 `work` profile leaves provider selection to the workstation. Both profiles
-configure the Pi shell guard extension, the pinned MCP adapter, and
-[display defaults](#pi-display-defaults). Both manage one model leaf per GPT
+configure the Pi shell guard extension, the pinned MCP and web search
+packages, and [display defaults](#pi-display-defaults). Both manage one model leaf per GPT
 route model through global `runtime.configs.piModels`:
 the `contextWindow` of `gpt-6.2-sol`, `gpt-6.2-astra`, and `gpt-6.1-terra`
 under `providers.openai-codex.modelOverrides`. Each work workstation still
@@ -229,8 +229,7 @@ Ask the coordinator for a second opinion from a named model, such as Astra.
 Authenticate `openai-codex` with your ChatGPT account. Personal Claude routes
 use the pinned `pi-claude-bridge@0.13.0`. On the managed Max plan, every
 Claude bridge route uses its 1M context, included in the plan without Extra
-Usage. Keep alternate billing credentials out of that Pi
-environment. Work uses the local `fs-gateway` Converse provider in
+Usage. Work uses the local `fs-gateway` Converse provider in
 `~/.pi/agent/models.json` with the exact IDs in the work map. The Fullscript
 gateway authenticates via Cloudflare WARP; use the literal `gateway` as the
 provider's placeholder key. Set each gateway model's Pi context to 1,000,000
@@ -241,9 +240,14 @@ Pi handles project trust normally. Use Pi's `/trust` if the project needs its
 local skills, settings, prompts, or extensions. Approve any required project
 MCP server or script tool yourself before workers need it. The role prompts
 are advisory; the shell guards load from the user settings in ordinary Pi
-sessions, including Orca workers. The old launcher-provided web search and
-copy commands are not loaded. Do not send secrets or repository text to a
-search tool you configure yourself.
+sessions, including Orca workers. The old launcher-provided copy commands
+are not loaded.
+
+Both profiles pin `pi-web-search@1.7.0` in Pi's packages. By default the
+package reads `~/.pi/agent/web-search.json`, where AX sets
+`openai-codex/gpt-6.1-terra` for web search. It uses that search model even
+when the coordinator uses another model. Search needs the operator's Codex
+login. Do not send secrets or repository text in search queries.
 
 ### Pi display defaults
 

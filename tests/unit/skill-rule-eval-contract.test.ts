@@ -327,7 +327,7 @@ test("GREEN skill-rule-evals: Pi settings, the provider package, and docs name o
     /^npm:pi-claude-bridge@(\d+\.\d+\.\d+)$/.exec(piPackage) ?? [];
   assert.ok(version, "Pi settings pin an exact bridge version");
   assert.ok(
-    read("hooks/pi/provider-route.ts").includes(
+    read("scripts/ax/pi-families.ts").includes(
       `const claudeBridgePackage = "${piPackage}";`,
     ),
     "the provider package uses the same bridge pin",

@@ -52,7 +52,12 @@ configuration. The installed Herdr app is left alone.
   the limits: reviewer is read-only, implementer does not start or message
   other agents, coordinator does not edit code.
 - `roles.json` keeps `coordinator`, `implementer`, and `reviewer` and their
-  routes. Drop `planner`, `orchestrator`, and `worker`.
+  routes. Drop `planner`, `orchestrator`, and `worker`. Keep route helpers
+  in `scripts/ax/`, not the synced hooks. The live eval uses its normal
+  environment without a launcher billing filter.
+- Both Pi profiles load `pi-web-search@1.7.0` from Pi settings. AX writes
+  the existing `openai-codex/gpt-6.1-terra` search model to Pi's
+  `web-search.json`; no launcher or new extension is needed.
 
 ### 4. Remove the Herdr configuration AX manages
 
@@ -109,8 +114,8 @@ configuration. The installed Herdr app is left alone.
 - `/side` is removed with `side.ts`; it opens a Herdr tab and has no Orca
   replacement in this change.
 - `/new-space` is removed; Orca's own new-workspace flow replaces it.
-- The launcher's `web_search` and copy-message extensions are not loaded for
-  Orca sessions. Independently configured tools are unaffected.
+- The launcher's copy-message extension is not loaded for Orca sessions.
+  Independently configured tools are unaffected.
 - `delivery.ts cleanup` is removed; Orca's workspace removal replaces it and
   still needs the user's explicit word.
 

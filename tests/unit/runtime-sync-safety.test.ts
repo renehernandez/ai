@@ -298,6 +298,11 @@ test("hook sync installs only the selected profile's Pi route table as routes.js
       '{"coordinator":{"label":"Coordinator","routes":["opus:medium"]}}',
     );
     const installed = join(input.installRoot, "agents/hooks/pi");
+    mkdirSync(installed, { recursive: true });
+    writeFileSync(
+      join(installed, "provider-route.ts"),
+      "// Old synced helper.\n",
+    );
     for (const profile of ["personal", "work"]) {
       syncRuntime({ ...input, profile });
       assert.equal(

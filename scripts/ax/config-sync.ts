@@ -135,6 +135,7 @@ const CONFIG_TARGETS = {
   pi: "~/.pi/agent/settings.json",
   piModels: "~/.pi/agent/models.json",
   piClaudeBridge: "~/.pi/agent/claude-bridge.json",
+  piWebSearch: "~/.pi/agent/web-search.json",
 } as const;
 
 export function inspectManagedConfigs(
