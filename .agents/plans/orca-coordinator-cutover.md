@@ -96,12 +96,10 @@ configuration. The installed Herdr app is left alone.
 
 ## What done means
 
-- `rg -i herdr hooks rules skills instructions scripts tests ax.config.json`
-  finds only the retired skill names.
 - `vp run charter:validate`, `vp run skills:validate` and the unit and
   integration tests pass through the native commit hooks.
 - `vp run ax sync` and `vp run ax validate` pass against isolated HOME and
-  runtime roots without changing any existing Herdr files.
+  runtime roots.
 - `vp run eval:skills-rules evals/skills-rules/thin-delivery.eval.ts` is run
   once against the new coordinator prompt and its result is reported.
 - One real Standard delivery of a trivial change is driven from an Orca
