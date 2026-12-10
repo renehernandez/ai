@@ -24,10 +24,29 @@ function shellDenial(command: unknown, cwd: string): string | undefined {
   if (deletion) return `Deletion policy: ${deletion.detail}`;
 }
 
+function mcpDenial(
+  name: string,
+  input: Record<string, unknown>,
+): string | undefined {
+  if (name === "mcp" && input.action !== undefined)
+    return "MCP configuration and authentication actions require explicit operator handling";
+  const nestedMcp = /^mcp__.+__.+$/u.test(name);
+  const tool = nestedMcp ? name : name === "mcp" ? input.tool : undefined;
+  if (
+    typeof tool === "string" &&
+    /(?:^|[^a-z])(?:create_agent|update_agent|respond_to_permission)$/u.test(
+      tool,
+    )
+  )
+    return "Use the managed session commands for agent launches";
+}
+
 export default function enforcement(pi: Pi): void {
-  pi.on("tool_call", (event, ctx) => {
-    if (event.toolName !== "bash") return;
-    const reason = shellDenial(event.input.command, ctx.cwd);
+  pi.on("tool_call", ({ toolName, input }, ctx) => {
+    const reason =
+      toolName === "bash"
+        ? shellDenial(input.command, ctx.cwd)
+        : mcpDenial(toolName, input);
     if (reason) return { block: true, reason };
   });
   pi.on("user_bash", (event, ctx) => {

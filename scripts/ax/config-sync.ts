@@ -148,7 +148,6 @@ export function inspectManagedConfigs(
   try {
     for (const tool of resolveToolConfigs(input)) {
       const observed = readObserved(tool);
-      if (!observed) continue;
       const drift = compareTool(observed.content, tool);
       tools[tool.name] = {
         target: tool.target,
@@ -261,7 +260,6 @@ function prepareCore(
   }
   for (const tool of configs) {
     const observed = readObserved(tool);
-    if (!observed) continue;
     const drift = compareTool(observed.content, tool);
     let candidate = observed.content;
     if (drift.length > 0) {
@@ -296,7 +294,9 @@ function prepareCore(
       original: observed.content,
       originalMode: observed.mode,
       originalHash:
-        observed.content === undefined ? ABSENT_HASH : hashPath(tool.target),
+        tool.createOnly || observed.content === undefined
+          ? ABSENT_HASH
+          : hashPath(tool.target),
       candidate,
       report,
     });
@@ -362,13 +362,14 @@ function resolveToolConfigs(input: ManagedConfigOptions): ResolvedToolConfig[] {
       );
     }
     const target = join(home, expectedTarget.slice(2));
-    if (!declaration.createOnly) assertTargetSafe(target, home);
     const leaves = isToml(name)
       ? flattenManagedLeaves(name, declaration.managed)
       : resolveJsonPaths(name, declaration, home);
     if (leaves.length === 0) {
       throw new Error(`managed_config_empty: ${name}`);
     }
+    if (declaration.createOnly && lstatIfExists(target)) continue;
+    assertTargetSafe(target, home);
     resolved.push({
       name: supportedName,
       target,
@@ -498,15 +499,12 @@ function assertTargetSafe(target: string, home: string): void {
   }
 }
 
-function readObserved({ target, home, createOnly }: ResolvedToolConfig):
-  | {
-      content?: string;
-      mode?: number;
-    }
-  | undefined {
-  const stats = lstatIfExists(target);
-  if (createOnly && stats) return;
+function readObserved({ target, home }: ResolvedToolConfig): {
+  content?: string;
+  mode?: number;
+} {
   assertTargetSafe(target, home);
+  const stats = lstatIfExists(target);
   if (!stats) {
     return {};
   }
@@ -519,7 +517,6 @@ function readObserved({ target, home, createOnly }: ResolvedToolConfig):
 function assertOriginalUnchanged(entry: PreparedCandidate): void {
   const observed = readObserved(entry.tool);
   if (
-    !observed ||
     observed.content !== entry.original ||
     observed.mode !== entry.originalMode ||
     hashPath(entry.tool.target) !== entry.originalHash

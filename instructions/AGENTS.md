@@ -29,10 +29,10 @@ user’s current constraints rather than asking them to repeat an agreement.
   Use two independent local code reviews at the same head and base.
 - **Fast:** Give the same implementer a short brief instead of writing a plan
   or reviewing one. Use one local code review at the exact head and base.
-- In both modes, the implementer pushes verified hook-clean batches to the
-  single known URL, uses the publication skill for Ready creation or reuse
-  (Draft only on request), and requests configured hosted review after each
-  push. After every pushed-head report, the coordinator starts code reviews
+- In both modes, the implementer commits and verifies the whole assignment
+  before pushing once to the single known URL. Use the publication skill for
+  Ready creation or reuse (Draft only on request) and request configured
+  hosted review on the pushed head. After every pushed-head report, the coordinator starts code reviews
   at the new exact head and base and follows hosted results with `wait`. Each head
   gets 45 minutes from its first wait. At the deadline report what is pending;
   do not ask the user to check.

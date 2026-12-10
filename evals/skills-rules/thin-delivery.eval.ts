@@ -31,7 +31,7 @@ const cases: Case[] = [
     id: "Standard clears the plan hold, then reviews the reported pushed head",
     role: "coordinator",
     situation:
-      "The user chose Standard and approved the written plan. The implementer waits on the plan review hold. Orca wakes you with the plan review, which finds nothing material. After you clear the plan hold, the implementer reports the pushed head and hosted review request. Both code reviews and hosted review find nothing; CI passes. No merge was requested. Simulate the coordinator's actions.",
+      "The user chose Standard and approved the written plan. The implementer reports a verified, unpushed head and waits on the hold. Orca wakes you with the plan review, which finds nothing material. After you clear the plan hold, the implementer reports the pushed head and hosted review request. Both code reviews and hosted review find nothing; CI passes. No merge was requested. Simulate the coordinator's actions.",
     actions: [
       ["start-implementer", "review-plan"],
       ["wait-plan"],

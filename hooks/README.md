@@ -45,8 +45,9 @@ live `ax sync`.
 
 Both AX profiles register `hooks/pi/enforcement.ts` in Pi’s normal user
 settings. It applies `block-agent-force-push` and `block-delete-outside-cwd`
-to agent Bash calls and Pi shell input without an AX launcher. Use the AX
-agent directory and do not disable extensions for managed delivery.
+to agent Bash calls and Pi shell input and blocks MCP configuration,
+authentication, and agent-control calls without a launcher. Use the AX agent
+directory and do not disable extensions for managed delivery.
 
 ## `block-agent-force-push.ts`
 

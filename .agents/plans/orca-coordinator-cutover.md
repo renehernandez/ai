@@ -85,12 +85,14 @@ configuration. The installed Herdr app is left alone.
   files under `~/.config/herdr-app` or `~/.config/herdr-core`. Keep the
   Brewfile cask and the `bin/bootstrap` `hc` install.
 
-### 5. Keep the two safety guards under Orca (approved extra)
+### 5. Keep the safety guards under Orca (approved extra)
 
 - Load the force-push guard and the delete-outside-worktree guard in every Pi
   session, including ones Orca starts without the AX launcher. Reuse the
   existing `hooks/block-agent-force-push.ts` and
   `hooks/block-delete-outside-cwd.ts` logic; do not rewrite it.
+- Keep the existing MCP denials without roles: block configuration and
+  authentication actions and agent-control calls through MCP.
 - Proof: in a Pi session started with isolated HOME and no launcher, a
   force-push command and a delete outside the worktree are both refused.
 
