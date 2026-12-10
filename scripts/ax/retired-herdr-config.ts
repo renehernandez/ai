@@ -53,6 +53,7 @@ export function stageHerdrRetirement(home: string, staging: string) {
     path: string,
     parentPath: string[],
     entries: Record<string, unknown>,
+    pruneEmptyParent = false,
   ): void {
     const observed = inspect(path, false);
     if (!observed) return;
@@ -66,7 +67,10 @@ export function stageHerdrRetirement(home: string, staging: string) {
       notes.push(`Kept ~/${path}: invalid JSON`);
       return;
     }
-    const parent = valueAtPath(parsed, parentPath).value;
+    const owner = valueAtPath(parsed, parentPath.slice(0, -1)).value;
+    const name = parentPath[parentPath.length - 1];
+    if (!isPlainObject(owner) || !Object.hasOwn(owner, name)) return;
+    const parent = owner[name];
     if (!isPlainObject(parent)) return;
     let changed = false;
     for (const [key, expected] of Object.entries(entries)) {
@@ -81,6 +85,8 @@ export function stageHerdrRetirement(home: string, staging: string) {
       changed = true;
     }
     if (!changed) return;
+    if (pruneEmptyParent && Object.keys(parent).length === 0)
+      delete owner[name];
     const candidatePath = join(
       staging,
       `retired-config-${operations.length}.json`,
@@ -120,6 +126,10 @@ export function stageHerdrRetirement(home: string, staging: string) {
       "mod.json",
       "model.js",
       extraFile,
+      // Herdr generates these files in each mod folder.
+      "jsconfig.json",
+      "gpui-kit.d.ts",
+      "herdr.d.ts",
     ]);
     const entries = readdirSync(observed.target, { withFileTypes: true });
     if (entries.every((entry) => entry.isFile() && owned.has(entry.name))) {
@@ -136,7 +146,7 @@ export function stageHerdrRetirement(home: string, staging: string) {
   }
 
   retireJson(`${app}/keys.json`, ["global"], shortcuts);
-  retireJson(`${app}/programs.json`, ["programs", "pi"], { run: launch });
+  retireJson(`${app}/programs.json`, ["programs", "pi"], { run: launch }, true);
   retireMod("projects", "trust.js");
   retireMod("projects-edit", "edit.js");
   retirePath(`${app}/layouts/projects.json`);

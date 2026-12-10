@@ -324,7 +324,7 @@ test("top-level sync applies the selected profile's configs and Pi route table",
     const kept = new Map([
       [join(templates, "reviewer.md"), "custom template\n"],
       [join(app, "mods/other/main.js"), "unrelated mod\n"],
-      [join(app, "mods/projects-edit/jsconfig.json"), "app-owned sidecar\n"],
+      [join(app, "mods/projects-edit/notes.md"), "user-owned file\n"],
       [join(app, "layouts/my-projects.json"), "{}\n"],
     ]);
     const linkedTemplate = join(templates, "ax-linked.md");
@@ -351,7 +351,7 @@ test("top-level sync applies the selected profile's configs and Pi route table",
         programs,
         JSON.stringify({
           programs: {
-            pi: { run: launch, label: "Custom Pi name" },
+            pi: { run: launch },
             other: { run: ["other"] },
           },
         }),
@@ -361,9 +361,25 @@ test("top-level sync applies the selected profile's configs and Pi route table",
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, content);
     }
+    const generated = ["projects", "projects-edit"].flatMap((mod) =>
+      ["jsconfig.json", "gpui-kit.d.ts", "herdr.d.ts"].map((name) =>
+        join(app, "mods", mod, name),
+      ),
+    );
+    for (const path of generated) writeFileSync(path, "app-generated\n");
     symlinkSync(join(templates, "reviewer.md"), linkedTemplate);
     mkdirSync(dirname(settings), { recursive: true });
     for (const profile of ["personal", "work"] as const) {
+      if (profile === "work")
+        writeFileSync(
+          programs,
+          JSON.stringify({
+            programs: {
+              pi: { run: launch, label: "Custom Pi name" },
+              other: { run: ["other"] },
+            },
+          }),
+        );
       writeFileSync(
         settings,
         JSON.stringify({
@@ -416,17 +432,29 @@ test("top-level sync applies the selected profile's configs and Pi route table",
       });
       assert.deepEqual(JSON.parse(readFileSync(programs, "utf8")), {
         programs: {
-          pi: { label: "Custom Pi name" },
+          ...(profile === "work" ? { pi: { label: "Custom Pi name" } } : {}),
           other: { run: ["other"] },
         },
       });
+      assert.ok(report.changedPaths.includes(programs));
       assert.ok(
         report.retirementNotes.includes(
           "Kept ~/.config/herdr-app/keys.json global.cmd-k cmd-s: user-changed value",
         ),
       );
+      assert.ok(
+        report.retirementNotes.includes(
+          "Kept ~/.config/herdr-app/mods/projects-edit: contains files AX did not install",
+        ),
+      );
+      assert.ok(
+        !report.retirementNotes.some((note: string) =>
+          note.startsWith("Kept ~/.config/herdr-app/mods/projects:"),
+        ),
+      );
+      for (const path of generated) assert.equal(existsSync(path), false, path);
       assert.ok(lstatSync(linkedTemplate).isSymbolicLink());
-      for (const path of [keys, programs, ...retired])
+      for (const path of [keys, ...retired])
         assert.equal(
           report.changedPaths.includes(path),
           profile === "personal",
