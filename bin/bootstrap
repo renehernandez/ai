@@ -161,6 +161,10 @@ Bootstrap complete for profile "$profile".
 Remaining manual steps:
   - After a PATH change, run \`hc server restart\`; running terminals keep going.
   - Open a Pi chat in Orca for managed delivery.
+  - Old AX entries that run launch.ts planner now fail. Remove them by hand:
+      global["cmd-n"] in ~/.config/herdr-app/keys.json
+      programs.pi.run in ~/.config/herdr-app/programs.json
+      AX's ax-plan*.md templates in ~/.config/herdr-core/templates
   - Sign in where needed with Pi's /login.
 EOF
 if [[ "$profile" == work ]]; then

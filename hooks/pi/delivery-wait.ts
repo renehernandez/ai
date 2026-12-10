@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   type Command,
   gitlabPipeline,
+  isOid,
   probeHosted,
   probeLightweight,
   type ProbeOptions,
@@ -10,9 +11,6 @@ import {
   snapshotCommand,
   summarizeGitLabCI,
 } from "../../skills/finish/scripts/hosted-probe.ts";
-function requireThat(value: unknown, reason: string): asserts value {
-  if (!value) throw new Error(reason);
-}
 
 const minute = 60_000;
 export const maxWait = 45 * minute;
@@ -54,7 +52,7 @@ function targetProbe(options: Options, run: Command): Observation {
   try {
     const [repository, githubNumber] = url.pathname.split("/pull/");
     if (url.hostname === "github.com" && /^\d+\/?$/u.test(githubNumber ?? "")) {
-      requireThat(target, "Missing target branch");
+      if (!target) throw new Error("Missing target branch");
       const checks = JSON.parse(
         run("gh", [
           "api",
@@ -79,10 +77,8 @@ function targetProbe(options: Options, run: Command): Observation {
           !["success", "neutral", "skipped"].includes(check.conclusion),
       );
       const findings = failed.flatMap((check: { id: number }) => {
-        requireThat(
-          Number.isSafeInteger(check.id),
-          "Failed workflow run ID missing",
-        );
+        if (!Number.isSafeInteger(check.id))
+          throw new Error("Failed workflow run ID missing");
         const jobs = JSON.parse(
           run("gh", [
             "api",
@@ -110,7 +106,7 @@ function targetProbe(options: Options, run: Command): Observation {
       };
     }
     const mr = url.pathname.match(/^\/(.+)\/-\/merge_requests\/\d+\/?$/u);
-    requireThat(mr && target, "Unsupported target pipeline artifact");
+    if (!mr || !target) throw new Error("Unsupported target pipeline artifact");
     const project = encodeURIComponent(mr[1]);
     const api = (path: string) =>
       JSON.parse(run("glab", ["api", "--hostname", url.hostname, path]));
@@ -160,24 +156,26 @@ export async function waitHosted(
   const { head, artifactUrl, deadline, reviewer, ciPolicy, target } = options;
   const url = new URL(artifactUrl);
   const gitlab = /^\/.+\/-\/merge_requests\/\d+\/?$/u.test(url.pathname);
-  requireThat(
-    /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(head) &&
-      url.protocol === "https:" &&
-      !url.username &&
-      !url.password &&
-      !url.search &&
-      !url.hash &&
-      (gitlab ||
-        (url.hostname === "github.com" &&
-          /^\/[^/]+\/[^/]+\/pull\/\d+\/?$/u.test(url.pathname))) &&
-      ["required", "not-required", "none"].includes(ciPolicy) &&
-      (!reviewer || ["genie", "nitro"].includes(reviewer)) &&
-      (!reviewer || options.botLogin) &&
-      options.policyEvidence.trim() &&
-      Number.isFinite(deadline) &&
-      deadline <= now() + maxWait,
-    "Wait requires an exact artifact, full head, known CI/reviewer policy, and a deadline no more than 45 minutes away",
-  );
+  const valid =
+    isOid(head) &&
+    url.protocol === "https:" &&
+    !url.username &&
+    !url.password &&
+    !url.search &&
+    !url.hash &&
+    (gitlab ||
+      (url.hostname === "github.com" &&
+        /^\/[^/]+\/[^/]+\/pull\/\d+\/?$/u.test(url.pathname))) &&
+    ["required", "not-required", "none"].includes(ciPolicy) &&
+    (!reviewer || ["genie", "nitro"].includes(reviewer)) &&
+    (!reviewer || options.botLogin) &&
+    options.policyEvidence.trim() &&
+    Number.isFinite(deadline) &&
+    deadline <= now() + maxWait;
+  if (!valid)
+    throw new Error(
+      "Wait requires an exact artifact, full head, known CI/reviewer policy, and a deadline no more than 45 minutes away",
+    );
   const snapshot =
     io.snapshot ??
     ((budget) =>

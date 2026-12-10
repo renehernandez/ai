@@ -205,6 +205,13 @@ AX no longer manages Herdr configuration. Existing files under
 `~/.config/herdr-app` and `~/.config/herdr-core` are neither updated nor
 removed. Bootstrap still installs the app and `hc`.
 
+Entries left by an earlier AX sync that run `launch.ts planner` now fail
+because the launcher was removed. If present, remove these entries by hand:
+
+- `global["cmd-n"]` in `~/.config/herdr-app/keys.json`
+- `programs.pi.run` in `~/.config/herdr-app/programs.json`
+- AX's `ax-plan*.md` templates in `~/.config/herdr-core/templates`
+
 ## Use Pi with Orca
 
 Open a Pi chat in Orca with the normal AX-synced Pi agent directory. The

@@ -182,6 +182,12 @@ export function snapshotCommand(budget = snapshotBudgetMs): Command {
   };
 }
 
+export function isOid(value: unknown): value is string {
+  return (
+    typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(value)
+  );
+}
+
 /** One read-only snapshot. `completed` means collected, never semantically approved. */
 export function probeHosted(
   options: ProbeOptions,
@@ -199,7 +205,7 @@ export function probeHosted(
   };
   try {
     if (
-      !/^[a-f0-9]{40,64}$/.test(options.head) ||
+      !isOid(options.head) ||
       !options.policyEvidence.trim() ||
       (options.reviewer && !options.botLogin)
     )
@@ -253,7 +259,7 @@ function gitlabEndpoint(
     url.password ||
     url.search ||
     url.hash ||
-    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(options.head) ||
+    !isOid(options.head) ||
     (nitro &&
       (url.hostname !== "git.fullscript.io" ||
         options.reviewer !== "nitro" ||
