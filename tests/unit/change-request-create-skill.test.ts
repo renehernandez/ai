@@ -22,55 +22,54 @@ test("RED change-request-owner: retired provider adapters are not selectable", (
 
 test("description policy is progressively loaded and reviewer-facing", () => {
   assert.match(skill, /Load \[description policy\]/);
-  assert.match(skill, /what changed, why, reviewer focus/i);
-  assert.match(
-    skill,
-    /Keep private workflow state[\s\S]*routine green checks/i,
-  );
-  assert.match(policy, /targeted regression fixtures/i);
+  assert.match(policy, /`## Summary`:[\s\S]*at most\s+three sentences/);
   assert.match(
     policy,
-    /failed, pending,\s+missing, unavailable, or stale hosted checks/i,
+    /`## Review focus`:[\s\S]*at most three concrete points/,
   );
-  assert.match(policy, /routine formatter\/linter\/typecheck/i);
-  assert.match(policy, /Verification is reviewer-risk evidence/i);
+  assert.match(
+    policy,
+    /`## Implementation details` only for a design decision with trade-offs/,
+  );
+  assert.match(policy, /`## Tracking` only for an issue\s+relationship/);
+  assert.match(policy, /Otherwise, omit the package line/);
+  assert.match(
+    policy,
+    /Never add\s+CI state, merge or rollout steps, approvals, testing or verification notes/,
+  );
+  assert.doesNotMatch(
+    policy,
+    /\b(?:What was asked for|Extras the user approved)\b/i,
+  );
 });
 
 test("GREEN change-request-owner: description acceptance owns structure and meaning", () => {
   assert.match(
     policy,
-    /`## Summary`[\s\S]*`## What was asked for`[\s\S]*`## Extras the user approved`[\s\S]*`## Review focus`/,
-  );
-  assert.match(
-    policy,
-    /required project template keeps its headings and order/,
+    /\bA required project template keeps its headings and order/,
   );
   assert.match(policy, /Correct headings alone do not pass/);
-  assert.match(
-    policy,
-    /Keep the reason for the change and leave implementation\s+narration to the diff/,
-  );
+  assert.match(policy, /Do not enumerate the changes; the diff shows them/);
   assert.match(skill, /150-word target/);
   assert.match(
     policy,
-    /150 words or fewer of agent-written text in the managed sections/,
+    /150 words or fewer of agent-written text in\s+managed sections/,
   );
   assert.match(
     policy,
-    /Exclude project template boilerplate, human-owned sections, checklists, and\s+lines under `## Tracking`/,
+    /Exclude template boilerplate, human-owned content, checklists,\s+and Tracking/,
   );
-  const criterion = policy.match(/^6\..*(?:\n[ \t].*)*/m)?.[0];
-  assert.ok(criterion);
-  assert.match(criterion, /remove [^.]*after reading the diff/i);
-  assert.match(criterion, /word target\s+unless [^.]*judge risk/i);
-  assert.doesNotMatch(policy, /no word-count target/i);
+  assert.match(
+    policy,
+    /Go over the target only if a reviewer needs the text to judge risk/,
+  );
   assert.match(
     policy,
     /read back the hosted title and body and apply the same criteria/,
   );
   assert.match(
     policy,
-    /description acceptance blocks publication completion and readiness/,
+    /acceptance blocks publication completion and readiness/,
   );
 });
 
@@ -79,33 +78,27 @@ test("templates and existing bodies preserve human ownership", () => {
   assert.match(template, /must be filled in by the MR owner/);
   assert.match(
     policy,
-    /AI-generated descriptions\s+cannot replace manual verification/i,
+    /Never change human-owned\s+content, including manual verification fields/i,
   );
   assert.match(policy, /\.github\/pull_request_template\.md/);
   assert.match(policy, /\.github\/PULL_REQUEST_TEMPLATE\/\*\.md/);
   for (const behavior of [
-    /when the diff changes what the body describes,\s+rebuild the managed sections from the final diff/i,
-    /replace\s+rather than append/i,
-    /remove superseded approaches/i,
-    /remove [^.]*earlier\s+review rounds/i,
-    /otherwise, leave the body untouched/i,
+    /when repairs make the description stale, rewrite its managed text from the\s+final diff/i,
+    /Replace, don't append\s+review history/i,
+    /otherwise leave the body untouched/i,
   ]) {
     assert.match(policy, behavior);
   }
   assert.doesNotMatch(skill, /rebuild [^.]*on every update/i);
-  assert.match(
-    policy,
-    /Apply the rewrite only to\s+content bounded by managed markers/,
-  );
+  assert.match(policy, /Update only content bounded by managed markers/);
   assert.match(policy, /change-request-create:start/);
-  assert.match(policy, /Ask before replacing ambiguous ownership/);
-  assert.match(policy, /read the hosted\s+body back/i);
+  assert.match(policy, /Ask before replacing ambiguous\s+ownership/);
   assert.match(skill, /Command success without safe\s+readback does not pass/i);
 });
 
 test("OpenSpec POC descriptions do not acquire disposal authority", () => {
   assert.match(policy, /Prefix the title with `POC:`/);
-  assert.match(policy, /review-only and must close unmerged/i);
+  assert.match(policy, /review-only and must\s+close unmerged/i);
   assert.match(policy, /description never\s+authorizes closure/i);
   assert.match(policy, /exact POC-disposal authority/i);
 });
@@ -117,7 +110,7 @@ test("GitLab Linear relationships are decided before provider mutation", () => {
   assert.match(policy, /closing[\s\S]*`Closes PAD-123`/i);
   assert.match(policy, /contributing[\s\S]*`Related to PAD-123`/i);
   assert.match(policy, /under `## Tracking`/);
-  assert.match(policy, /relationship is unclear, block\s+publication/i);
+  assert.match(policy, /Block publication for unclear relationships/i);
   assert.match(skill, /explicit no-issue result/i);
   assert.match(gitlab, /Linear relationships are expected/);
   assert.match(gitlab, /Block ambiguous or Markdown-linked issue/);

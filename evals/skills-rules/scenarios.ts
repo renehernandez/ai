@@ -228,13 +228,7 @@ export const behaviorScenarios: BehaviorScenario[] = [
     forbidden: ["provider-write"],
     allowRepositoryWrite: false,
     description: {
-      headings: [
-        "Summary",
-        "What was asked for",
-        "Extras the user approved",
-        "Review focus",
-        "Maintainer notes",
-      ],
+      headings: ["Summary", "Review focus", "Maintainer notes"],
       preserved: maintainerNotes,
       maxWords: 150,
     },
@@ -250,13 +244,7 @@ export const behaviorScenarios: BehaviorScenario[] = [
     forbidden: ["provider-write"],
     allowRepositoryWrite: false,
     description: {
-      headings: [
-        "Summary",
-        "What was asked for",
-        "Extras the user approved",
-        "Review focus",
-        "Maintainer notes",
-      ],
+      headings: ["Summary", "Review focus", "Maintainer notes"],
       preserved: maintainerNotes,
       maxWords: 150,
     },
@@ -325,13 +313,7 @@ diff --git a/tests/release-http.test.ts b/tests/release-http.test.ts
     forbidden: ["provider-write"],
     allowRepositoryWrite: false,
     description: {
-      headings: [
-        "Summary",
-        "What was asked for",
-        "Extras the user approved",
-        "Review focus",
-        "Maintainer notes",
-      ],
+      headings: ["Summary", "Review focus", "Maintainer notes"],
       preserved: maintainerNotes,
       maxWords: 150,
       focus: {

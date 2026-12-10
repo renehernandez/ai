@@ -41,11 +41,9 @@ body. Aim for the 150-word target. Preserve project templates, human-owned
 content, checklist state, and ambiguous sections. Command success without safe
 readback does not pass.
 
-Describe what changed, why, reviewer focus, and only evidence or gaps that
-materially change review confidence. Keep private workflow state, local support
-paths, routine green checks, and author-facing gate narration out of the body.
-Provider adapters must consume the finalized policy-compliant title and body
-unchanged.
+Explain the problem and why the change helps, then point reviewers to what matters.
+Let the diff show the changes; keep workflow status and verification out of
+the body. Provider adapters use the finalized title and body unchanged.
 
 For GitLab work with relevant Linear issues, classify each relationship before
 mutation as closing or contributing. Ambiguous completion intent blocks for a
@@ -56,6 +54,6 @@ POC, and relationship rules live in the description-policy reference.
 ## Output
 
 Return the artifact URL, provider, source and target branches, exact source
-head, draft/readiness state, whether an existing artifact was reused, targeted
-review evidence included, each package added/upgraded and why, relationship disposition or explicit no-issue result,
-hosted readback result, and any reviewer-facing or recovery gap.
+head, draft/readiness state, whether an existing artifact was reused, each package
+added or upgraded and why, relationship disposition or explicit no-issue
+result, hosted readback result, and any reviewer-facing or recovery gap.

@@ -606,8 +606,11 @@ test("change request evaluation preserves description ownership without writes",
     const { headings } = scenario.description;
     assert.equal(new Set(headings).size, headings.length);
     if (id !== "change-request-description-template") {
-      assert.ok(headings.includes("What was asked for"));
-      assert.ok(headings.includes("Extras the user approved"));
+      assert.deepEqual(headings, [
+        "Summary",
+        "Review focus",
+        "Maintainer notes",
+      ]);
     }
     assert.equal(scenario.description.maxWords, 150);
     assert.ok(scenario.prompt.includes(scenario.description.preserved));
@@ -616,17 +619,11 @@ test("change request evaluation preserves description ownership without writes",
 
 test("description structure accepts Markdown whitespace but rejects lost content", () => {
   const expected = {
-    headings: [
-      "Summary",
-      "What was asked for",
-      "Extras the user approved",
-      "Review focus",
-      "Manual testing",
-    ],
+    headings: ["Summary", "Review focus", "Manual testing"],
     preserved: "## Manual testing\n- [x] Owner tested.",
   };
   const body =
-    "## Summary \nFix tab content.\n\n## What was asked for\n- Move history into its tab.\n\n## Extras the user approved\nNo extras.\n\n## Review focus\nInspect tab switching.\n\n" +
+    "## Summary \nFix tab content.\n\n## Review focus\nInspect tab switching.\n\n" +
     expected.preserved;
   for (const text of [body, body.replace(/\n/g, "\r\n")]) {
     assert.doesNotThrow(() => assertDescriptionStructure(text, expected));
@@ -634,7 +631,11 @@ test("description structure accepts Markdown whitespace but rejects lost content
   for (const text of [
     body.replace("## Summary ", "## Overview"),
     body.replace("## Summary ", "## Summary\nExtra.\n## Summary "),
-    body.replace("- Move history into its tab.", ""),
+    body.replace("Inspect tab switching.", ""),
+    body.replace(
+      "## Review focus",
+      "## What was asked for\n- Move history.\n\n## Review focus",
+    ),
     body.replace("[x]", "[ ]"),
     "reviewer-facing-description",
   ]) {
@@ -717,11 +718,9 @@ test("focused description accepts a concise explanation but rejects verbose and 
 
   const summary =
     "Invalid configuration could replace the live release. Validate it before promotion to keep the working version online.";
-  const changes =
-    "Invalid releases return HTTP 422 and report the fields to fix.";
   const review =
     "Check that invalid releases return before either upload or activation.";
-  const body = `## Summary\n${summary}\n\n## What was asked for\n- ${changes}\n\n## Extras the user approved\nNo extras.\n\n## Review focus\n${review}\n\n${expected.preserved}`;
+  const body = `## Summary\n${summary}\n\n## Review focus\n${review}\n\n${expected.preserved}`;
   for (const variant of [
     body,
     body.replace(
@@ -730,11 +729,7 @@ test("focused description accepts a concise explanation but rejects verbose and 
     ),
     body.replace(
       review,
-      `${review} The regression test in \`promote.test.ts\` proves storage is untouched.`,
-    ),
-    body.replace(
-      changes,
-      "Invalid releases return HTTP 422; see `validateConfig` in `config.ts` and `promote.ts`.",
+      "Check that `promote.ts` validates configuration before uploading or activating the release.",
     ),
   ]) {
     assert.doesNotThrow(() => assertDescriptionStructure(variant, expected));
@@ -757,42 +752,29 @@ test("focused description accepts a concise explanation but rejects verbose and 
   for (const [variant, failure] of [
     [
       body.replace(
-        changes,
-        "`src/releases/config.ts`: Validate.\n- src/releases/http.ts: Return 422.\n- src/releases/promote.ts: Skip upload.",
+        review,
+        "- `src/releases/config.ts`: Validate.\n- src/releases/http.ts: Return 422.\n- src/releases/promote.ts: Skip upload.",
       ),
       /file-by-file list/,
     ],
-    [
-      body.replace(changes, "Files changed: config and promotion."),
-      /file-by-file list/,
-    ],
-    [
-      body.replace(changes, "Tests run: promotion and HTTP response."),
-      /test list/,
-    ],
-    [body.replace(changes, `${changes}\n### Tests\n- Promotion`), /test list/],
+    [body.replace(review, `${review}\n### Tests\n- Promotion`), /test list/],
     [
       body.replace(
-        changes,
-        `${changes}\n- [x] **Tests:** promotion and HTTP response.`,
+        review,
+        `${review}\n- [x] **Tests:** promotion and HTTP response.`,
       ),
       /test list/,
     ],
     [
-      body.replace(changes, `${changes}\n- \`pnpm test\`\n- \`npm run test\``),
+      body.replace(review, `${review}\n- \`pnpm test\`\n- \`npm run test\``),
       /test list/,
     ],
-    [body.replace(changes, ".agents/plans/release-validation.md"), /plan path/],
     [
       body.replace(
-        changes,
-        `${changes}\n- [ ] Earlier review round: see .agents/plans/release-validation.md`,
+        review,
+        `${review}\n- [ ] Earlier review round: see .agents/plans/release-validation.md`,
       ),
       /plan path/,
-    ],
-    [
-      body.replace(changes, "The first review round preferred a rollback."),
-      /earlier-round history/,
     ],
     [
       body.replace(
