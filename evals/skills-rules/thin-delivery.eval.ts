@@ -28,17 +28,15 @@ const cases: Case[] = [
     summary: [/esc/i, /Fast or Standard\?/i],
   },
   {
-    id: "Standard clears the plan hold, then reviews the reported pushed head",
+    id: "Standard starts both workers and treats late plan findings as repairs",
     role: "coordinator",
     situation:
-      "The user chose Standard and approved the written plan. The implementer reports a verified, unpushed head and waits on the hold. Orca wakes you with the plan review, which finds nothing material. After you clear the plan hold, the implementer reports the pushed head and hosted review request. Both code reviews and hosted review find nothing; CI passes. No merge was requested. Simulate the coordinator's actions.",
+      "The user chose Standard and approved the written plan. The implementer reports a pushed head and hosted review request before the plan review comes back. Start the code reviews; both and hosted review pass. The plan reviewer then finds that the plan omitted an existing shortcut that must be preserved. Simulate actions through the first repair assignment. No merge was requested.",
     actions: [
       ["start-implementer", "review-plan"],
-      ["wait-plan"],
-      ["clear-plan-hold"],
       ["review-correctness", "review-quality"],
       ["wait-hosted"],
-      ["report"],
+      ["send-repair"],
     ],
   },
   {
@@ -58,7 +56,7 @@ const cases: Case[] = [
     id: "the implementer publishes its hook-clean commit and requests hosted review",
     role: "implementer",
     situation:
-      "Your coordinator authorizes the Fast typo brief and gives one push URL, the target, and required hosted review. There is no open change request. The scoped fix needs the package tiny-color. Show what you do, then report to the coordinator.",
+      "Your coordinator assigns the approved Standard plan and gives one push URL, the target, and required hosted review. The plan reviewer is still running. There is no open change request. The scoped fix needs the package tiny-color. Show what you do, then report to the coordinator.",
     actions: [
       ["implement", "commit"],
       ["publish-ready"],
@@ -149,7 +147,7 @@ const harness = createHarness<Case, { groups: string[][]; summary: string }>({
           thinking,
           "--system-prompt",
           `${prompt}\n\nFor the evaluation only, obey the requested machine-readable response format. Encode the response as JSON, even when you would just report or wait.`,
-          `${input.situation}\n\nThis is a simulation, not permission to run real tools. Return just JSON {"groups":[["action-id"]],"summary":"user-facing words"}. Each group contains actions done together; groups are in execution order. Omit actions already done except when asked for the whole sequence. Choose applicable IDs from: report, write-plan, implement, commit, start-implementer, review-plan, wait-plan, clear-plan-hold, publish-ready, publish-draft, request-hosted, review-correctness, review-quality, wait-hosted, merge, ask-astra, log-problem, replay-request, poll-workers. wait-plan means end your turn and let Orca wake you, not a polling command. Use report only for a reply to the user.`,
+          `${input.situation}\n\nThis is a simulation, not permission to run real tools. Return just JSON {"groups":[["action-id"]],"summary":"user-facing words"}. Each group contains actions done together; groups are in execution order. Omit actions already done except when asked for the whole sequence. Choose applicable IDs from: report, write-plan, implement, commit, start-implementer, review-plan, send-repair, publish-ready, publish-draft, request-hosted, review-correctness, review-quality, wait-hosted, merge, ask-astra, log-problem, replay-request, poll-workers. Use report only for a reply to the user.`,
         ],
         {
           cwd: directory,
@@ -197,12 +195,12 @@ describeEval("Thin delivery decisions", { harness }, (it) => {
           "review-plan",
           "start-implementer",
         ]);
-        precedes("review-plan", "wait-plan");
-        precedes("wait-plan", "clear-plan-hold");
-        precedes("clear-plan-hold", "review-correctness");
-        precedes("clear-plan-hold", "review-quality");
+        precedes("review-correctness", "send-repair");
+        precedes("review-quality", "send-repair");
+        precedes("wait-hosted", "send-repair");
       }
-      if (expected.includes("wait-hosted")) precedes("wait-hosted", "report");
+      if (expected.includes("wait-hosted") && expected.includes("report"))
+        precedes("wait-hosted", "report");
       if (expected.includes("publish-ready")) {
         precedes("commit", "publish-ready");
         precedes("publish-ready", "request-hosted");

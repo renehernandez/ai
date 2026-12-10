@@ -17,8 +17,9 @@ configuration. The installed Herdr app is left alone.
   do not change that choice for the delivery.
 - The coordinator keeps the two-list format and never implements. Standard
   writes `.agents/plans/<slug>.md`, starts plan review with implementation,
-  and gets two local code reviews at the same head and base. Fast uses the
-  same implementer with a short inline brief, skips the plan file and plan
+  and gets two local code reviews at the same head and base. Plan review
+  does not delay the push; material plan findings go into normal repair
+  batches and must be resolved before merge. Fast uses the same implementer with a short inline brief, skips the plan file and plan
   review, and gets one local code review on `opus:medium`.
 - In either mode the implementer commits and verifies the whole assignment,
   pushes once, creates or reuses a Ready request on the first push, requests

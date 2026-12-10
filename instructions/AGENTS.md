@@ -25,8 +25,9 @@ user’s current constraints rather than asking them to repeat an agreement.
   "Fast or Standard?" Never choose for the user. Later questions and
   follow-ups do not change the mode for that delivery.
 - **Standard:** Write a short plan after go, then start the plan review and
-  implementer together. Resolve material plan findings before publishing.
-  Use two independent local code reviews at the same head and base.
+  implementer together. Plan review does not delay the push. Send material
+  plan findings as repairs and resolve them before merge. Use two independent
+  local code reviews at the same head and base.
 - **Fast:** Give the same implementer a short brief instead of writing a plan
   or reviewing one. Use one local code review at the exact head and base.
 - In both modes, the implementer commits and verifies the whole assignment
