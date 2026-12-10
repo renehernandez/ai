@@ -4,10 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import test, { type TestContext } from "node:test";
 import { readEvalLane } from "../../evals/skills-rules/lane.ts";
-import {
-  readEvalModel,
-  spaceNameEvalSelected,
-} from "../../evals/skills-rules/pi-model.ts";
+import { readEvalModel } from "../../evals/skills-rules/pi-model.ts";
 import { selectedProfilePayload } from "../../scripts/ax/profile-state.ts";
 
 test("eval runtime requires a supported runner", () => {
@@ -100,26 +97,6 @@ test("eval model selection fails as setup errors with the resolver's own text, n
   );
 });
 
-test("the space-name evals run unless only a legacy Codex or Claude lane is selected", (t) => {
-  for (const runner of ["codex", "claude"])
-    assert.equal(spaceNameEvalSelected({ AX_EVAL_RUNNER: runner }), false);
-  assert.equal(spaceNameEvalSelected({}), true);
-  assert.equal(
-    spaceNameEvalSelected({ AX_EVAL_RUNNER: "codex", AX_EVAL_FAMILY: "opus" }),
-    true,
-  );
-  assert.equal(
-    spaceNameEvalSelected({ AX_EVAL_RUNNER: "codex", AX_EVAL_PROFILE: "work" }),
-    true,
-  );
-  // The legacy lane needs no selected profile.
-  runtimeRoot(t);
-  assert.deepEqual(
-    readEvalLane({ AX_EVAL_RUNNER: "codex", AX_EVAL_MODEL: "gpt-test" }),
-    { runner: "codex", model: "gpt-test" },
-  );
-});
-
 // Relative static imports, bare side-effect imports, and re-exports, transitively; type-only ones load
 // nothing.
 function reachable(entries: string[]): Set<string> {
@@ -157,18 +134,14 @@ test("the import walker follows bare side-effect imports transitively and skips 
   assert.equal(reached.has(local("typed.ts")), false);
 });
 
-test("loading the space-name eval reaches neither the managed launcher, its policy, the hook guards, nor runtime sync", () => {
+test("loading the thin delivery eval reaches neither the hook guards nor runtime sync", () => {
   const reached = reachable([
-    "evals/skills-rules/space-name.eval.ts",
-    "evals/skills-rules/space-name-extension.ts",
+    "evals/skills-rules/thin-delivery.eval.ts",
     "evals/skills-rules/pi-model.ts",
     "evals/skills-rules/lane.ts",
     "evals/skills-rules/harness.ts",
   ]);
   for (const denied of [
-    "hooks/pi/launch.ts",
-    "hooks/pi/policy.ts",
-    "hooks/pi/side.ts",
     "hooks/pi/enforcement.ts",
     "hooks/block-agent-force-push.ts",
     "hooks/block-delete-outside-cwd.ts",
@@ -177,7 +150,6 @@ test("loading the space-name eval reaches neither the managed launcher, its poli
   ])
     assert.equal(reached.has(denied), false, denied);
   for (const owner of [
-    "hooks/pi/provider-route.ts",
     "scripts/ax/pi-families.ts",
     "scripts/ax/profile-state.ts",
   ])

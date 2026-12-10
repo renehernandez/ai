@@ -8,6 +8,7 @@
       "github-pr-create",
       "glab-mr-create",
       "handoff-brief",
+      "herdr-new-space",
       "herdr-orchestration",
       "merge-followthrough",
       "paseo-orchestration",
@@ -37,50 +38,13 @@
       "canonicalDir": "~/.agents/hooks"
     },
     "configs": {
-      "herdrApp": {
-        "target": "~/.config/herdr-app"
-      },
-      "herdrKeys": {
-        "target": "~/.config/herdr-app/keys.json",
+      "piWebSearch": {
+        "target": "~/.pi/agent/web-search.json",
+        "createOnly": true,
         "managedPaths": [
-          {
-            "path": ["global", "cmd-k cmd-p"],
-            "value": "mod.open:projects-edit"
-          },
-          {
-            "path": ["global", "cmd-k cmd-s"],
-            "value": "projects.new_space"
-          },
-          {
-            "path": ["global", "cmd-n"],
-            "value": {
-              "command": "space.new",
-              "args": {
-                "argv": [
-                  "sh",
-                  "-c",
-                  "exec node \"$HOME/.agents/hooks/pi/launch.ts\" planner"
-                ]
-              }
-            }
-          }
+          { "path": ["provider"], "value": "openai-codex" },
+          { "path": ["model"], "value": "gpt-6.1-terra" }
         ]
-      },
-      "herdrPrograms": {
-        "target": "~/.config/herdr-app/programs.json",
-        "managedPaths": [
-          {
-            "path": ["programs", "pi", "run"],
-            "value": [
-              "sh",
-              "-c",
-              "exec node \"$HOME/.agents/hooks/pi/launch.ts\" planner"
-            ]
-          }
-        ]
-      },
-      "herdrTemplates": {
-        "target": "~/.config/herdr-core/templates"
       },
       "mise": {
         "target": "~/.config/mise/config.toml",
@@ -149,13 +113,18 @@
             { "path": ["defaultThinkingLevel"], "value": "medium" },
             {
               "path": ["packages"],
-              "value": "npm:pi-claude-bridge@0.13.0",
+              "value": [
+                "npm:pi-claude-bridge@0.13.0",
+                "npm:pi-mcp-adapter@7.0.0",
+                "npm:pi-web-search@1.7.0"
+              ],
               "merge": "append-unique"
             },
             {
               "path": ["extensions"],
-              "value": "~/.agents/hooks/pi/side.ts",
-              "merge": "append-unique"
+              "value": "~/.agents/hooks/pi/enforcement.ts",
+              "merge": "append-unique",
+              "replaces": "~/.agents/hooks/pi/side.ts"
             },
             { "path": ["retry", "enabled"], "value": false },
             { "path": ["retry", "provider", "maxRetries"], "value": 0 },
@@ -207,9 +176,15 @@
           "target": "~/.pi/agent/settings.json",
           "managedPaths": [
             {
-              "path": ["extensions"],
-              "value": "~/.agents/hooks/pi/side.ts",
+              "path": ["packages"],
+              "value": ["npm:pi-mcp-adapter@7.0.0", "npm:pi-web-search@1.7.0"],
               "merge": "append-unique"
+            },
+            {
+              "path": ["extensions"],
+              "value": "~/.agents/hooks/pi/enforcement.ts",
+              "merge": "append-unique",
+              "replaces": "~/.agents/hooks/pi/side.ts"
             },
             { "path": ["hideThinkingBlock"], "value": true },
             { "path": ["quietStartup"], "value": "header" }
@@ -261,7 +236,6 @@
             "github-adapter-review",
             "gitlab-adapter-review",
             "glab-stacked-diffs",
-            "herdr-new-space",
             "linear-breakdown",
             "linear-project-overview",
             "linearis",

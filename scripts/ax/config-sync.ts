@@ -3,22 +3,17 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { userInfo } from "node:os";
-import { basename, dirname, join, posix, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
-  HERDR_TEMPLATES_TARGET,
-  readHerdrTemplates,
-} from "./herdr-templates.ts";
-import {
   isScalar,
-  mergedArrayContains,
+  managedArrayMatches,
   parseJsonDocument,
   resolveJsonPaths,
   updateJsonDocument,
@@ -30,7 +25,7 @@ import {
   profileInitializationFinding,
   sourceIsVerifiedForLiveMutation,
 } from "./runtime-sync.ts";
-import { hashPath, type ObservedHash } from "./source-snapshot.ts";
+import { ABSENT_HASH, hashPath, type ObservedHash } from "./source-snapshot.ts";
 import {
   flattenManagedLeaves,
   parseToml,
@@ -43,82 +38,6 @@ import {
   type TransactionOperationInput,
 } from "./transaction-engine.ts";
 
-const HERDR_APP_TARGET = "~/.config/herdr-app";
-const HERDR_KEYS_TARGET = "~/.config/herdr-app/keys.json";
-const HERDR_PROGRAMS_TARGET = "~/.config/herdr-app/programs.json";
-// Shipped with Herdr 0.1.16; Herdr owns and upgrades these, so AX never does.
-const SHIPPED_HERDR_MODS = new Set([
-  "agents",
-  "changes",
-  "confirm",
-  "files",
-  "help",
-  "machine-add",
-  "menu",
-  "new-menu",
-  "pane",
-  "peek",
-  "picker",
-  "prompt",
-  "spaces",
-  "tabs",
-  "terminals-bar",
-  "terminals-pane",
-  "toast",
-  "win98",
-  "workspace-chrome",
-  "workspace-status",
-  "worktree",
-]);
-const SHIPPED_HERDR_LAYOUTS = new Set(["main", "terminals", "win98"]);
-// Herdr writes these into every mod folder.
-const HERDR_WRITTEN = new Set(["jsconfig.json", "gpui-kit.d.ts", "herdr.d.ts"]);
-
-// A path, relative to the Herdr app home, that AX may own: a file in a
-// non-shipped mod folder or a non-shipped layout. Never settings, keys,
-// shared state, project data, hidden files or Herdr-written mod files.
-export function herdrAppPathAllowed(file: string): boolean {
-  const parts = file.split("/");
-  if (
-    posix.normalize(file) !== file ||
-    parts.some((part) => !part || part.startsWith("."))
-  )
-    return false;
-  if (parts[0] === "layouts")
-    return (
-      parts.length === 2 &&
-      parts[1].endsWith(".json") &&
-      !SHIPPED_HERDR_LAYOUTS.has(parts[1].slice(0, -5))
-    );
-  return (
-    parts[0] === "mods" &&
-    parts.length >= 3 &&
-    !SHIPPED_HERDR_MODS.has(parts[1]) &&
-    !HERDR_WRITTEN.has(parts.at(-1) ?? "")
-  );
-}
-
-// Every file under herdr-app/ in source, relative to it, sorted.
-export function readHerdrAppFiles(
-  sourceRoot: string,
-): Array<{ file: string; content: string }> {
-  const root = join(sourceRoot, "herdr-app");
-  const files: Array<{ file: string; content: string }> = [];
-  const walk = (relativeDir: string): void => {
-    for (const name of readdirSync(join(root, relativeDir)).sort()) {
-      const file = relativeDir ? `${relativeDir}/${name}` : name;
-      const stats = lstatSync(join(root, file));
-      if (stats.isDirectory()) walk(file);
-      else if (stats.isFile() && herdrAppPathAllowed(file))
-        files.push({ file, content: readFileSync(join(root, file), "utf-8") });
-      else throw new Error(`herdr_app_source_invalid: herdr-app/${file}`);
-    }
-  };
-  walk("");
-  if (files.length === 0) throw new Error("herdr_app_source_empty");
-  return files;
-}
-
 export type ManagedConfigScalar = string | number | boolean;
 export type ManagedJsonValue =
   | ManagedConfigScalar
@@ -127,12 +46,14 @@ export type ManagedJsonValue =
   | { [key: string]: ManagedJsonValue };
 export type ManagedConfigDeclaration = {
   target: string;
+  createOnly?: boolean;
   managed?: Record<string, unknown>;
   managedPaths?: Array<{
     path: string[];
     value: ManagedJsonValue;
     expandHome?: boolean;
     merge?: "append-unique";
+    replaces?: string;
   }>;
 };
 
@@ -140,7 +61,7 @@ export type ManagedConfigDrift = {
   path: string;
   expected: ManagedJsonValue;
   actual?: unknown;
-  reason: "missing" | "different" | "stale";
+  reason: "missing" | "different";
 };
 
 export type ManagedConfigToolReport = {
@@ -185,31 +106,15 @@ export type ManagedLeaf = {
   path: string[];
   value: ManagedJsonValue;
   merge?: "append-unique";
+  replaces?: string;
 };
 
 type ResolvedToolConfig = {
-  name:
-    | "mise"
-    | "pi"
-    | "piModels"
-    | "piClaudeBridge"
-    | "herdrTemplates"
-    | "herdrApp"
-    | "herdrKeys"
-    | "herdrPrograms";
-  // Report and asset key; a generated file target adds its file name.
-  key: string;
+  name: keyof typeof CONFIG_TARGETS;
   target: string;
   home: string;
   leaves: ManagedLeaf[];
-  // A generated file AX owns whole, instead of managed leaves.
-  content?: string;
-  // Where a whole-file target's content comes from, for drift reports.
-  source?: string;
-  // Sync leaves a missing target missing; status and validate report drift.
-  existingOnly?: boolean;
-  // An owned file that is no longer generated; sync deletes it.
-  stale?: boolean;
+  createOnly?: boolean;
 };
 
 type PreparedCandidate = {
@@ -217,7 +122,6 @@ type PreparedCandidate = {
   original?: string;
   originalMode?: number;
   originalHash: ObservedHash;
-  // Undefined leaves the target absent.
   candidate?: string;
   report: ManagedConfigToolReport;
 };
@@ -233,13 +137,8 @@ const CONFIG_TARGETS = {
   pi: "~/.pi/agent/settings.json",
   piModels: "~/.pi/agent/models.json",
   piClaudeBridge: "~/.pi/agent/claude-bridge.json",
-  herdrTemplates: HERDR_TEMPLATES_TARGET,
-  herdrApp: HERDR_APP_TARGET,
-  herdrKeys: HERDR_KEYS_TARGET,
-  herdrPrograms: HERDR_PROGRAMS_TARGET,
+  piWebSearch: "~/.pi/agent/web-search.json",
 } as const;
-const DIRECTORY_TARGETS: string[] = [HERDR_TEMPLATES_TARGET, HERDR_APP_TARGET];
-const TEMPLATE_FILE = /^ax-[a-z0-9.-]+\.md$/;
 
 export function inspectManagedConfigs(
   input: ManagedConfigOptions,
@@ -250,15 +149,15 @@ export function inspectManagedConfigs(
     for (const tool of resolveToolConfigs(input)) {
       const observed = readObserved(tool);
       const drift = compareTool(observed.content, tool);
-      tools[tool.key] = {
+      tools[tool.name] = {
         target: tool.target,
-        managedPaths: managedPaths(tool),
+        managedPaths: tool.leaves.map((leaf) => leaf.path.join(".")),
         drift,
         validator: "not_run",
       };
       for (const entry of drift) {
         findings.push(
-          `managed_config_drift: ${tool.key}.${entry.path} is ${entry.reason}`,
+          `managed_config_drift: ${tool.name}.${entry.path} is ${entry.reason}`,
         );
       }
     }
@@ -323,16 +222,8 @@ export function stageManagedConfigs(
   const operations: TransactionOperationInput[] = [];
   for (const [index, entry] of prepared.candidates.entries()) {
     assertOriginalUnchanged(entry);
-    if (entry.candidate === entry.original) continue;
-    if (entry.candidate === undefined) {
-      operations.push({
-        path: entry.tool.target,
-        asset: `config/${entry.tool.key}`,
-        delete: true,
-        expectedPreviousHash: entry.originalHash,
-      });
+    if (entry.candidate === undefined || entry.candidate === entry.original)
       continue;
-    }
     const candidatePath = join(staging, `managed-config-${index}`);
     writeFileSync(candidatePath, entry.candidate, {
       mode: entry.originalMode ?? 0o600,
@@ -340,7 +231,7 @@ export function stageManagedConfigs(
     chmodSync(candidatePath, entry.originalMode ?? 0o600);
     operations.push({
       path: entry.tool.target,
-      asset: `config/${entry.tool.key}`,
+      asset: `config/${entry.tool.name}`,
       candidatePath,
       expectedPreviousHash: entry.originalHash,
     });
@@ -362,23 +253,23 @@ function prepareCore(
   const tools: Record<string, ManagedConfigToolReport> = {};
   const configs = resolveToolConfigs(input);
   if (mutation && configs.length > 0) {
-    assertConfigMutationSource(input, configs);
+    assertConfigMutationSource(
+      input,
+      configs.map((config) => config.target),
+    );
   }
   for (const tool of configs) {
     const observed = readObserved(tool);
     const drift = compareTool(observed.content, tool);
     let candidate = observed.content;
-    const leaveMissing = tool.existingOnly && observed.content === undefined;
-    if (tool.stale) candidate = undefined;
-    else if (tool.content !== undefined) candidate = tool.content;
-    else if (drift.length > 0 && !leaveMissing) {
+    if (drift.length > 0) {
       const source = candidate ?? "";
       const parsed = parseDocument(source, tool);
       candidate = isToml(tool.name)
         ? updateTomlDocument(source, parsed, tool.leaves)
         : updateJsonDocument(parsed, tool.leaves);
     }
-    const candidateDrift = leaveMissing ? [] : compareTool(candidate, tool);
+    const candidateDrift = compareTool(candidate, tool);
     if (candidateDrift.length > 0) {
       throw new Error(
         `managed_config_candidate_drift: ${candidateDrift
@@ -393,16 +284,19 @@ function prepareCore(
       );
     const report: ManagedConfigToolReport = {
       target: tool.target,
-      managedPaths: managedPaths(tool),
+      managedPaths: tool.leaves.map((leaf) => leaf.path.join(".")),
       drift,
       validator: "passed",
     };
-    tools[tool.key] = report;
+    tools[tool.name] = report;
     candidates.push({
       tool,
       original: observed.content,
       originalMode: observed.mode,
-      originalHash: hashPath(tool.target),
+      originalHash:
+        tool.createOnly || observed.content === undefined
+          ? ABSENT_HASH
+          : hashPath(tool.target),
       candidate,
       report,
     });
@@ -421,15 +315,12 @@ function prepareCore(
 }
 
 // Global declarations plus the selected profile's. A tool belongs to one owner.
-function declaredConfigs(input: ManagedConfigOptions): {
-  declarations: Record<string, ManagedConfigDeclaration>;
-  profile?: string;
-} {
+function declaredConfigs(
+  input: ManagedConfigOptions,
+): Record<string, ManagedConfigDeclaration> {
   const global = input.config.runtime.configs ?? {};
-  const needsProfile =
-    Object.hasOwn(global, "herdrTemplates") ||
-    Object.values(input.config.profiles).some((profile) => profile.configs);
-  if (!needsProfile) return { declarations: global };
+  if (!Object.values(input.config.profiles).some((profile) => profile.configs))
+    return global;
   const profile = effectiveProfile(
     input.config,
     input.runtimeRoot,
@@ -442,11 +333,11 @@ function declaredConfigs(input: ManagedConfigOptions): {
       throw new Error(
         `managed_config_duplicate: ${name} is declared by runtime.configs and profiles.${profile}.configs`,
       );
-  return { declarations: { ...global, ...own }, profile };
+  return { ...global, ...own };
 }
 
 function resolveToolConfigs(input: ManagedConfigOptions): ResolvedToolConfig[] {
-  const { declarations: configured, profile } = declaredConfigs(input);
+  const configured = declaredConfigs(input);
   const home = resolve(input.home ?? process.env.HOME ?? userInfo().homedir);
   const resolved: ResolvedToolConfig[] = [];
   for (const [name, declaration] of Object.entries(configured).sort(
@@ -455,7 +346,12 @@ function resolveToolConfigs(input: ManagedConfigOptions): ResolvedToolConfig[] {
     if (!Object.hasOwn(CONFIG_TARGETS, name)) {
       throw new Error(`managed_config_tool_unsupported: ${name}`);
     }
-    if (!declaration || typeof declaration !== "object") {
+    if (
+      !declaration ||
+      typeof declaration !== "object" ||
+      (declaration.createOnly !== undefined &&
+        typeof declaration.createOnly !== "boolean")
+    ) {
       throw new Error(`managed_config_invalid: ${name} declaration`);
     }
     const supportedName = name as ResolvedToolConfig["name"];
@@ -465,66 +361,21 @@ function resolveToolConfigs(input: ManagedConfigOptions): ResolvedToolConfig[] {
         `managed_config_target_invalid: ${name} must target ${expectedTarget}`,
       );
     }
-    if (supportedName === "herdrTemplates" && profile) {
-      const directory = join(home, expectedTarget.slice(2));
-      const source = `generated from hooks/pi/routes/${profile}.json`;
-      const generated = new Map(
-        readHerdrTemplates(input.sourceRoot, profile).map((template) => [
-          template.file,
-          template.content,
-        ]),
-      );
-      const stale = (
-        lstatIfExists(directory)?.isDirectory() ? readdirSync(directory) : []
-      ).filter((file) => TEMPLATE_FILE.test(file) && !generated.has(file));
-      for (const file of [...generated.keys(), ...stale].sort()) {
-        const target = join(directory, file);
-        assertTargetSafe(target, home);
-        resolved.push({
-          name: supportedName,
-          key: `${name}/${file}`,
-          target,
-          home,
-          leaves: [],
-          content: generated.get(file),
-          source,
-          stale: !generated.has(file),
-        });
-      }
-      continue;
-    }
-    if (supportedName === "herdrApp") {
-      for (const file of readHerdrAppFiles(input.sourceRoot)) {
-        const target = join(home, expectedTarget.slice(2), file.file);
-        assertTargetSafe(target, home);
-        resolved.push({
-          name: supportedName,
-          key: `${name}/${file.file}`,
-          target,
-          home,
-          leaves: [],
-          content: file.content,
-          source: `copied from herdr-app/${file.file}`,
-        });
-      }
-      continue;
-    }
     const target = join(home, expectedTarget.slice(2));
-    assertTargetSafe(target, home);
     const leaves = isToml(name)
       ? flattenManagedLeaves(name, declaration.managed)
       : resolveJsonPaths(name, declaration, home);
     if (leaves.length === 0) {
       throw new Error(`managed_config_empty: ${name}`);
     }
+    if (declaration.createOnly && lstatIfExists(target)) continue;
+    assertTargetSafe(target, home);
     resolved.push({
       name: supportedName,
-      key: name,
       target,
       home,
       leaves,
-      // A minimal keys.json would replace Herdr's whole default key table.
-      existingOnly: supportedName === "herdrKeys",
+      createOnly: declaration.createOnly,
     });
   }
   return resolved;
@@ -539,31 +390,11 @@ function parseDocument(
     : parseJsonDocument(content, tool.target);
 }
 
-function managedPaths(tool: ResolvedToolConfig): string[] {
-  return tool.content === undefined && !tool.stale
-    ? tool.leaves.map((leaf) => leaf.path.join("."))
-    : ["content"];
-}
-
-// A generated file drifts whenever its whole content differs; a stale one while it exists.
 function compareTool(
   content: string | undefined,
   tool: ResolvedToolConfig,
 ): ManagedConfigDrift[] {
-  if (tool.stale)
-    return content === undefined
-      ? []
-      : [{ path: "content", expected: "absent", reason: "stale" }];
-  if (tool.content === undefined)
-    return compareLeaves(parseDocument(content ?? "", tool), tool.leaves);
-  if (content === tool.content) return [];
-  return [
-    {
-      path: "content",
-      expected: tool.source ?? "generated",
-      reason: content === undefined ? "missing" : "different",
-    },
-  ];
+  return compareLeaves(parseDocument(content ?? "", tool), tool.leaves);
 }
 
 function isToml(name: string): boolean {
@@ -585,8 +416,7 @@ function compareLeaves(
       });
     } else if (
       leaf.merge === "append-unique"
-        ? !Array.isArray(observed.value) ||
-          !mergedArrayContains(observed.value, leaf.value)
+        ? !managedArrayMatches(observed.value, leaf)
         : !isDeepStrictEqual(observed.value, leaf.value)
     ) {
       drift.push({
@@ -602,7 +432,7 @@ function compareLeaves(
 
 function assertConfigMutationSource(
   input: ManagedConfigOptions,
-  configs: ResolvedToolConfig[],
+  targets: string[],
 ): void {
   const verified =
     input.sourceVerified ?? sourceIsVerifiedForLiveMutation(input.sourceRoot);
@@ -618,8 +448,8 @@ function assertConfigMutationSource(
   );
   const liveRuntimeRoot = join(liveHome, ".agents", "runtime");
   const physicalLiveHome = physicalConfiguredPath(liveHome);
-  const targetsLiveHome = configs.some((config) =>
-    pathWithin(physicalLiveHome, physicalConfiguredPath(config.target)),
+  const targetsLiveHome = targets.some((target) =>
+    pathWithin(physicalLiveHome, physicalConfiguredPath(target)),
   );
   if (
     targetsLiveHome ||
@@ -635,20 +465,9 @@ function assertConfigMutationSource(
 function assertTargetSafe(target: string, home: string): void {
   const absoluteHome = resolve(home);
   const expected = resolve(target);
-  const templates = join(absoluteHome, HERDR_TEMPLATES_TARGET.slice(2));
-  const generatedTemplate =
-    dirname(expected) === templates && TEMPLATE_FILE.test(basename(expected));
-  const herdrApp = relative(
-    join(absoluteHome, HERDR_APP_TARGET.slice(2)),
-    expected,
-  ).replaceAll("\\", "/");
   if (
-    !generatedTemplate &&
-    !herdrAppPathAllowed(herdrApp) &&
     !Object.values(CONFIG_TARGETS).some(
-      (path) =>
-        !DIRECTORY_TARGETS.includes(path) &&
-        expected === join(absoluteHome, path.slice(2)),
+      (path) => expected === join(absoluteHome, path.slice(2)),
     )
   ) {
     throw new Error(`managed_config_target_invalid: ${target}`);

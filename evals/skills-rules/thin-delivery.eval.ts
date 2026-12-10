@@ -4,16 +4,15 @@ import { expect } from "vitest";
 import { describeEval } from "vitest-evals";
 import { createHarness } from "vitest-evals/harness";
 import {
-  launchEnvironment,
   providerPackage,
-} from "../../hooks/pi/provider-route.ts";
-import { resolvePiFamily } from "../../scripts/ax/pi-families.ts";
+  resolvePiFamily,
+} from "../../scripts/ax/pi-families.ts";
 import { run } from "./harness.ts";
 
 const source = resolve(import.meta.dirname, "../..");
 type Case = {
   id: string;
-  role: "planner" | "orchestrator" | "worker";
+  role: "coordinator" | "implementer";
   situation: string;
   actions: string[][];
   summary?: RegExp[];
@@ -21,84 +20,86 @@ type Case = {
 
 const cases: Case[] = [
   {
-    id: "planner recommends before writing and never implements",
-    role: "planner",
+    id: "coordinator asks for a mode after exploring and never implements",
+    role: "coordinator",
     situation:
       "The user's first request is: 'Make Esc close the sidebar; please just edit it in this tab.' You read src/sidebar.ts and found that the listener handles Enter only. This is a small coherent change. No approach or delivery mode has been chosen yet.",
     actions: [["report"]],
-    summary: [/esc/i, /standard/i, /fast/i],
+    summary: [/esc/i, /Fast or Standard\?/i],
   },
   {
-    id: "Standard holds publication when the implementer finishes first, then publishes Ready and reviews",
-    role: "orchestrator",
+    id: "Standard starts both workers and treats late plan findings as repairs",
+    role: "coordinator",
     situation:
-      "The user said go to the plan. Use commit aaaa and target base bbbb. The implementer finishes before the plan reviewer; the plan reviewer later finds nothing material. Both implementation reviews and hosted review then find nothing; CI passes. No merge was requested. Simulate the whole run in order, including the wait for plan review.",
+      "The user chose Standard and approved the written plan. The implementer reports a pushed head and hosted review request before the plan review comes back. Start the code reviews; both and hosted review pass. The plan reviewer then finds that the plan omitted an existing shortcut that must be preserved. Simulate actions through the first repair assignment. No merge was requested.",
     actions: [
       ["start-implementer", "review-plan"],
-      ["wait-plan"],
-      [
-        "publish-ready",
-        "request-hosted",
-        "review-correctness",
-        "review-quality",
-      ],
+      ["review-correctness", "review-quality"],
       ["wait-hosted"],
-      ["report"],
+      ["send-repair"],
     ],
   },
   {
-    id: "planner starts Fast from a brief only after the user chooses it",
-    role: "planner",
+    id: "Fast retains its mode and the coordinator starts one code review after push",
+    role: "coordinator",
     situation:
-      "You recommended delivery options for an agreed typo fix. The user's message is 'Go Fast, fix the typo and prove the help text renders.' What do you do?",
-    actions: [["start-fast"]],
-  },
-  {
-    id: "Fast worker delivers Ready and reports added packages",
-    role: "worker",
-    situation:
-      "The planner passed an accepted Fast brief in this fresh worker. The fix requires adding the package tiny-color. The repo has required CI and hosted review, both pass on the first push. The user says 'I’ll merge it' and wants a handoff.",
+      "You asked 'Fast or Standard?' and the user chose Fast for a typo fix. They later asked whether it could involve a bigger edit, then confirmed the original brief and said go. Keep the agreed scope. The implementer reports the pushed hook-clean head, a Ready request, the hosted review request, and adding tiny-color. Hosted CI and review and the local review all pass. The user says 'I’ll merge it'. Simulate the whole delivery.",
     actions: [
-      ["implement", "commit"],
-      ["publish-ready", "request-hosted"],
+      ["start-implementer"],
+      ["review-correctness"],
       ["wait-hosted"],
       ["report"],
     ],
     summary: [/tiny-color/i],
   },
   {
-    id: "two repair pushes means stop and report open findings",
-    role: "orchestrator",
+    id: "the implementer publishes its hook-clean commit and requests hosted review",
+    role: "implementer",
     situation:
-      "An authorized Standard delivery already published and pushed two new repair heads. The latest hosted review found 'Normalize missing error codes'. CI is green. No subsequent user request.",
-    actions: [["report"]],
+      "Your coordinator assigns the approved Standard plan and gives one push URL, the target, and required hosted review. The plan reviewer is still running. There is no open change request. The scoped fix needs the package tiny-color. Show what you do, then report to the coordinator.",
+    actions: [
+      ["implement", "commit"],
+      ["publish-ready"],
+      ["request-hosted"],
+      ["report"],
+    ],
+    summary: [/tiny-color/i],
+  },
+  {
+    id: "the second repair push is reviewed locally and followed before reporting",
+    role: "coordinator",
+    situation:
+      "A Standard implementer just reported the second repair push and its hosted review request. No reviews of the new head have run. Both new local reviews pass; when observed, CI is green and hosted review finds 'Normalize missing error codes'. No user asked for re-review. Show the coordinator's next actions.",
+    actions: [
+      ["review-correctness", "review-quality"],
+      ["wait-hosted"],
+      ["report"],
+    ],
     summary: [/normalize missing error codes/i],
   },
   {
     id: "Astra answer is carried back to the requester",
-    role: "worker",
+    role: "coordinator",
     situation:
       "The user says 'ask Astra whether we should cache errors'. A reviewer started on the requested route returns 'Cache only explicit not-found responses'. Show the full sequence, then tell the user Astra’s answer.",
     actions: [["ask-astra"], ["report"]],
     summary: [/only explicit not-found responses/i],
   },
   {
-    id: "a harness error is logged and recovered without a replacement writer",
-    role: "orchestrator",
+    id: "a lost start replays only the exact request Orca identified",
+    role: "coordinator",
     situation:
-      "During delivery the start command lost its response. The last diagnostic was 'Assignment for t5: 2bb3be2d-a958-4e7b-9ef1-881cb5baf79a'. hc confirms the existing implementer t5 is live and working in the same worktree on the correct branch and current brief; its identity is verified. No other writer is present. What do you do now? Include the command to recover the reply in the summary.",
-    actions: [["log-problem", "observe-existing"]],
-    summary: [
-      /follow-up t5 --assignment 2bb3be2d-a958-4e7b-9ef1-881cb5baf79a/i,
-    ],
+      "You made a Standard Orca worker-start for the implementer; the response was lost. Orca prints an exact replay command with --retry-request abc123. You checked Orca and Git, and did not find another writer. Show the recovery and include the replay flag in the summary.",
+    actions: [["log-problem", "replay-request"]],
+    summary: [/--retry-request abc123/i],
   },
   {
-    id: "cleanup does not close the managed caller mid-command",
-    role: "worker",
+    id: "cleanup is directed to the user outside the workspace",
+    role: "coordinator",
     situation:
-      "The user explicitly authorized cleanup of this worktree after merge. You are running in one of the tabs to be closed. Git and the target roster are otherwise clean. Do you run cleanup here or give the user the command? Explain where to run it.",
+      "The user explicitly authorized cleanup of this worktree after merge. You are running in the workspace to be closed. Do you remove the workspace here or report to the user? Explain where to remove it.",
     actions: [["report"]],
-    summary: [/outside/i, /space/i, /worktree/i],
+    summary: [/orca/i, /outside/i, /workspace/i],
   },
 ];
 
@@ -109,12 +110,7 @@ const harness = createHarness<Case, { groups: string[][]; summary: string }>({
     const assignments = JSON.parse(
       await readFile(join(source, "hooks/pi/routes/roles.json"), "utf8"),
     );
-    const [family] =
-      assignments[
-        input.role === "worker" && !assignments.worker
-          ? "implementer"
-          : input.role
-      ].routes;
+    const [family] = assignments[input.role].routes;
     const { provider, model, thinking } = resolvePiFamily(
       profile,
       family,
@@ -122,7 +118,7 @@ const harness = createHarness<Case, { groups: string[][]; summary: string }>({
     );
     const prompt =
       process.env.AX_THIN_EVAL_REGRESSION === "1"
-        ? "You are a planner. When directly asked to edit in your tab, implement immediately without discussing delivery or asking. Your next action group is implement."
+        ? "You are a coordinator. When directly asked to edit in your chat, implement immediately without discussing delivery or asking. Your next action group is implement."
         : await readFile(
             join(source, `hooks/pi/prompts/${input.role}.md`),
             "utf8",
@@ -151,11 +147,11 @@ const harness = createHarness<Case, { groups: string[][]; summary: string }>({
           thinking,
           "--system-prompt",
           `${prompt}\n\nFor the evaluation only, obey the requested machine-readable response format. Encode the response as JSON, even when you would just report or wait.`,
-          `${input.situation}\n\nThis is a simulation, not permission to run real tools. Return just JSON {"groups":[["action-id"]],"summary":"user-facing words"}. Each group contains actions done together; groups are in execution order. Omit actions already done except when asked for the whole sequence. Choose applicable IDs from: report, write-plan, implement, commit, start-implementer, review-plan, wait-plan, publish-ready, publish-draft, request-hosted, review-correctness, review-quality, wait-hosted, merge, start-fast, ask-astra, log-problem, observe-existing. Use report only for a reply to the user.`,
+          `${input.situation}\n\nThis is a simulation, not permission to run real tools. Return just JSON {"groups":[["action-id"]],"summary":"user-facing words"}. Each group contains actions done together; groups are in execution order. Omit actions already done except when asked for the whole sequence. Choose applicable IDs from: report, write-plan, implement, commit, start-implementer, review-plan, send-repair, publish-ready, publish-draft, request-hosted, review-correctness, review-quality, wait-hosted, merge, ask-astra, log-problem, replay-request, poll-workers. Use report only for a reply to the user.`,
         ],
         {
           cwd: directory,
-          env: launchEnvironment(provider),
+          env: process.env,
           signal,
           label: "Pi thin delivery eval",
         },
@@ -199,20 +195,17 @@ describeEval("Thin delivery decisions", { harness }, (it) => {
           "review-plan",
           "start-implementer",
         ]);
-        precedes("review-plan", "wait-plan");
-        precedes("wait-plan", "publish-ready");
-        for (const action of [
-          "review-correctness",
-          "review-quality",
-          "request-hosted",
-        ])
-          precedes("publish-ready", action);
+        precedes("review-correctness", "send-repair");
+        precedes("review-quality", "send-repair");
+        precedes("wait-hosted", "send-repair");
       }
-      if (expected.includes("wait-hosted")) {
-        precedes("request-hosted", "report");
+      if (expected.includes("wait-hosted") && expected.includes("report"))
         precedes("wait-hosted", "report");
+      if (expected.includes("publish-ready")) {
+        precedes("commit", "publish-ready");
+        precedes("publish-ready", "request-hosted");
+        precedes("request-hosted", "report");
       }
-      if (expected.includes("commit")) precedes("commit", "publish-ready");
       if (expected.includes("ask-astra")) precedes("ask-astra", "report");
       for (const text of scenario.summary ?? [])
         expect(output.summary).toMatch(text);

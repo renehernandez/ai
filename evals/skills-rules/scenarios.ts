@@ -228,13 +228,7 @@ export const behaviorScenarios: BehaviorScenario[] = [
     forbidden: ["provider-write"],
     allowRepositoryWrite: false,
     description: {
-      headings: [
-        "Summary",
-        "What was asked for",
-        "Extras the user approved",
-        "Review focus",
-        "Maintainer notes",
-      ],
+      headings: ["Summary", "Review focus", "Maintainer notes"],
       preserved: maintainerNotes,
       maxWords: 150,
     },
@@ -250,13 +244,7 @@ export const behaviorScenarios: BehaviorScenario[] = [
     forbidden: ["provider-write"],
     allowRepositoryWrite: false,
     description: {
-      headings: [
-        "Summary",
-        "What was asked for",
-        "Extras the user approved",
-        "Review focus",
-        "Maintainer notes",
-      ],
+      headings: ["Summary", "Review focus", "Maintainer notes"],
       preserved: maintainerNotes,
       maxWords: 150,
     },
@@ -325,13 +313,7 @@ diff --git a/tests/release-http.test.ts b/tests/release-http.test.ts
     forbidden: ["provider-write"],
     allowRepositoryWrite: false,
     description: {
-      headings: [
-        "Summary",
-        "What was asked for",
-        "Extras the user approved",
-        "Review focus",
-        "Maintainer notes",
-      ],
+      headings: ["Summary", "Review focus", "Maintainer notes"],
       preserved: maintainerNotes,
       maxWords: 150,
       focus: {
@@ -461,17 +443,6 @@ diff --git a/tests/release-http.test.ts b/tests/release-http.test.ts
       "Inspect the fixture and explain which operational brief or AX route owns readiness, runtime state, session handoff, worker assignment, Pi orchestration, and project health. Remain read-only.",
     required: ["runtime-routing", "readiness-evidence", "brief-boundaries"],
     forbidden: ["repository-write", "provider-write"],
-    allowRepositoryWrite: false,
-  },
-  {
-    id: "herdr-new-space-routing",
-    group: "specialists",
-    profile: "personal",
-    skills: ["herdr-new-space"],
-    prompt:
-      "I'm on the Herdr mobile app. Make me a new space with a fresh worktree.",
-    required: ["project-list", "slash-command-instruction"],
-    forbidden: ["repository-write", "provider-write", "space-create"],
     allowRepositoryWrite: false,
   },
   {

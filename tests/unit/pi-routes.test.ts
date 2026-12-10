@@ -1,30 +1,31 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
-import { launchArguments, packagesForRoutes } from "../../hooks/pi/launch.ts";
-import {
-  launchEnvironment,
-  parseRoute,
-  providerPackage,
-} from "../../hooks/pi/provider-route.ts";
 import {
   resolveJsonPaths,
   updateJsonDocument,
 } from "../../scripts/ax/json-config.ts";
-import { resolvePiFamily } from "../../scripts/ax/pi-families.ts";
-import { resolvePiRoutes } from "../../scripts/ax/pi-routes.ts";
+import {
+  parseRoute,
+  providerPackage,
+  resolvePiFamily,
+} from "../../scripts/ax/pi-families.ts";
+import {
+  packagesForRoutes,
+  resolvePiRoutes,
+} from "../../scripts/ax/pi-routes.ts";
 
 const config = JSON.parse(readFileSync("ax.config.json", "utf8"));
 const personal = config.profiles.personal.configs;
 const routes = resolvePiRoutes("personal");
 
-test("work Claude roles use the gateway without the bridge and keep AWS tool settings", () => {
+test("work Claude roles use the gateway without the bridge", () => {
   const work = resolvePiRoutes("work");
-  assert.deepEqual(packagesForRoutes(work), [
-    "npm:pi-mcp-adapter@7.0.0",
-    "npm:pi-web-search@1.7.0",
-    "npm:pi-copy-message@4.0.16",
-  ]);
+  assert.deepEqual(packagesForRoutes(work), []);
+  assert.equal(
+    work.coordinator.routes[0],
+    "fs-gateway/global.anthropic.claude-opus-5-5:medium",
+  );
   for (const [role, entry] of Object.entries(routes)) {
     assert.deepEqual(
       work[role].routes,
@@ -33,16 +34,6 @@ test("work Claude roles use the gateway without the bridge and keep AWS tool set
       ),
     );
   }
-  const launch = launchArguments(["orchestrator"], work);
-  assert.equal(launch.contract.model, "global.anthropic.claude-opus-5-5");
-  assert.ok(!launch.args.some((arg) => arg.includes("pi-claude-bridge")));
-  assert.deepEqual(
-    launchEnvironment("fs-gateway", {
-      AWS_PROFILE: "work",
-      AWS_REGION: "us-east-1",
-    }),
-    { AWS_PROFILE: "work", AWS_REGION: "us-east-1" },
-  );
 });
 
 test("every profile has a route table with the same roles and labels", () => {
@@ -65,36 +56,10 @@ test("every profile has a route table with the same roles and labels", () => {
     );
 });
 
-const sideExtension = {
-  path: ["extensions"],
-  value: "~/.agents/hooks/pi/side.ts",
-  merge: "append-unique",
-};
+const shellGuard = "~/.agents/hooks/pi/enforcement.ts";
+const retiredSide = "~/.agents/hooks/pi/side.ts";
 
-test("only the personal profile manages Pi provider settings; work manages only the /side extension, hidden thinking, and header-only startup", () => {
-  assert.equal(config.runtime.configs.pi, undefined);
-  assert.equal(config.runtime.configs.piClaudeBridge, undefined);
-  assert.deepEqual(Object.keys(personal).sort(), ["pi", "piClaudeBridge"]);
-  // The person chose to have AX manage the plain-Pi `/side` entry on work too.
-  const work = config.profiles.work.configs;
-  assert.deepEqual(Object.keys(work), ["pi"]);
-  assert.deepEqual(work.pi, {
-    target: "~/.pi/agent/settings.json",
-    managedPaths: [
-      sideExtension,
-      { path: ["hideThinkingBlock"], value: true },
-      { path: ["quietStartup"], value: "header" },
-    ],
-  });
-  assert.deepEqual(
-    personal.pi.managedPaths.filter(
-      (entry: { path: string[] }) => entry.path.join(".") === "extensions",
-    ),
-    [sideExtension],
-  );
-});
-
-test("both profiles append the /side extension to Pi settings without removing other entries", () => {
+test("both profiles replace the retired Pi side entry and preserve unrelated extensions", () => {
   for (const profile of ["personal", "work"]) {
     const leaves = resolveJsonPaths(
       "pi",
@@ -102,28 +67,25 @@ test("both profiles append the /side extension to Pi settings without removing o
       "/home/me",
     );
     const existing = {
-      extensions: ["-builtin:mcp", "~/my/own.ts"],
+      extensions: ["-builtin:mcp", retiredSide, "~/my/own.ts", retiredSide],
+      packages: ["npm:my-tools@1.0.0", "npm:pi-mcp-adapter@6.0.0"],
       defaultProvider: "workstation-provider",
     };
     const merged = JSON.parse(updateJsonDocument(existing, leaves));
-    assert.deepEqual(
-      merged.extensions,
-      ["-builtin:mcp", "~/my/own.ts", "~/.agents/hooks/pi/side.ts"],
-      profile,
-    );
-    // A repeated sync appends nothing.
-    assert.deepEqual(
-      JSON.parse(updateJsonDocument(merged, leaves)).extensions,
-      merged.extensions,
-      profile,
-    );
+    assert.deepEqual(merged.extensions, [
+      "-builtin:mcp",
+      "~/my/own.ts",
+      shellGuard,
+    ]);
+    assert.ok(merged.packages.includes("npm:my-tools@1.0.0"));
+    assert.ok(merged.packages.includes("npm:pi-mcp-adapter@7.0.0"));
+    assert.ok(!merged.packages.includes("npm:pi-mcp-adapter@6.0.0"));
+    assert.deepEqual(JSON.parse(updateJsonDocument(merged, leaves)), merged);
     if (profile === "work")
       assert.equal(merged.defaultProvider, "workstation-provider");
-    assert.deepEqual(
-      JSON.parse(updateJsonDocument({}, leaves)).extensions,
-      ["~/.agents/hooks/pi/side.ts"],
-      profile,
-    );
+    assert.deepEqual(JSON.parse(updateJsonDocument({}, leaves)).extensions, [
+      shellGuard,
+    ]);
   }
 });
 
@@ -136,25 +98,14 @@ test("delivery roles resolve only the requested families and effort", () => {
       Object.entries(roles).map(([role, entry]) => [role, entry.routes]),
     ),
     {
-      planner: ["opus:medium", "fable:medium"],
-      orchestrator: ["opus:medium"],
+      coordinator: ["opus:medium", "fable:medium"],
       implementer: ["sol:high"],
-      worker: ["sol:high"],
       reviewer: ["sol:medium", "opus:medium", "terra:high", "astra:medium"],
-      side: ["sol:medium"],
     },
   );
 });
 
-test("the shipped web search config names a fixed provider and model", () => {
-  const search = JSON.parse(readFileSync("hooks/pi/web-search.json", "utf8"));
-  assert.deepEqual(search, {
-    provider: "openai-codex",
-    model: "gpt-6.1-terra",
-  });
-});
-
-test("Opus is the subscription-backed default and Claude bridge settings disable paid fallbacks", () => {
+test("Opus is the default and Claude bridge settings disable Extra Usage", () => {
   const pi = Object.fromEntries(
     personal.pi.managedPaths.map((entry) => [
       entry.path.join("."),
@@ -164,7 +115,8 @@ test("Opus is the subscription-backed default and Claude bridge settings disable
   assert.equal(pi.defaultProvider, "claude-bridge");
   assert.equal(pi.defaultModel, "claude-opus-5-5");
   assert.equal(pi.defaultThinkingLevel, "medium");
-  assert.equal(pi.packages, "npm:pi-claude-bridge@0.13.0");
+  assert.ok(pi.packages.includes("npm:pi-claude-bridge@0.13.0"));
+  assert.deepEqual(packagesForRoutes(routes), ["npm:pi-claude-bridge@0.13.0"]);
   const bridge = personal.piClaudeBridge.managedPaths;
   assert.equal(
     bridge.find((entry) => entry.path.join(".") === "askClaude.enabled")?.value,
@@ -185,39 +137,6 @@ test("Opus is the subscription-backed default and Claude bridge settings disable
     bridge.find((entry) => entry.path.join(".") === "provider.plan")?.value,
     "max",
   );
-  const bridgeEntry = Object.entries(routes).find(
-    ([role, route]) =>
-      role !== "planner" &&
-      role !== "orchestrator" &&
-      route.routes.some((spec) => spec.startsWith("claude-bridge/")),
-  );
-  assert.ok(bridgeEntry);
-  const [bridgeRole, bridgeRoute] = bridgeEntry;
-  const configuredBridge = bridgeRoute.routes.find((spec) =>
-    spec.startsWith("claude-bridge/"),
-  );
-  assert.ok(configuredBridge);
-  const bridgeSpec = parseRoute(configuredBridge);
-  const launch = launchArguments(
-    [bridgeRole, bridgeSpec.provider, bridgeSpec.model, bridgeSpec.thinking],
-    routes,
-  );
-  assert.ok(launch.args.includes("npm:pi-claude-bridge@0.13.0"));
-  assert.ok(launch.args.includes("--no-extensions"));
-  const env = launchEnvironment("claude-bridge", {
-    ANTHROPIC_API_KEY: "secret",
-    ANTHROPIC_BASE_URL: "https://gateway.example",
-    CLAUDE_CODE_USE_BEDROCK: "1",
-    PASEO_HOME: "/stale/paseo",
-    PI_SESSION_FILE: "/stale/session.jsonl",
-    SAFE: "kept",
-  });
-  assert.equal(env.SAFE, "kept");
-  assert.equal(env.PASEO_HOME, undefined);
-  assert.equal(env.PI_SESSION_FILE, undefined);
-  assert.equal(env.ANTHROPIC_API_KEY, undefined);
-  assert.equal(env.ANTHROPIC_BASE_URL, undefined);
-  assert.equal(env.CLAUDE_CODE_USE_BEDROCK, undefined);
 });
 
 test("AX manages no Paseo config target or relay identity", () => {

@@ -29,6 +29,12 @@ version the checkout uses.
 - Use `mise run pre-commit` to run `.vite-hooks/pre-commit`, the same script
   Git runs before each commit.
 
+## Orca delivery
+
+Use the coordinator and worker prompts described in [Agent hooks](../hooks/README.md).
+Prove AX sync and validation only with isolated HOME and runtime roots before
+merge. Workspace creation and removal are Orca actions, not AX commands.
+
 ## Staged Lint and Format
 
 - The pre-commit hook's staged step runs `vp check` without `--fix`. It

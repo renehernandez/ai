@@ -17,5 +17,6 @@ Read the complete exact-head response and all unresolved Nitro discussions.
 The receipt proves collection, not agreement with the code. Preserve applicable
 older findings; don't infer a pass from a reassuring first line or stale reply.
 For no-CI projects, require verified policy evidence; a missing pipeline is not
-proof. Request again after each repair push. After two repair pushes, report
-any open findings for human follow-up and stop unless asked to continue.
+proof. In managed delivery, the implementer requests Nitro on every pushed
+head and the coordinator follows it automatically. Follow the second repair
+to its result or deadline before reporting and stopping.

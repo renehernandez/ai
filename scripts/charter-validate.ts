@@ -6,8 +6,8 @@ import { validateSkillFrontmatter } from "./skill-validate.ts";
 const globalPath = "instructions/AGENTS.md";
 const limits = new Map([
   [globalPath, 6_000],
-  ["hooks/pi/prompts/orchestrator.md", 4_000],
-  ["hooks/pi/prompts/worker.md", 4_000],
+  ["hooks/pi/prompts/coordinator.md", 5_500],
+  ["hooks/pi/prompts/implementer.md", 4_000],
 ]);
 const rulesLimit = 59_500;
 const applies = (path: string) =>

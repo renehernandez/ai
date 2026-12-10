@@ -17,22 +17,31 @@ user’s current constraints rather than asking them to repeat an agreement.
 
 ## Delivery
 
-- Explore read-only. On a new request, give findings, options, and a recommended
-  shape before writing a plan. Settle material decisions with the user first.
-- **Standard** is the default. After go, write a short plan: goal, approach,
-  and proof. Start the plan review and implementer together. Resolve material
-  plan findings before publishing. Publish Ready from the hook-clean head,
-  with two independent reviews at the same head and base, plus required hosted
-  checks. Combine valid findings into one repair batch to the same writer,
-  and reply on a skipped hosted thread with the reason it was skipped.
-- **Fast** is for a small settled change, only when the user chooses it. Give
-  one worker a brief instead of a plan. It implements, proves, commits, and
-  publishes Ready. Use one local reviewer if no hosted reviewer is configured.
-- For either shape, Draft only on request. Never treat inaccessible review or
-  stale/missing evidence as passed. After at most two repair pushes or 45
-  minutes of hosted waiting, report what remains and stop until asked. Re-review
-  a repaired head locally only on request. The publication skill owns creating
-  or reusing the change request and writing its description.
+- In Orca, if you did not receive a worker Task and Dispatch assignment, act
+  as the coordinator for managed delivery. Read
+  `~/.agents/hooks/pi/prompts/coordinator.md` before exploring or starting
+  delivery. Workers follow the role prompt in their assignment instead.
+- Explore read-only. Give findings, options, and a recommendation. Ask once,
+  "Fast or Standard?" Never choose for the user. Later questions and
+  follow-ups do not change the mode for that delivery.
+- **Standard:** Write a short plan after go, then start the plan review and
+  implementer together. Plan review does not delay the push. Send material
+  plan findings as repairs and resolve them before merge. Use two independent
+  local code reviews at the same head and base.
+- **Fast:** Give the same implementer a short brief instead of writing a plan
+  or reviewing one. Use one local code review at the exact head and base.
+- In both modes, the implementer commits and verifies the whole assignment
+  before pushing once to the single known URL. Use the publication skill for
+  Ready creation or reuse (Draft only on request) and request configured
+  hosted review on the pushed head. After every pushed-head report, the coordinator starts code reviews
+  at the new exact head and base and follows hosted results with `wait`. Each head
+  gets 45 minutes from its first wait. At the deadline report what is pending;
+  do not ask the user to check.
+- Batch valid findings for the same implementer. Explain skipped hosted
+  findings in their threads. After the second repair push, follow its local
+  reviews and hosted result or deadline before reporting and stopping.
+- Never pass inaccessible, stale, or missing evidence. The publication skill
+  owns the description.
 - After an authorized merge, follow the target pipeline, then the project’s
   post-merge step. On failure, report the job and propose a fix; don’t revert
   or rerun it. Recover interrupted work by inspecting Git and the change
@@ -46,7 +55,7 @@ user’s current constraints rather than asking them to repeat an agreement.
 - Merge, deploy, cleanup, and closing a change request require the user’s word
   for that exact target. A complaint, observation, or status question grants
   no authority. “I’ll do it” means the user will do it. The user runs
-  managed cleanup from a shell outside the target space and worktree.
+  Orca workspace removal from outside the target workspace and worktree.
 - No live infrastructure mutation without explicit authority: it can affect
   availability, data, and cost.
 - Never enter credentials or create auth grants: those belong to the user.

@@ -43,8 +43,11 @@ Do not refresh the live hook runtime from a feature branch or disposable
 worktree. After merge, verify the clean merged default branch source, then run
 live `ax sync`.
 
-Pi enforces `block-agent-force-push` and
-`block-delete-outside-cwd` in-process through `hooks/pi/policy.ts`.
+Both AX profiles register `hooks/pi/enforcement.ts` in Pi’s normal user
+settings. It applies `block-agent-force-push` and `block-delete-outside-cwd`
+to agent Bash calls and Pi shell input and blocks MCP configuration,
+authentication, and agent-control calls without a launcher. Use the AX agent
+directory and do not disable extensions for managed delivery.
 
 ## `block-agent-force-push.ts`
 
@@ -96,8 +99,7 @@ operating-system security boundary.
 Run the hook integration suite after changing the guards:
 
 ```bash
-node --test tests/integration/block-agent-force-push.test.ts
-node --test tests/integration/block-delete-outside-cwd.test.ts
+vp run test:integration
 ```
 
 Then run hook validation against isolated runtime roots before publication.
@@ -109,43 +111,32 @@ Then run hook validation against isolated runtime roots before publication.
 
 ## Managed Pi roles
 
-New spaces launch the planner. Standard opens an orchestrator that coordinates
-a single implementer; Fast opens one worker. The [role table](pi/routes/roles.json)
-sets the routes. All managed shell roles keep force-push and deletion guards.
-Reviewers get read-only Git commands and no writes or MCP. `/side` is unchanged.
-In implementer agent Bash calls, Pi denies a command whose text contains
-`hc` or `herdr-core` followed by a terminal-control word (such as `run`,
-`send` or `kill`), `herdr-app do`, or `delivery.ts start` or `follow-up`.
-The match is on the command text, so it also covers wrappers such as `sh -c`,
-`eval`, `xargs` and `find -exec`, and it can deny a commit message or search
-that only mentions those words. Inspection such as `hc ls`, `get`, `read` and
-`wait` is allowed. The rule does not apply to other roles or to commands the
-user types. It stops accidental terminal control by a cooperating agent. It is
-not a sandbox: a variable, a script or a command read from a file passes.
+Open a Pi chat in Orca. The coordinator reads the installed
+[coordinator prompt](pi/prompts/coordinator.md), explores, and asks once,
+"Fast or Standard?" The choice stays fixed for the delivery. Standard starts
+one implementer and a plan reviewer; Fast gives the same implementer a brief
+without a plan or plan review. The implementer publishes and requests hosted
+review in both modes. The coordinator follows hosted results, handles repairs,
+and starts local code reviews at each pushed head and base, including after
+repairs: two for Standard or one on `opus:medium` for Fast. Role limits are instructions, not locks.
 
-For `start` and `follow-up`, `delivery.ts` requires a valid role contract when
-`HC_TERMINAL_ID` identifies a Herdr caller. Only the orchestrator role can
-start or send new work to an implementer. A plain shell without either variable
-is not subject to the role gate; other command checks still apply. The role
-prompts direct agents to keep one writer per worktree and leave Standard
-publication to the orchestrator.
+The [role table](pi/routes/roles.json) selects model families and effort. The
+synced `~/.agents/hooks/pi/routes.json` maps those choices to the selected
+profile’s provider/model IDs. Start with
+`orca orchestration worker-start --environment local --worktree current --agent pi`,
+passing the resolved `--model <provider/id>` and `--effort <level>`. Use
+the file tool to read the role prompt, then write its content plus the brief
+to a temporary spec file outside the repo and pass `--spec-file <path>`. End the turn after starting workers. Orca wakes
+the coordinator with `worker_done`. Send repairs to the implementer’s original
+`dispatch:<id>` using `orca orchestration send --type dispatch`. Check the
+writer is idle or exited first; unknown liveness blocks delivery. For a lost
+result, use only the exact replay command and request ID Orca prints.
 
-Run `node ~/.agents/hooks/pi/delivery.ts --help` for the session commands. Run
-`start` once with a role and brief. `start`, `follow-up` and `wait` observe in
-15-second slices so the caller can answer the user. A `working` or `waiting`
-result names the command to check again. If a terminal is quiet with no reply,
-check the same assignment once more. If it is still quiet with no reply, report
-that delivery could not be confirmed and stop. Do not resend. After a lost
-result, inspect Herdr and Git, then use `follow-up <terminal> --assignment <id>`
-with the ID printed before
-sending. It waits for that assignment's reply without sending again. Stop if
-the previous writer's status is unknown. Use `wait` with the exact head and one
-45-minute deadline; honor a returned rate-limit resume time. Use `problem` to
-append a short non-sensitive line to `ax/problems.log` under the state root.
-
-After explicit cleanup permission, the user runs `cleanup` from a shell
-outside both the target Herdr space and worktree (not a managed Pi role).
-Supply the exact worktree, branch, full head, space and all intended tab IDs.
-It refuses dirty worktrees, active or unverified terminals, and unrelated tabs.
-If it stops partway, it names completed and remaining actions and never forces
-a removal or branch deletion.
+Run `node ~/.agents/hooks/pi/delivery.ts --help` for the hosted `wait` and
+`problem` commands. The coordinator follows the exact head automatically after
+every push, including the last repair, with a 45-minute deadline from that
+head's first wait. Honor rate-limit resume times and report
+pending checks at the deadline.
+Use `problem` to append a short non-sensitive line to `ax/problems.log` under the
+state root. Only the user removes an authorized Orca workspace, from outside
+that workspace and worktree.

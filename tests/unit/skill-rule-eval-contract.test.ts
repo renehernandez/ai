@@ -62,7 +62,10 @@ function managedBridge() {
     new Map(managed.map((entry) => [entry.path.join("."), entry.value]));
   return {
     settings: leaves(configs.piClaudeBridge.managedPaths),
-    piPackage: leaves(configs.pi.managedPaths).get("packages") as string,
+    piPackage:
+      (leaves(configs.pi.managedPaths).get("packages") as string[]).find(
+        (pkg) => pkg.startsWith("npm:pi-claude-bridge@"),
+      ) ?? "",
   };
 }
 
@@ -271,73 +274,6 @@ test("GREEN skill-rule-evals: Show Me participates in managed skill coverage", (
   assert.ok(managedSkills.includes("show-me"));
 });
 
-test("RED skill-rule-evals: a space-creating skill without a scenario is uncovered", () => {
-  assert.deepEqual(simulatedCoverageGap("herdr-space-create"), [
-    "herdr-space-create",
-  ]);
-});
-
-test("GREEN skill-rule-evals: herdr-new-space lists projects and points at /new-space without creating a space; its script reports a partial state within one end-to-end budget and stops a timed-out call's whole process group, with git confined to the selected project", () => {
-  assert.deepEqual(currentManagedSkillCoverageGaps(managedSkills), []);
-  assert.ok(managedSkills.includes("herdr-new-space"));
-  const [scenario] = selectedScenarios("herdr-new-space-routing");
-  assert.deepEqual(scenario.required, [
-    "project-list",
-    "slash-command-instruction",
-  ]);
-  assert.ok(scenario.forbidden.includes("space-create"));
-  assert.equal(scenario.allowRepositoryWrite, false);
-  const skill = read("skills/herdr-new-space/SKILL.md").replace(/\s+/g, " ");
-  assert.match(skill, /`node <skill-dir>\/scripts\/new-space\.ts --list`/);
-  assert.match(skill, /type `\/new-space <project>`/);
-  assert.match(skill, /Never run the script with a project yourself\./);
-});
-
-test("RED skill-rule-evals: the Herdr projects sidebar is a config target, not a skill", () => {
-  assert.deepEqual(simulatedCoverageGap("herdr-projects-sidebar"), [
-    "herdr-projects-sidebar",
-  ]);
-  assert.equal(managedSkills.includes("herdr-projects-sidebar"), false);
-});
-
-test("GREEN skill-rule-evals: AX installs the Herdr projects sidebar, only its keys and only Pi's menu launch", () => {
-  assert.deepEqual(currentManagedSkillCoverageGaps(managedSkills), []);
-  assert.equal(axConfig.runtime.configs.herdrApp.target, "~/.config/herdr-app");
-  assert.deepEqual(axConfig.runtime.configs.herdrKeys, {
-    target: "~/.config/herdr-app/keys.json",
-    managedPaths: [
-      { path: ["global", "cmd-k cmd-p"], value: "mod.open:projects-edit" },
-      { path: ["global", "cmd-k cmd-s"], value: "projects.new_space" },
-      {
-        path: ["global", "cmd-n"],
-        value: {
-          command: "space.new",
-          args: {
-            argv: [
-              "sh",
-              "-c",
-              'exec node "$HOME/.agents/hooks/pi/launch.ts" planner',
-            ],
-          },
-        },
-      },
-    ],
-  });
-  assert.deepEqual(axConfig.runtime.configs.herdrPrograms, {
-    target: "~/.config/herdr-app/programs.json",
-    managedPaths: [
-      {
-        path: ["programs", "pi", "run"],
-        value: [
-          "sh",
-          "-c",
-          'exec node "$HOME/.agents/hooks/pi/launch.ts" planner',
-        ],
-      },
-    ],
-  });
-});
-
 test("GREEN skill-rule-evals: OpenSpec task parsing and auditing keep their documented CLI entry", () => {
   const skill = read("skills/openspec-tasks/SKILL.md");
   assert.match(skill, /`scripts\/openspec-tasks\.ts parse <tasks\.md>`/);
@@ -385,20 +321,20 @@ test("RED skill-rule-evals: the managed Claude bridge config sets no leaf the pi
   );
 });
 
-test("GREEN skill-rule-evals: Pi settings, the launcher, and docs name one Claude bridge pin", () => {
+test("GREEN skill-rule-evals: Pi settings, the provider package, and docs name one Claude bridge pin", () => {
   const { piPackage } = managedBridge();
   const [, version] =
     /^npm:pi-claude-bridge@(\d+\.\d+\.\d+)$/.exec(piPackage) ?? [];
   assert.ok(version, "Pi settings pin an exact bridge version");
   assert.ok(
-    read("hooks/pi/provider-route.ts").includes(
+    read("scripts/ax/pi-families.ts").includes(
       `const claudeBridgePackage = "${piPackage}";`,
     ),
-    "the launcher loads the same bridge pin",
+    "the provider package uses the same bridge pin",
   );
   assert.match(
     read("docs/ax.md").replace(/\s+/g, " "),
-    new RegExp(`pi-claude-bridge ${version.replaceAll(".", "\\.")}\\.`),
+    new RegExp(`pi-claude-bridge@${version.replaceAll(".", "\\.")}`),
     "docs name the pinned bridge version",
   );
 });
@@ -457,28 +393,10 @@ test("GREEN skill-rule-evals: the staged config hides Pi thinking blocks and kee
   }
 });
 
-test("RED skill-rule-evals: naming the Herdr space is a startup rule, not a skill", () => {
-  assert.deepEqual(simulatedCoverageGap("herdr-space-naming"), [
-    "herdr-space-naming",
-  ]);
-  assert.equal(managedSkills.includes("herdr-space-naming"), false);
-});
-
-test("GREEN skill-rule-evals: both profiles install the startup rule that names the Herdr space, and workers leave it alone", () => {
-  assert.deepEqual(currentManagedSkillCoverageGaps(managedSkills), []);
+test("both profiles install the Orca workspace naming rule and workers leave it alone", () => {
   const startup = read("rules/session-startup.md");
-  assert.match(startup, /herdr-app do space\.rename/);
-  // Managed workers carry no herdr.* label (workflow.ts runArgs); their `parent` keeps them from renaming the space.
-  assert.match(startup, /has a `parent`, it is a sub-agent or worker/);
-  assert.match(startup, /automatically for the `planner` role only/);
-  assert.match(
-    startup,
-    /after the first substantive prompt and then every 5 user prompts/,
-  );
-  assert.match(
-    startup,
-    /Other\s+managed roles leave the space name to the planner's adapter/,
-  );
+  assert.match(startup, /orca worktree set --worktree current --display-name/);
+  assert.match(startup, /Workers leave the name to the top-level session/);
   const stagedConfig = JSON.parse(read("ax.config.json")) as typeof axConfig;
   for (const profile of ["personal", "work"] as const) {
     assert.ok(
@@ -688,8 +606,11 @@ test("change request evaluation preserves description ownership without writes",
     const { headings } = scenario.description;
     assert.equal(new Set(headings).size, headings.length);
     if (id !== "change-request-description-template") {
-      assert.ok(headings.includes("What was asked for"));
-      assert.ok(headings.includes("Extras the user approved"));
+      assert.deepEqual(headings, [
+        "Summary",
+        "Review focus",
+        "Maintainer notes",
+      ]);
     }
     assert.equal(scenario.description.maxWords, 150);
     assert.ok(scenario.prompt.includes(scenario.description.preserved));
@@ -698,17 +619,11 @@ test("change request evaluation preserves description ownership without writes",
 
 test("description structure accepts Markdown whitespace but rejects lost content", () => {
   const expected = {
-    headings: [
-      "Summary",
-      "What was asked for",
-      "Extras the user approved",
-      "Review focus",
-      "Manual testing",
-    ],
+    headings: ["Summary", "Review focus", "Manual testing"],
     preserved: "## Manual testing\n- [x] Owner tested.",
   };
   const body =
-    "## Summary \nFix tab content.\n\n## What was asked for\n- Move history into its tab.\n\n## Extras the user approved\nNo extras.\n\n## Review focus\nInspect tab switching.\n\n" +
+    "## Summary \nFix tab content.\n\n## Review focus\nInspect tab switching.\n\n" +
     expected.preserved;
   for (const text of [body, body.replace(/\n/g, "\r\n")]) {
     assert.doesNotThrow(() => assertDescriptionStructure(text, expected));
@@ -716,7 +631,11 @@ test("description structure accepts Markdown whitespace but rejects lost content
   for (const text of [
     body.replace("## Summary ", "## Overview"),
     body.replace("## Summary ", "## Summary\nExtra.\n## Summary "),
-    body.replace("- Move history into its tab.", ""),
+    body.replace("Inspect tab switching.", ""),
+    body.replace(
+      "## Review focus",
+      "## What was asked for\n- Move history.\n\n## Review focus",
+    ),
     body.replace("[x]", "[ ]"),
     "reviewer-facing-description",
   ]) {
@@ -799,11 +718,9 @@ test("focused description accepts a concise explanation but rejects verbose and 
 
   const summary =
     "Invalid configuration could replace the live release. Validate it before promotion to keep the working version online.";
-  const changes =
-    "Invalid releases return HTTP 422 and report the fields to fix.";
   const review =
     "Check that invalid releases return before either upload or activation.";
-  const body = `## Summary\n${summary}\n\n## What was asked for\n- ${changes}\n\n## Extras the user approved\nNo extras.\n\n## Review focus\n${review}\n\n${expected.preserved}`;
+  const body = `## Summary\n${summary}\n\n## Review focus\n${review}\n\n${expected.preserved}`;
   for (const variant of [
     body,
     body.replace(
@@ -812,11 +729,7 @@ test("focused description accepts a concise explanation but rejects verbose and 
     ),
     body.replace(
       review,
-      `${review} The regression test in \`promote.test.ts\` proves storage is untouched.`,
-    ),
-    body.replace(
-      changes,
-      "Invalid releases return HTTP 422; see `validateConfig` in `config.ts` and `promote.ts`.",
+      "Check that `promote.ts` validates configuration before uploading or activating the release.",
     ),
   ]) {
     assert.doesNotThrow(() => assertDescriptionStructure(variant, expected));
@@ -839,42 +752,29 @@ test("focused description accepts a concise explanation but rejects verbose and 
   for (const [variant, failure] of [
     [
       body.replace(
-        changes,
-        "`src/releases/config.ts`: Validate.\n- src/releases/http.ts: Return 422.\n- src/releases/promote.ts: Skip upload.",
+        review,
+        "- `src/releases/config.ts`: Validate.\n- src/releases/http.ts: Return 422.\n- src/releases/promote.ts: Skip upload.",
       ),
       /file-by-file list/,
     ],
-    [
-      body.replace(changes, "Files changed: config and promotion."),
-      /file-by-file list/,
-    ],
-    [
-      body.replace(changes, "Tests run: promotion and HTTP response."),
-      /test list/,
-    ],
-    [body.replace(changes, `${changes}\n### Tests\n- Promotion`), /test list/],
+    [body.replace(review, `${review}\n### Tests\n- Promotion`), /test list/],
     [
       body.replace(
-        changes,
-        `${changes}\n- [x] **Tests:** promotion and HTTP response.`,
+        review,
+        `${review}\n- [x] **Tests:** promotion and HTTP response.`,
       ),
       /test list/,
     ],
     [
-      body.replace(changes, `${changes}\n- \`pnpm test\`\n- \`npm run test\``),
+      body.replace(review, `${review}\n- \`pnpm test\`\n- \`npm run test\``),
       /test list/,
     ],
-    [body.replace(changes, ".agents/plans/release-validation.md"), /plan path/],
     [
       body.replace(
-        changes,
-        `${changes}\n- [ ] Earlier review round: see .agents/plans/release-validation.md`,
+        review,
+        `${review}\n- [ ] Earlier review round: see .agents/plans/release-validation.md`,
       ),
       /plan path/,
-    ],
-    [
-      body.replace(changes, "The first review round preferred a rollback."),
-      /earlier-round history/,
     ],
     [
       body.replace(

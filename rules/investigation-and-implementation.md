@@ -16,4 +16,4 @@
   boundary or material change to the agreement requires it.
 
 Run safe independent work concurrently when it reduces user wait. Protect the
-shared worktree and do not publish before material plan findings are resolved.
+shared worktree. Resolve material plan findings before merge, not before publishing.

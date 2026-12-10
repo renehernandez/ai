@@ -1,7 +1,25 @@
 // Family-to-model resolution through a profile's route table, shared by the Pi roles and the evals.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseRoute, type Route } from "../../hooks/pi/provider-route.ts";
+
+const claudeBridgePackage = "npm:pi-claude-bridge@0.13.0";
+export function providerPackage(provider: string): string | undefined {
+  return provider === "claude-bridge" ? claudeBridgePackage : undefined;
+}
+
+export type Route = { provider: string; model: string; thinking: string };
+
+export function parseRoute(spec: string): Route {
+  const slash = spec.indexOf("/");
+  const colon = spec.lastIndexOf(":");
+  if (slash <= 0 || colon <= slash + 1 || colon === spec.length - 1)
+    throw new Error(`Invalid managed route: ${spec}`);
+  return {
+    provider: spec.slice(0, slash),
+    model: spec.slice(slash + 1, colon),
+    thinking: spec.slice(colon + 1),
+  };
+}
 
 export function resolveAssignment(
   profile: string,
