@@ -4,7 +4,6 @@
     "routes": ["opus:medium", "fable:medium"]
   },
   "implementer": { "label": "Implementer", "routes": ["sol:high"] },
-  "worker": { "label": "Worker", "routes": ["sol:high"] },
   "reviewer": {
     "label": "Reviewer",
     "routes": ["sol:medium", "opus:medium", "terra:high", "astra:medium"]

@@ -27,6 +27,7 @@
       "worker-handoff"
     ],
     "retiredInstructionLinks": ["rules/feature-delivery.md"],
+    "retireHerdrConfig": true,
     "canonicalSkillsDir": "~/.agents/skills",
     "skillSymlinkTargets": ["~/.pi/agent/skills"],
     "instructionSymlinkTargets": {

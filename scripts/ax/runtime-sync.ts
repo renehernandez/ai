@@ -20,6 +20,7 @@ import {
   resolve,
 } from "node:path";
 import {
+  assertConfigMutationSource,
   type ManagedConfigDeclaration,
   type PreparedManagedConfigs,
   stageManagedConfigs,
@@ -34,6 +35,7 @@ import {
   selectedProfilePath,
   selectedProfilePayload,
 } from "./profile-state.ts";
+import { stageHerdrRetirement } from "./retired-herdr-config.ts";
 import { copyPath, SourceSnapshotManager } from "./source-snapshot.ts";
 import {
   applyTransaction,
@@ -57,6 +59,7 @@ export type AxRuntimeConfig = {
   runtime: {
     retiredSkills?: string[];
     retiredInstructionLinks?: string[];
+    retireHerdrConfig?: boolean;
     canonicalSkillsDir: string;
     skillSymlinkTargets: string[];
     instructionSymlinkTargets?: Record<string, string>;
@@ -102,6 +105,7 @@ export type RuntimeSyncResult = {
   status: "synchronized";
   selectedProfile: string;
   changedPaths: string[];
+  retirementNotes?: string[];
   sources: Array<{
     source: string;
     resolvedCommit?: string;
@@ -160,6 +164,14 @@ export function runtimePaths(runtimeRoot?: string): RuntimePaths {
 export function syncRuntime(options: RuntimeSyncOptions): RuntimeSyncResult {
   const { paths, previousSelection, selection, sourceRoot } =
     runtimeSyncPreflight(options);
+  const retireHerdr =
+    !options.surface && options.config.runtime.retireHerdrConfig === true;
+  const home = effectiveHome();
+  if (retireHerdr)
+    assertConfigMutationSource(
+      { sourceRoot, home, runtimeRoot: paths.runtimeRoot },
+      [home],
+    );
   mkdirSync(paths.runtimeRoot, { recursive: true });
   const stagingRoot = mkdtempSync(join(paths.runtimeRoot, ".candidate-"));
   const snapshots = new SourceSnapshotManager({
@@ -194,6 +206,10 @@ export function syncRuntime(options: RuntimeSyncOptions): RuntimeSyncResult {
         ...stageManagedConfigs(options.preparedConfigs, stagingRoot),
       );
     }
+    const retirement = retireHerdr
+      ? stageHerdrRetirement(home, stagingRoot)
+      : undefined;
+    if (retirement) operations.push(...retirement.operations);
     const candidateSelectionPath = options.surface
       ? undefined
       : join(stagingRoot, "selected-profile.json");
@@ -246,6 +262,9 @@ export function syncRuntime(options: RuntimeSyncOptions): RuntimeSyncResult {
       status: "synchronized",
       selectedProfile: selection.selectedProfile,
       changedPaths,
+      ...(retirement?.notes.length
+        ? { retirementNotes: retirement.notes }
+        : {}),
       sources: built.sources,
     };
   } finally {

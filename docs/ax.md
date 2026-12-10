@@ -201,23 +201,19 @@ compaction is enabled. AX manages neither `compaction.enabled` nor
 compare contents, so use `vp run ax configs status` and
 `vp run ax configs validate` to detect drift in these leaves.
 
-AX no longer manages Herdr configuration. Existing files under
-`~/.config/herdr-app` and `~/.config/herdr-core` are neither updated nor
-removed. Bootstrap still installs the app and `hc`.
-
-Entries left by an earlier AX sync that run `launch.ts planner` now fail
-because the launcher was removed. If present, remove these entries by hand:
-
-- `global["cmd-n"]` in `~/.config/herdr-app/keys.json`
-- `programs.pi.run` in `~/.config/herdr-app/programs.json`
-- AX's `ax-plan*.md` templates in `~/.config/herdr-core/templates`
+AX sync retires the old Herdr configuration it installed while preserving
+user-changed JSON values and unrelated files, and leaves the app and `hc`
+installed.
 
 ## Use Pi with Orca
 
 Open a Pi chat in Orca with the normal AX-synced Pi agent directory. The
 coordinator reads the [installed coordinator prompt](../hooks/pi/prompts/coordinator.md)
-through the shared instructions. It explores first, then drives Standard
-delivery after approval or starts a single Fast worker if the user chose Fast.
+through the shared instructions. It explores first, then asks once,
+"Fast or Standard?" The choice stays fixed throughout the delivery.
+The coordinator publishes, tracks hosted checks and review, and sends repairs
+in either mode. Fast gives the same implementer a brief instead of a plan,
+skips plan review, and gets one local code review instead of two.
 Use Orca's own new-workspace flow and its workspace removal UI. AX no longer
 provides `/side`, `/new-space`, or a cleanup command.
 

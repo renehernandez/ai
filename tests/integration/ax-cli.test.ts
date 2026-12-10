@@ -9,6 +9,7 @@ import {
   readFileSync,
   readlinkSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -235,6 +236,7 @@ test("top-level sync applies the selected profile's configs and Pi route table",
     const config = JSON.parse(
       readFileSync(join(repoRoot, "ax.config.json"), "utf8"),
     );
+    tracked.runtime.retireHerdrConfig = config.runtime.retireHerdrConfig;
     tracked.profiles.work = { ...tracked.profiles.personal };
     for (const profile of ["personal", "work"]) {
       tracked.profiles[profile].configs = {
@@ -303,14 +305,63 @@ test("top-level sync applies the selected profile's configs and Pi route table",
     const env = { HOME: home };
     const settings = join(home, ".pi/agent/settings.json");
     const installedPi = join(fixture.installRoot, "agents/hooks/pi");
-    const oldConfig = new Map([
-      [join(home, ".config/herdr-core/templates/ax-plan.md"), "old template\n"],
-      [join(home, ".config/herdr-app/keys.json"), '{"keep":true}\n'],
+    const app = join(home, ".config/herdr-app");
+    const templates = join(home, ".config/herdr-core/templates");
+    const keys = join(app, "keys.json");
+    const programs = join(app, "programs.json");
+    const launch = [
+      "sh",
+      "-c",
+      'exec node "$HOME/.agents/hooks/pi/launch.ts" planner',
+    ];
+    const retired = [
+      join(templates, "ax-plan.md"),
+      join(templates, "ax-review.md"),
+      join(app, "mods/projects"),
+      join(app, "mods/projects-edit/main.js"),
+      join(app, "layouts/projects.json"),
+    ];
+    const kept = new Map([
+      [join(templates, "reviewer.md"), "custom template\n"],
+      [join(app, "mods/other/main.js"), "unrelated mod\n"],
+      [join(app, "mods/projects-edit/jsconfig.json"), "app-owned sidecar\n"],
+      [join(app, "layouts/my-projects.json"), "{}\n"],
     ]);
-    for (const [path, content] of oldConfig) {
+    const linkedTemplate = join(templates, "ax-linked.md");
+    const original = new Map([
+      [retired[0], "old template\n"],
+      [retired[1], "another old template\n"],
+      [join(retired[2], "main.js"), "old projects mod\n"],
+      [retired[3], "old projects-edit mod\n"],
+      [retired[4], "{}\n"],
+      ...kept,
+      [
+        keys,
+        JSON.stringify({
+          global: {
+            "cmd-k cmd-p": "mod.open:projects-edit",
+            "cmd-k cmd-s": "custom-action",
+            "cmd-n": { args: { argv: launch }, command: "space.new" },
+            "cmd-b": "unrelated-action",
+          },
+          keep: true,
+        }),
+      ],
+      [
+        programs,
+        JSON.stringify({
+          programs: {
+            pi: { run: launch, label: "Custom Pi name" },
+            other: { run: ["other"] },
+          },
+        }),
+      ],
+    ]);
+    for (const [path, content] of original) {
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, content);
     }
+    symlinkSync(join(templates, "reviewer.md"), linkedTemplate);
     mkdirSync(dirname(settings), { recursive: true });
     for (const profile of ["personal", "work"] as const) {
       writeFileSync(
@@ -359,7 +410,30 @@ test("top-level sync applies the selected profile's configs and Pi route table",
         "pi",
         "piModels",
       ]);
-      for (const [path, content] of oldConfig)
+      assert.deepEqual(JSON.parse(readFileSync(keys, "utf8")), {
+        global: { "cmd-k cmd-s": "custom-action", "cmd-b": "unrelated-action" },
+        keep: true,
+      });
+      assert.deepEqual(JSON.parse(readFileSync(programs, "utf8")), {
+        programs: {
+          pi: { label: "Custom Pi name" },
+          other: { run: ["other"] },
+        },
+      });
+      assert.ok(
+        report.retirementNotes.includes(
+          "Kept ~/.config/herdr-app/keys.json global.cmd-k cmd-s: user-changed value",
+        ),
+      );
+      assert.ok(lstatSync(linkedTemplate).isSymbolicLink());
+      for (const path of [keys, programs, ...retired])
+        assert.equal(
+          report.changedPaths.includes(path),
+          profile === "personal",
+          path,
+        );
+      for (const path of retired) assert.equal(existsSync(path), false, path);
+      for (const [path, content] of kept)
         assert.equal(readFileSync(path, "utf8"), content);
       assert.equal(
         JSON.parse(readFileSync(join(installedPi, "routes.json"), "utf-8"))[

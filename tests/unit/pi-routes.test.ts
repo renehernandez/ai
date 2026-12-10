@@ -108,7 +108,6 @@ test("delivery roles resolve only the requested families and effort", () => {
     {
       coordinator: ["opus:medium", "fable:medium"],
       implementer: ["sol:high"],
-      worker: ["sol:high"],
       reviewer: ["sol:medium", "opus:medium", "terra:high", "astra:medium"],
     },
   );

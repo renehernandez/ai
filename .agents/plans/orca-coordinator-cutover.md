@@ -11,24 +11,30 @@ configuration. The installed Herdr app is left alone.
 
 ### 1. One coordinator
 
-- Replace `hooks/pi/prompts/planner.md` and `orchestrator.md` with one
-  `coordinator.md`. It keeps the current behavior of both: read-only first
-  reply with findings, options and a recommended shape; Standard by default,
-  Fast only when the user chooses it; the two-list reply format; plan file at
-  `.agents/plans/<slug>.md`; publish Ready with two local reviews at the same
-  head and base; one repair batch to the same implementer; stop after two
-  repair pushes or 45 minutes of hosted waiting; authority only from the
-  user's explicit words.
-- The coordinator never implements. It writes only the plan file.
-- `implementer.md`, `reviewer.md` and `worker.md` keep their content. Replace
-  Herdr and `delivery.ts start`/`follow-up` wording with Orca wording.
+- Replace the planner and orchestrator prompts with `coordinator.md`. After
+  exploring read-only, give findings, options, and a recommendation, then ask
+  once: "Fast or Standard?" The user chooses. Later questions and follow-ups
+  do not change that choice for the delivery.
+- The coordinator keeps the two-list format and never implements. Standard
+  writes `.agents/plans/<slug>.md`, starts plan review with implementation,
+  and gets two local code reviews at the same head and base. Fast uses the
+  same implementer with a short inline brief, skips the plan file and plan
+  review, and gets one local code review on `opus:medium`.
+- In either mode the coordinator publishes Ready, requests hosted review,
+  waits, and sends one repair batch to the same implementer. Stop after two
+  repair pushes or 45 minutes of hosted waiting. Authority comes only from
+  the user's explicit words.
+- Keep `implementer.md` and `reviewer.md`; remove the separate Fast worker
+  prompt and role. The implementer follows either a plan or a brief.
 
 ### 2. Orca is the transport
 
 - Start workers with `orca orchestration worker-start --environment local
   --worktree current --agent pi`, passing the role's model and effort from
-  `hooks/pi/routes/roles.json` and the role prompt plus brief as the spec.
-- Send repair batches with `orca orchestration send --to dispatch:<id>`.
+  `hooks/pi/routes/roles.json`. Read the role prompt and put its content and
+  the brief in a temporary spec file outside the repo; pass `--spec-file`.
+- Send repairs with `orca orchestration send --to dispatch:<id>`; Orca can
+  reopen a closed worker for the follow-up.
 - No polling. After starting workers the coordinator ends its turn and Orca
   wakes it. Remove the 15-second slice rule and the quiet-recheck rule.
 - A lost start is replayed only with the ID Orca returns; never started fresh.
@@ -45,8 +51,8 @@ configuration. The installed Herdr app is left alone.
   planner, orchestrator, implementer, reviewer and worker. The prompts state
   the limits: reviewer is read-only, implementer does not start or message
   other agents, coordinator does not edit code.
-- `roles.json` keeps `coordinator`, `implementer`, `worker`, `reviewer` and
-  their routes. Drop `planner`, `orchestrator`.
+- `roles.json` keeps `coordinator`, `implementer`, and `reviewer` and their
+  routes. Drop `planner`, `orchestrator`, and `worker`.
 
 ### 4. Remove the Herdr configuration AX manages
 
@@ -61,10 +67,17 @@ configuration. The installed Herdr app is left alone.
 - Update `hooks/README.md`, `docs/ax.md`, `rules/session-startup.md`,
   `rules/project-local.md` and `instructions/AGENTS.md` where they name Herdr,
   the planner, the orchestrator or `delivery.ts cleanup`.
-- Not touched: the installed Herdr app, `hc`, and files already in
-  `~/.config/herdr-app` and `~/.config/herdr-core`. AX stops writing them and
-  does not delete them. The `Brewfile` cask and the `bin/bootstrap` `hc`
-  install stay, so the app remains installed.
+- On top-level AX sync, retire only the earlier AX entries: the three global
+  shortcuts (`cmd-k cmd-p`, `cmd-k cmd-s`, and `cmd-n`) in
+  `~/.config/herdr-app/keys.json`, `programs.pi.run` in that directory's
+  `programs.json`, AX's `ax-*.md` templates in
+  `~/.config/herdr-core/templates`, and the two projects mod folders and
+  `layouts/projects.json` under `~/.config/herdr-app`. Remove JSON entries
+  only if they still equal the values AX wrote at
+  `4b169754ecb512bff5ec57d9413b07327860c8f6`. Report and preserve
+  user-changed values.
+- Leave all other files, the installed app, and `hc` alone. Keep the Brewfile
+  cask and the `bin/bootstrap` `hc` install.
 
 ### 5. Keep the two safety guards under Orca (approved extra)
 
@@ -78,11 +91,12 @@ configuration. The installed Herdr app is left alone.
 ## What done means
 
 - `rg -i 'herdr|HC_TERMINAL_ID' hooks rules skills instructions scripts
-  ax.config.json` returns only the `retiredSkills` entries.
+  ax.config.json` finds only retirement code and configuration.
 - `vp run charter:validate`, `vp run skills:validate` and the unit and
   integration tests pass through the native commit hooks.
 - `vp run ax sync` and `vp run ax validate` pass against isolated HOME and
-  runtime roots, and the synced tree has no managed Herdr target.
+  runtime roots seeded with legacy AX files. Retired targets are removed
+  while a user-changed JSON value and unrelated files survive.
 - `vp run eval:skills-rules evals/skills-rules/thin-delivery.eval.ts` is run
   once against the new coordinator prompt and its result is reported.
 - One real Standard delivery of a trivial change is driven from an Orca

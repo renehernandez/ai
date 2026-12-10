@@ -250,7 +250,10 @@ function prepareCore(
   const tools: Record<string, ManagedConfigToolReport> = {};
   const configs = resolveToolConfigs(input);
   if (mutation && configs.length > 0) {
-    assertConfigMutationSource(input, configs);
+    assertConfigMutationSource(
+      input,
+      configs.map((config) => config.target),
+    );
   }
   for (const tool of configs) {
     const observed = readObserved(tool);
@@ -409,9 +412,12 @@ function compareLeaves(
   return drift;
 }
 
-function assertConfigMutationSource(
-  input: ManagedConfigOptions,
-  configs: ResolvedToolConfig[],
+export function assertConfigMutationSource(
+  input: Pick<
+    ManagedConfigOptions,
+    "sourceRoot" | "sourceVerified" | "home" | "liveHome" | "runtimeRoot"
+  >,
+  targets: string[],
 ): void {
   const verified =
     input.sourceVerified ?? sourceIsVerifiedForLiveMutation(input.sourceRoot);
@@ -427,8 +433,8 @@ function assertConfigMutationSource(
   );
   const liveRuntimeRoot = join(liveHome, ".agents", "runtime");
   const physicalLiveHome = physicalConfiguredPath(liveHome);
-  const targetsLiveHome = configs.some((config) =>
-    pathWithin(physicalLiveHome, physicalConfiguredPath(config.target)),
+  const targetsLiveHome = targets.some((target) =>
+    pathWithin(physicalLiveHome, physicalConfiguredPath(target)),
   );
   if (
     targetsLiveHome ||

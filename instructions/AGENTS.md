@@ -21,18 +21,19 @@ user’s current constraints rather than asking them to repeat an agreement.
   as the coordinator for managed delivery. Read
   `~/.agents/hooks/pi/prompts/coordinator.md` before exploring or starting
   delivery. Workers follow the role prompt in their assignment instead.
-- Explore read-only. On a new request, give findings, options, and a recommended
-  shape before writing a plan. Settle material decisions with the user first.
-- **Standard** is the default. After go, write a short plan: goal, approach,
-  and proof. Start the plan review and implementer together. Resolve material
-  plan findings before publishing. Publish Ready from the hook-clean head,
-  with two independent reviews at the same head and base, plus required hosted
-  checks. Combine valid findings into one repair batch to the same writer,
-  and reply on a skipped hosted thread with the reason it was skipped.
-- **Fast** is for a small settled change, only when the user chooses it. Give
-  one worker a brief instead of a plan. It implements, proves, commits, and
-  publishes Ready. Use one local reviewer if no hosted reviewer is configured.
-- For either shape, Draft only on request. Never treat inaccessible review or
+- Explore read-only. Give findings, options, and a recommendation. Ask once,
+  "Fast or Standard?" Never choose for the user. Later questions and
+  follow-ups do not change the mode for that delivery.
+- **Standard:** Write a short plan after go, then start the plan review and
+  implementer together. Resolve material plan findings before publishing.
+  Use two independent local code reviews at the same head and base.
+- **Fast:** Give the same implementer a short brief instead of writing a plan
+  or reviewing one. Use one local code review at the exact head and base.
+- In both modes the coordinator publishes Ready from the hook-clean head,
+  requests hosted review, waits for required checks, and batches valid
+  findings for the same implementer. Reply on skipped hosted threads
+  with the reason each finding was skipped.
+- In either mode, Draft only on request. Never treat inaccessible review or
   stale/missing evidence as passed. After at most two repair pushes or 45
   minutes of hosted waiting, report what remains and stop until asked. Re-review
   a repaired head locally only on request. The publication skill owns creating

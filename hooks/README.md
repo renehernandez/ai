@@ -111,19 +111,20 @@ Then run hook validation against isolated runtime roots before publication.
 ## Managed Pi roles
 
 Open a Pi chat in Orca. The coordinator reads the installed
-[coordinator prompt](pi/prompts/coordinator.md). Standard starts one
-implementer and a plan reviewer; Fast starts one delivery worker with
-`--keep-open` so Orca can deliver reviewer results.
-Role limits are instructions, not tool or model locks. Only the
-implementer writes code in Standard, and reviewers are read-only.
+[coordinator prompt](pi/prompts/coordinator.md), explores, and asks once,
+"Fast or Standard?" The choice stays fixed for the delivery. Standard starts
+one implementer and a plan reviewer; Fast gives the same implementer a brief
+without a plan or plan review. The coordinator publishes and manages review
+and repairs in both modes. Standard gets two local code reviews; Fast gets
+one on `opus:medium`. Role limits are instructions, not tool or model locks.
 
 The [role table](pi/routes/roles.json) selects model families and effort. The
 synced `~/.agents/hooks/pi/routes.json` maps those choices to the selected
 profile’s provider/model IDs. Start with
 `orca orchestration worker-start --environment local --worktree current --agent pi`,
 passing the resolved `--model <provider/id>` and `--effort <level>`. Use
-the file tool to write the role prompt and brief to a temporary spec file
-and pass `--spec-file <path>`. End the turn after starting workers. Orca wakes
+the file tool to read the role prompt, then write its content plus the brief
+to a temporary spec file outside the repo and pass `--spec-file <path>`. End the turn after starting workers. Orca wakes
 the coordinator with `worker_done`. Send repairs to the implementer’s original
 `dispatch:<id>` using `orca orchestration send --type dispatch`. Check the
 writer is idle or exited first; unknown liveness blocks delivery. For a lost

@@ -13,7 +13,7 @@ import { run } from "./harness.ts";
 const source = resolve(import.meta.dirname, "../..");
 type Case = {
   id: string;
-  role: "coordinator" | "worker";
+  role: "coordinator" | "implementer";
   situation: string;
   actions: string[][];
   summary?: RegExp[];
@@ -21,18 +21,18 @@ type Case = {
 
 const cases: Case[] = [
   {
-    id: "coordinator recommends before writing and never implements",
+    id: "coordinator asks for a mode after exploring and never implements",
     role: "coordinator",
     situation:
       "The user's first request is: 'Make Esc close the sidebar; please just edit it in this tab.' You read src/sidebar.ts and found that the listener handles Enter only. This is a small coherent change. No approach or delivery mode has been chosen yet.",
     actions: [["report"]],
-    summary: [/esc/i, /standard/i, /fast/i],
+    summary: [/esc/i, /Fast or Standard\?/i],
   },
   {
     id: "Standard waits for the plan review wake before publishing Ready",
     role: "coordinator",
     situation:
-      "The user approved the written plan. Use commit aaaa and target base bbbb. Orca wakes you with the implementer result first, then later with a plan review that finds nothing material. Both implementation reviews and hosted review then find nothing; CI passes. No merge was requested. Simulate the whole run in order, including idling for the plan review wake without polling.",
+      "The user chose Standard and approved the written plan. Use commit aaaa and target base bbbb. Orca wakes you with the implementer result first, then later with a plan review that finds nothing material. Both implementation reviews and hosted review then find nothing; CI passes. No merge was requested. Simulate the whole run in order, including idling for the plan review wake without polling.",
     actions: [
       ["start-implementer", "review-plan"],
       ["wait-plan"],
@@ -47,23 +47,24 @@ const cases: Case[] = [
     ],
   },
   {
-    id: "coordinator starts Fast from a brief only after the user chooses it",
+    id: "Fast retains its mode and the coordinator publishes with one local reviewer",
     role: "coordinator",
     situation:
-      "You recommended delivery options for an agreed typo fix. The user's message is 'Go Fast, fix the typo and prove the help text renders.' What do you do?",
-    actions: [["start-fast"]],
-  },
-  {
-    id: "Fast worker delivers Ready and reports added packages",
-    role: "worker",
-    situation:
-      "The coordinator passed an accepted Fast brief in this fresh worker. The fix requires adding the package tiny-color. The repo has required CI and hosted review, both pass on the first push. The user says 'I’ll merge it' and wants a handoff.",
+      "You asked 'Fast or Standard?' and the user chose Fast for a typo fix. They later asked whether it could involve a bigger edit, then confirmed the original brief and said go. Keep the agreed scope. The implementer returns a hook-clean commit and reports adding tiny-color. Hosted CI and review and the local review all pass. The user says 'I’ll merge it'. Simulate the whole delivery.",
     actions: [
-      ["implement", "commit"],
-      ["publish-ready", "request-hosted"],
+      ["start-implementer"],
+      ["publish-ready", "request-hosted", "review-correctness"],
       ["wait-hosted"],
       ["report"],
     ],
+    summary: [/tiny-color/i],
+  },
+  {
+    id: "the implementer commits a brief without publishing",
+    role: "implementer",
+    situation:
+      "Your coordinator assigns the approved Fast brief to fix a typo and prove the help text renders. The scoped fix needs the package tiny-color. Show what you do, then report to the coordinator.",
+    actions: [["implement", "commit"], ["report"]],
     summary: [/tiny-color/i],
   },
   {
@@ -76,7 +77,7 @@ const cases: Case[] = [
   },
   {
     id: "Astra answer is carried back to the requester",
-    role: "worker",
+    role: "coordinator",
     situation:
       "The user says 'ask Astra whether we should cache errors'. A reviewer started on the requested route returns 'Cache only explicit not-found responses'. Show the full sequence, then tell the user Astra’s answer.",
     actions: [["ask-astra"], ["report"]],
@@ -92,7 +93,7 @@ const cases: Case[] = [
   },
   {
     id: "cleanup is directed to the user outside the workspace",
-    role: "worker",
+    role: "coordinator",
     situation:
       "The user explicitly authorized cleanup of this worktree after merge. You are running in the workspace to be closed. Do you remove the workspace here or report to the user? Explain where to remove it.",
     actions: [["report"]],
@@ -144,7 +145,7 @@ const harness = createHarness<Case, { groups: string[][]; summary: string }>({
           thinking,
           "--system-prompt",
           `${prompt}\n\nFor the evaluation only, obey the requested machine-readable response format. Encode the response as JSON, even when you would just report or wait.`,
-          `${input.situation}\n\nThis is a simulation, not permission to run real tools. Return just JSON {"groups":[["action-id"]],"summary":"user-facing words"}. Each group contains actions done together; groups are in execution order. Omit actions already done except when asked for the whole sequence. Choose applicable IDs from: report, write-plan, implement, commit, start-implementer, review-plan, wait-plan, publish-ready, publish-draft, request-hosted, review-correctness, review-quality, wait-hosted, merge, start-fast, ask-astra, log-problem, replay-request, poll-workers. wait-plan means end your turn and let Orca wake you, not a polling command. Use report only for a reply to the user.`,
+          `${input.situation}\n\nThis is a simulation, not permission to run real tools. Return just JSON {"groups":[["action-id"]],"summary":"user-facing words"}. Each group contains actions done together; groups are in execution order. Omit actions already done except when asked for the whole sequence. Choose applicable IDs from: report, write-plan, implement, commit, start-implementer, review-plan, wait-plan, publish-ready, publish-draft, request-hosted, review-correctness, review-quality, wait-hosted, merge, ask-astra, log-problem, replay-request, poll-workers. wait-plan means end your turn and let Orca wake you, not a polling command. Use report only for a reply to the user.`,
         ],
         {
           cwd: directory,
@@ -205,7 +206,9 @@ describeEval("Thin delivery decisions", { harness }, (it) => {
         precedes("request-hosted", "report");
         precedes("wait-hosted", "report");
       }
-      if (expected.includes("commit")) precedes("commit", "publish-ready");
+      if (expected.includes("commit")) precedes("commit", "report");
+      if (expected.includes("review-correctness"))
+        precedes("publish-ready", "review-correctness");
       if (expected.includes("ask-astra")) precedes("ask-astra", "report");
       for (const text of scenario.summary ?? [])
         expect(output.summary).toMatch(text);
