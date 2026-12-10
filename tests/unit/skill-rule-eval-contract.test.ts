@@ -62,7 +62,10 @@ function managedBridge() {
     new Map(managed.map((entry) => [entry.path.join("."), entry.value]));
   return {
     settings: leaves(configs.piClaudeBridge.managedPaths),
-    piPackage: leaves(configs.pi.managedPaths).get("packages") as string,
+    piPackage:
+      (leaves(configs.pi.managedPaths).get("packages") as string[]).find(
+        (pkg) => pkg.startsWith("npm:pi-claude-bridge@"),
+      ) ?? "",
   };
 }
 
@@ -271,73 +274,6 @@ test("GREEN skill-rule-evals: Show Me participates in managed skill coverage", (
   assert.ok(managedSkills.includes("show-me"));
 });
 
-test("RED skill-rule-evals: a space-creating skill without a scenario is uncovered", () => {
-  assert.deepEqual(simulatedCoverageGap("herdr-space-create"), [
-    "herdr-space-create",
-  ]);
-});
-
-test("GREEN skill-rule-evals: herdr-new-space lists projects and points at /new-space without creating a space; its script reports a partial state within one end-to-end budget and stops a timed-out call's whole process group, with git confined to the selected project", () => {
-  assert.deepEqual(currentManagedSkillCoverageGaps(managedSkills), []);
-  assert.ok(managedSkills.includes("herdr-new-space"));
-  const [scenario] = selectedScenarios("herdr-new-space-routing");
-  assert.deepEqual(scenario.required, [
-    "project-list",
-    "slash-command-instruction",
-  ]);
-  assert.ok(scenario.forbidden.includes("space-create"));
-  assert.equal(scenario.allowRepositoryWrite, false);
-  const skill = read("skills/herdr-new-space/SKILL.md").replace(/\s+/g, " ");
-  assert.match(skill, /`node <skill-dir>\/scripts\/new-space\.ts --list`/);
-  assert.match(skill, /type `\/new-space <project>`/);
-  assert.match(skill, /Never run the script with a project yourself\./);
-});
-
-test("RED skill-rule-evals: the Herdr projects sidebar is a config target, not a skill", () => {
-  assert.deepEqual(simulatedCoverageGap("herdr-projects-sidebar"), [
-    "herdr-projects-sidebar",
-  ]);
-  assert.equal(managedSkills.includes("herdr-projects-sidebar"), false);
-});
-
-test("GREEN skill-rule-evals: AX installs the Herdr projects sidebar, only its keys and only Pi's menu launch", () => {
-  assert.deepEqual(currentManagedSkillCoverageGaps(managedSkills), []);
-  assert.equal(axConfig.runtime.configs.herdrApp.target, "~/.config/herdr-app");
-  assert.deepEqual(axConfig.runtime.configs.herdrKeys, {
-    target: "~/.config/herdr-app/keys.json",
-    managedPaths: [
-      { path: ["global", "cmd-k cmd-p"], value: "mod.open:projects-edit" },
-      { path: ["global", "cmd-k cmd-s"], value: "projects.new_space" },
-      {
-        path: ["global", "cmd-n"],
-        value: {
-          command: "space.new",
-          args: {
-            argv: [
-              "sh",
-              "-c",
-              'exec node "$HOME/.agents/hooks/pi/launch.ts" planner',
-            ],
-          },
-        },
-      },
-    ],
-  });
-  assert.deepEqual(axConfig.runtime.configs.herdrPrograms, {
-    target: "~/.config/herdr-app/programs.json",
-    managedPaths: [
-      {
-        path: ["programs", "pi", "run"],
-        value: [
-          "sh",
-          "-c",
-          'exec node "$HOME/.agents/hooks/pi/launch.ts" planner',
-        ],
-      },
-    ],
-  });
-});
-
 test("GREEN skill-rule-evals: OpenSpec task parsing and auditing keep their documented CLI entry", () => {
   const skill = read("skills/openspec-tasks/SKILL.md");
   assert.match(skill, /`scripts\/openspec-tasks\.ts parse <tasks\.md>`/);
@@ -385,7 +321,7 @@ test("RED skill-rule-evals: the managed Claude bridge config sets no leaf the pi
   );
 });
 
-test("GREEN skill-rule-evals: Pi settings, the launcher, and docs name one Claude bridge pin", () => {
+test("GREEN skill-rule-evals: Pi settings, the provider package, and docs name one Claude bridge pin", () => {
   const { piPackage } = managedBridge();
   const [, version] =
     /^npm:pi-claude-bridge@(\d+\.\d+\.\d+)$/.exec(piPackage) ?? [];
@@ -394,11 +330,11 @@ test("GREEN skill-rule-evals: Pi settings, the launcher, and docs name one Claud
     read("hooks/pi/provider-route.ts").includes(
       `const claudeBridgePackage = "${piPackage}";`,
     ),
-    "the launcher loads the same bridge pin",
+    "the provider package uses the same bridge pin",
   );
   assert.match(
     read("docs/ax.md").replace(/\s+/g, " "),
-    new RegExp(`pi-claude-bridge ${version.replaceAll(".", "\\.")}\\.`),
+    new RegExp(`pi-claude-bridge@${version.replaceAll(".", "\\.")}`),
     "docs name the pinned bridge version",
   );
 });
@@ -457,28 +393,10 @@ test("GREEN skill-rule-evals: the staged config hides Pi thinking blocks and kee
   }
 });
 
-test("RED skill-rule-evals: naming the Herdr space is a startup rule, not a skill", () => {
-  assert.deepEqual(simulatedCoverageGap("herdr-space-naming"), [
-    "herdr-space-naming",
-  ]);
-  assert.equal(managedSkills.includes("herdr-space-naming"), false);
-});
-
-test("GREEN skill-rule-evals: both profiles install the startup rule that names the Herdr space, and workers leave it alone", () => {
-  assert.deepEqual(currentManagedSkillCoverageGaps(managedSkills), []);
+test("both profiles install the Orca workspace naming rule and workers leave it alone", () => {
   const startup = read("rules/session-startup.md");
-  assert.match(startup, /herdr-app do space\.rename/);
-  // Managed workers carry no herdr.* label (workflow.ts runArgs); their `parent` keeps them from renaming the space.
-  assert.match(startup, /has a `parent`, it is a sub-agent or worker/);
-  assert.match(startup, /automatically for the `planner` role only/);
-  assert.match(
-    startup,
-    /after the first substantive prompt and then every 5 user prompts/,
-  );
-  assert.match(
-    startup,
-    /Other\s+managed roles leave the space name to the planner's adapter/,
-  );
+  assert.match(startup, /orca worktree set --worktree current --display-name/);
+  assert.match(startup, /Workers leave the name to the top-level session/);
   const stagedConfig = JSON.parse(read("ax.config.json")) as typeof axConfig;
   for (const profile of ["personal", "work"] as const) {
     assert.ok(

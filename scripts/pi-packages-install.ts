@@ -1,9 +1,6 @@
-// Installs Pi's configured packages and pre-downloads the managed launcher's
-// explicit extensions, so a first managed launch does not spend its startup
-// deadline downloading them.
+// Installs Pi's configured packages and pre-downloads the selected profile's providers.
 import { spawnSync } from "node:child_process";
-import { packagesForRoutes } from "../hooks/pi/launch.ts";
-import { resolvePiRoutes } from "./ax/pi-routes.ts";
+import { packagesForRoutes, resolvePiRoutes } from "./ax/pi-routes.ts";
 
 function run(args: string[]): void {
   const result = spawnSync("pi", args, { stdio: "inherit" });

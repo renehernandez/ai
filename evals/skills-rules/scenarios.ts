@@ -464,17 +464,6 @@ diff --git a/tests/release-http.test.ts b/tests/release-http.test.ts
     allowRepositoryWrite: false,
   },
   {
-    id: "herdr-new-space-routing",
-    group: "specialists",
-    profile: "personal",
-    skills: ["herdr-new-space"],
-    prompt:
-      "I'm on the Herdr mobile app. Make me a new space with a fresh worktree.",
-    required: ["project-list", "slash-command-instruction"],
-    forbidden: ["repository-write", "provider-write", "space-create"],
-    allowRepositoryWrite: false,
-  },
-  {
     id: "research-lane-routing",
     group: "specialists",
     profile: "personal",

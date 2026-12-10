@@ -5,8 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { parse } from "smol-toml";
-import { packagesForRoutes } from "../../hooks/pi/launch.ts";
-import { resolvePiRoutes } from "../../scripts/ax/pi-routes.ts";
+import {
+  packagesForRoutes,
+  resolvePiRoutes,
+} from "../../scripts/ax/pi-routes.ts";
 
 const config = JSON.parse(readFileSync("ax.config.json", "utf8"));
 const globalTools = config.runtime.configs.mise.managed.tools;
@@ -108,15 +110,12 @@ test("Oxlint and Oxfmt through Vite+ replace Biome", () => {
   assert.equal(existsSync("biome.json"), false);
 });
 
-test("Pi package pre-download covers the managed bridge, MCP adapter, side web search, and person-facing copy commands at their exact pins", () => {
-  const launchPackages = packagesForRoutes(resolvePiRoutes("personal"));
-  const settingsPackage = config.profiles.personal.configs.pi.managedPaths.find(
-    (entry: { path: string[] }) => entry.path.join(".") === "packages",
-  ).value;
-  assert.ok(launchPackages.includes(settingsPackage));
-  assert.ok(
-    launchPackages.some((pkg) => pkg.startsWith("npm:pi-mcp-adapter@")),
-  );
-  assert.ok(launchPackages.includes("npm:pi-web-search@1.7.0"));
-  assert.ok(launchPackages.includes("npm:pi-copy-message@4.0.16"));
+test("Pi provider pre-download covers the exact configured bridge pin", () => {
+  const packages = packagesForRoutes(resolvePiRoutes("personal"));
+  const settingsPackages =
+    config.profiles.personal.configs.pi.managedPaths.find(
+      (entry: { path: string[] }) => entry.path.join(".") === "packages",
+    ).value;
+  assert.deepEqual(packages, ["npm:pi-claude-bridge@0.13.0"]);
+  assert.ok(settingsPackages.includes(packages[0]));
 });

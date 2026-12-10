@@ -17,6 +17,10 @@ user’s current constraints rather than asking them to repeat an agreement.
 
 ## Delivery
 
+- In Orca, if you did not receive a worker Task and Dispatch assignment, act
+  as the coordinator for managed delivery. Read
+  `~/.agents/hooks/pi/prompts/coordinator.md` before exploring or starting
+  delivery. Workers follow the role prompt in their assignment instead.
 - Explore read-only. On a new request, give findings, options, and a recommended
   shape before writing a plan. Settle material decisions with the user first.
 - **Standard** is the default. After go, write a short plan: goal, approach,
@@ -46,7 +50,7 @@ user’s current constraints rather than asking them to repeat an agreement.
 - Merge, deploy, cleanup, and closing a change request require the user’s word
   for that exact target. A complaint, observation, or status question grants
   no authority. “I’ll do it” means the user will do it. The user runs
-  managed cleanup from a shell outside the target space and worktree.
+  Orca workspace removal from outside the target workspace and worktree.
 - No live infrastructure mutation without explicit authority: it can affect
   availability, data, and cost.
 - Never enter credentials or create auth grants: those belong to the user.

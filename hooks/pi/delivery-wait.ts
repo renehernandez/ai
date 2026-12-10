@@ -10,7 +10,9 @@ import {
   snapshotCommand,
   summarizeGitLabCI,
 } from "../../skills/finish/scripts/hosted-probe.ts";
-import { isOid, requireThat } from "./delivery-session.ts";
+function requireThat(value: unknown, reason: string): asserts value {
+  if (!value) throw new Error(reason);
+}
 
 const minute = 60_000;
 export const maxWait = 45 * minute;
@@ -159,7 +161,7 @@ export async function waitHosted(
   const url = new URL(artifactUrl);
   const gitlab = /^\/.+\/-\/merge_requests\/\d+\/?$/u.test(url.pathname);
   requireThat(
-    isOid(head) &&
+    /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(head) &&
       url.protocol === "https:" &&
       !url.username &&
       !url.password &&

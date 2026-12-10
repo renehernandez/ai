@@ -2,29 +2,23 @@
 import assert from "node:assert/strict";
 import {
   chmodSync,
-  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import * as launch from "../../hooks/pi/launch.ts";
 import {
   applyPreparedManagedConfigs,
-  herdrAppPathAllowed,
   inspectManagedConfigs,
   prepareManagedConfigs,
-  readHerdrAppFiles,
   syncManagedConfigs,
-  validateManagedConfigs,
 } from "../../scripts/ax/config-sync.ts";
 import * as piRoutes from "../../scripts/ax/pi-routes.ts";
 import { selectedProfilePayload } from "../../scripts/ax/profile-state.ts";
@@ -200,116 +194,6 @@ test("RED pi-config: invalid JSON leaves every target unchanged", (t) => {
   assert.equal(readFileSync(mise, "utf-8"), '[tools]\nruby = "3.4.1"\n');
 });
 
-function templateOptions(t: TestContext) {
-  const input = fixture(t);
-  mkdirSync(join(input.sourceRoot, "hooks/pi/routes"), { recursive: true });
-  for (const table of ["personal.json", "work.json", "roles.json"])
-    copyFileSync(
-      join(import.meta.dirname, "../../hooks/pi/routes", table),
-      join(input.sourceRoot, "hooks/pi/routes", table),
-    );
-  return {
-    ...input,
-    profile: "personal",
-    config: {
-      ...input.config,
-      runtime: {
-        ...input.config.runtime,
-        configs: {
-          herdrTemplates: { target: "~/.config/herdr-core/templates" },
-        },
-      },
-    },
-  };
-}
-
-test("GREEN pi-config: config sync owns only the generated herdr-core ax templates, repairs their drift and prunes stale ones", (t) => {
-  const input = templateOptions(t);
-  input.config.profiles = {
-    ...input.config.profiles,
-    work: input.config.profiles.personal,
-  };
-  const directory = join(input.home, ".config/herdr-core/templates");
-  mkdirSync(directory, { recursive: true });
-  writeFileSync(join(directory, "reviewer.md"), "person-owned\n");
-  const stale = join(directory, "ax-orchestrator-gpt-6-astra.md");
-  writeFileSync(stale, "retired route\n");
-  assert.ok(
-    inspectManagedConfigs(input).findings.includes(
-      "managed_config_drift: herdrTemplates/ax-orchestrator-gpt-6-astra.md.content is stale",
-    ),
-  );
-  const first = syncManagedConfigs(input).changedPaths;
-  assert.equal(first.length, 3);
-  assert.ok(first.includes(stale));
-  assert.equal(inspectManagedConfigs(input).ok, true);
-  assert.deepEqual(syncManagedConfigs(input).changedPaths, []);
-  assert.deepEqual(readdirSync(directory).sort(), [
-    "ax-plan-claude-fable-5-2.md",
-    "ax-plan.md",
-    "reviewer.md",
-  ]);
-  const orchestrator = join(directory, "ax-plan.md");
-  const generated = readFileSync(orchestrator, "utf8");
-  assert.equal(
-    generated.includes("--provider claude-bridge --model claude-opus-5-5"),
-    true,
-  );
-  syncManagedConfigs({ ...input, profile: "work" });
-  assert.equal(
-    readFileSync(orchestrator, "utf8").includes(
-      "--provider fs-gateway --model global.anthropic.claude-opus-5-5",
-    ),
-    true,
-  );
-  syncManagedConfigs(input);
-  writeFileSync(orchestrator, "edited\n");
-  assert.deepEqual(inspectManagedConfigs(input).findings, [
-    "managed_config_drift: herdrTemplates/ax-plan.md.content is different",
-  ]);
-  assert.deepEqual(syncManagedConfigs(input).changedPaths, [orchestrator]);
-  assert.equal(readFileSync(orchestrator, "utf8"), generated);
-  assert.equal(
-    readFileSync(join(directory, "reviewer.md"), "utf8"),
-    "person-owned\n",
-  );
-});
-
-test("RED pi-config: malformed family assignments leave the generated templates intact", (t) => {
-  const input = templateOptions(t);
-  syncManagedConfigs(input);
-  const path = join(input.home, ".config/herdr-core/templates/ax-plan.md");
-  const before = readFileSync(path, "utf8");
-  writeFileSync(
-    join(input.sourceRoot, "hooks/pi/routes/roles.json"),
-    '{"orchestrator":{"label":"Orchestrator"}}',
-  );
-  assert.throws(
-    () => syncManagedConfigs(input),
-    /Invalid Pi family assignment: orchestrator/,
-  );
-  assert.equal(readFileSync(path, "utf8"), before);
-  writeFileSync(
-    join(input.sourceRoot, "hooks/pi/routes/roles.json"),
-    '{"orchestrator":{"label":"Orchestrator","routes":[5]}}',
-  );
-  assert.throws(
-    () => syncManagedConfigs(input),
-    /Invalid Pi family assignment: orchestrator/,
-  );
-  assert.equal(readFileSync(path, "utf8"), before);
-  // Roles and evals share one family lookup, so an unmapped family fails the same way here.
-  writeFileSync(
-    join(input.sourceRoot, "hooks/pi/routes/roles.json"),
-    '{"orchestrator":{"label":"Orchestrator","routes":["nofamily:medium"]}}',
-  );
-  assert.throws(
-    () => syncManagedConfigs(input),
-    /Invalid Pi model mapping: personal\/nofamily/,
-  );
-  assert.equal(readFileSync(path, "utf8"), before);
-});
-
 function profileOptions(t: TestContext, profile?: string) {
   const input = fixture(t);
   const { pi, piClaudeBridge, ...global } = input.config.runtime.configs;
@@ -355,7 +239,8 @@ test("GREEN pi-config: Pi settings follow the selected profile and a profile wit
 
   // Without a requested profile, the persisted selection applies; a requested one wins.
   const persisted = { ...work, profile: undefined };
-  writeText(
+  mkdirSync(persisted.runtimeRoot, { recursive: true });
+  writeFileSync(
     join(persisted.runtimeRoot, "selected-profile.json"),
     selectedProfilePayload("work"),
   );
@@ -378,8 +263,6 @@ test("RED pi-config: profile configs need a selected profile and one owner per t
   // Each moved helper has one owner: no former module re-exports it.
   assert.equal(Object.hasOwn(runtimeSync, "effectiveProfile"), false);
   assert.equal(Object.hasOwn(piRoutes, "resolvePiFamily"), false);
-  for (const moved of ["parseRoute", "providerPackage", "launchEnvironment"])
-    assert.equal(Object.hasOwn(launch, moved), false, moved);
   const unknown = profileOptions(t, "nope");
   assert.throws(
     () => syncManagedConfigs(unknown),
@@ -404,49 +287,6 @@ test("RED pi-config: profile configs need a selected profile and one owner per t
     /managed_config_duplicate: pi is declared by runtime.configs and profiles.personal.configs/,
   );
   assert.equal(existsSync(join(duplicate.home, ".pi")), false);
-});
-
-test("RED pi-config: a stale template edited during sync, or one that is a symlink, is not deleted", (t) => {
-  const input = templateOptions(t);
-  const directory = join(input.home, ".config/herdr-core/templates");
-  mkdirSync(directory, { recursive: true });
-  const stale = join(directory, "ax-retired.md");
-  writeFileSync(stale, "retired\n");
-  const prepared = prepareManagedConfigs(input);
-  assert.throws(
-    () =>
-      applyPreparedManagedConfigs(prepared, {
-        beforeApply: (target) => {
-          if (target === stale) writeFileSync(stale, "edited\n");
-        },
-      }),
-    /managed_config_target_changed/,
-  );
-  assert.equal(readFileSync(stale, "utf8"), "edited\n");
-
-  rmSync(stale);
-  const elsewhere = join(input.home, "elsewhere.md");
-  writeFileSync(elsewhere, "person-owned\n");
-  symlinkSync(elsewhere, stale);
-  assert.throws(
-    () => syncManagedConfigs(input),
-    /managed_config_target_unsafe/,
-  );
-  assert.equal(readFileSync(elsewhere, "utf8"), "person-owned\n");
-  assert.ok(lstatSync(stale).isSymbolicLink());
-});
-
-test("RED pi-config: a symlinked herdr-core templates directory is refused", (t) => {
-  const input = templateOptions(t);
-  const elsewhere = join(input.home, "elsewhere");
-  mkdirSync(elsewhere, { recursive: true });
-  mkdirSync(join(input.home, ".config/herdr-core"), { recursive: true });
-  symlinkSync(elsewhere, join(input.home, ".config/herdr-core/templates"));
-  assert.throws(
-    () => syncManagedConfigs(input),
-    /managed_config_parent_invalid/,
-  );
-  assert.deepEqual(readdirSync(elsewhere), []);
 });
 
 test("Pi parent symlink escapes are rejected", (t) => {
@@ -486,326 +326,4 @@ test("overlapping JSON ownership and unsafe object keys are rejected", (t) => {
   });
   assert.throws(() => syncManagedConfigs(input), /key_invalid|path_invalid/);
   assert.equal(({} as Record<string, unknown>).polluted, undefined);
-});
-
-const repoRoot = join(import.meta.dirname, "../..");
-const ORCHESTRATOR_ARGV = [
-  "sh",
-  "-c",
-  'exec node "$HOME/.agents/hooks/pi/launch.ts" planner',
-];
-const NEW_ORCHESTRATOR_SPACE = {
-  command: "space.new",
-  args: { argv: ORCHESTRATOR_ARGV },
-};
-const HERDR_PROGRAMS = {
-  target: "~/.config/herdr-app/programs.json",
-  managedPaths: [{ path: ["programs", "pi", "run"], value: ORCHESTRATOR_ARGV }],
-};
-const HERDR_KEYS = {
-  target: "~/.config/herdr-app/keys.json",
-  managedPaths: [
-    { path: ["global", "cmd-k cmd-p"], value: "mod.open:projects-edit" },
-    { path: ["global", "cmd-k cmd-s"], value: "projects.new_space" },
-    { path: ["global", "cmd-n"], value: NEW_ORCHESTRATOR_SPACE },
-  ],
-};
-// The global keys HERDR_KEYS sets.
-const MANAGED_KEYS = {
-  "cmd-k cmd-p": "mod.open:projects-edit",
-  "cmd-k cmd-s": "projects.new_space",
-  "cmd-n": NEW_ORCHESTRATOR_SPACE,
-};
-
-function writeText(path: string, text: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, text);
-}
-
-function herdrAppFixture(t: TestContext, configs: Record<string, unknown>) {
-  const root = mkdtempSync(join(tmpdir(), "ax-herdr-app-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const sourceRoot = join(root, "source");
-  writeText(join(sourceRoot, "herdr-app/mods/projects/main.js"), "main\n");
-  writeText(join(sourceRoot, "herdr-app/mods/projects/model.js"), "model\n");
-  writeText(join(sourceRoot, "herdr-app/layouts/projects.json"), "{}\n");
-  return {
-    sourceRoot,
-    runtimeRoot: join(root, "runtime"),
-    home: join(root, "home"),
-    liveHome: join(root, "live"),
-    sourceVerified: false,
-    config: {
-      version: 1 as const,
-      runtime: {
-        canonicalSkillsDir: "~/.agents/skills",
-        skillSymlinkTargets: [],
-        configs,
-      },
-      profiles: {},
-    },
-  };
-}
-
-test("GREEN pi-config: herdrApp owns only the herdr-app source files and repairs their drift", (t) => {
-  const input = herdrAppFixture(t, {
-    herdrApp: { target: "~/.config/herdr-app" },
-  });
-  const app = join(input.home, ".config/herdr-app");
-  writeText(join(app, "mods/projects/jsconfig.json"), "herdr-written\n");
-  writeText(join(app, "mods/projects/gpui-kit.d.ts"), "herdr-written\n");
-  writeText(join(app, "mods/spaces/main.js"), "shipped\n");
-  writeText(join(app, "settings.json"), "{}\n");
-  writeText(join(app, "projects.json"), '{"projects":[]}\n');
-
-  const main = join(app, "mods/projects/main.js");
-  assert.deepEqual(syncManagedConfigs(input).changedPaths.sort(), [
-    join(app, "layouts/projects.json"),
-    main,
-    join(app, "mods/projects/model.js"),
-  ]);
-  assert.equal(validateManagedConfigs(input).ok, true);
-  assert.deepEqual(syncManagedConfigs(input).changedPaths, []);
-  assert.deepEqual(readdirSync(join(app, "mods/projects")).sort(), [
-    "gpui-kit.d.ts",
-    "jsconfig.json",
-    "main.js",
-    "model.js",
-  ]);
-
-  writeFileSync(main, "edited\n");
-  assert.deepEqual(inspectManagedConfigs(input).findings, [
-    "managed_config_drift: herdrApp/mods/projects/main.js.content is different",
-  ]);
-  assert.deepEqual(syncManagedConfigs(input).changedPaths, [main]);
-  assert.equal(readFileSync(main, "utf8"), "main\n");
-  for (const [file, text] of [
-    ["mods/projects/jsconfig.json", "herdr-written\n"],
-    ["mods/projects/gpui-kit.d.ts", "herdr-written\n"],
-    ["mods/spaces/main.js", "shipped\n"],
-    ["settings.json", "{}\n"],
-    ["projects.json", '{"projects":[]}\n'],
-  ])
-    assert.equal(readFileSync(join(app, file), "utf8"), text);
-});
-
-test("GREEN pi-config: a herdr-app source file removed later stays in the Herdr home", (t) => {
-  const input = herdrAppFixture(t, {
-    herdrApp: { target: "~/.config/herdr-app" },
-  });
-  syncManagedConfigs(input);
-  rmSync(join(input.sourceRoot, "herdr-app/mods/projects/model.js"));
-  assert.deepEqual(syncManagedConfigs(input).changedPaths, []);
-  assert.equal(
-    existsSync(join(input.home, ".config/herdr-app/mods/projects/model.js")),
-    true,
-  );
-});
-
-test("RED pi-config: herdrApp refuses source that would own Herdr's files", (t) => {
-  for (const file of [
-    "settings.json",
-    "keys.json",
-    "projects.json",
-    "shared.json",
-    "mods/spaces/main.js",
-    "mods/projects/jsconfig.json",
-    "mods/projects/.hidden.js",
-    "layouts/main.json",
-    "layouts/.state/projects.json",
-  ]) {
-    const input = herdrAppFixture(t, {
-      herdrApp: { target: "~/.config/herdr-app" },
-    });
-    writeText(join(input.sourceRoot, "herdr-app", file), "x\n");
-    assert.throws(
-      () => syncManagedConfigs(input),
-      /herdr_app_source_invalid/,
-      file,
-    );
-    assert.equal(existsSync(join(input.home, ".config/herdr-app")), false);
-  }
-});
-
-test("GREEN pi-config: herdrKeys sets only its global keys and keeps every other key", (t) => {
-  const input = herdrAppFixture(t, { herdrKeys: HERDR_KEYS });
-  const keys = join(input.home, ".config/herdr-app/keys.json");
-  const before = {
-    global: {
-      "cmd-n": "space.new",
-      "cmd-p": "mod.open:picker",
-      "cmd-t": "tab.new",
-    },
-    terminal: { "cmd-c": "terminal.copy" },
-    "mod:picker": { escape: "overlay.close" },
-  };
-  writeText(keys, `${JSON.stringify(before, null, 2)}\n`);
-  assert.deepEqual(syncManagedConfigs(input).changedPaths, [keys]);
-  assert.deepEqual(JSON.parse(readFileSync(keys, "utf8")), {
-    ...before,
-    global: { ...before.global, ...MANAGED_KEYS },
-  });
-  assert.equal(validateManagedConfigs(input).ok, true);
-  assert.deepEqual(syncManagedConfigs(input).changedPaths, []);
-});
-
-test("GREEN pi-config: herdrKeys adds its keys and keeps a cmd-k p left by an earlier sync", (t) => {
-  const input = herdrAppFixture(t, { herdrKeys: HERDR_KEYS });
-  const keys = join(input.home, ".config/herdr-app/keys.json");
-  const before = {
-    global: {
-      "cmd-k p": "mod.open:projects-edit",
-      "cmd-p": "mod.open:picker",
-      "cmd-t": "tab.new",
-    },
-    terminal: { "cmd-c": "terminal.copy" },
-  };
-  writeText(keys, `${JSON.stringify(before, null, 2)}\n`);
-  assert.deepEqual(syncManagedConfigs(input).changedPaths, [keys]);
-  assert.deepEqual(JSON.parse(readFileSync(keys, "utf8")), {
-    ...before,
-    global: { ...before.global, ...MANAGED_KEYS },
-  });
-  assert.equal(validateManagedConfigs(input).ok, true);
-});
-
-test("RED pi-config: herdrKeys reports a missing keys.json and does not create it", (t) => {
-  const input = herdrAppFixture(t, { herdrKeys: HERDR_KEYS });
-  const keys = join(input.home, ".config/herdr-app/keys.json");
-  assert.deepEqual(syncManagedConfigs(input).changedPaths, []);
-  assert.equal(existsSync(keys), false);
-  const report = validateManagedConfigs(input);
-  assert.equal(report.ok, false);
-  assert.deepEqual(report.findings, [
-    "managed_config_drift: herdrKeys.global.cmd-k cmd-p is missing",
-    "managed_config_drift: herdrKeys.global.cmd-k cmd-s is missing",
-    "managed_config_drift: herdrKeys.global.cmd-n is missing",
-  ]);
-});
-
-test("GREEN pi-config: herdrPrograms makes Herdr's agent menus start Pi through the managed launcher and keeps every other program", (t) => {
-  const input = herdrAppFixture(t, { herdrPrograms: HERDR_PROGRAMS });
-  const programs = join(input.home, ".config/herdr-app/programs.json");
-  assert.deepEqual(syncManagedConfigs(input).changedPaths, [programs]);
-  assert.deepEqual(JSON.parse(readFileSync(programs, "utf8")), {
-    programs: { pi: { run: ORCHESTRATOR_ARGV } },
-  });
-  assert.equal(validateManagedConfigs(input).ok, true);
-
-  const before = {
-    programs: {
-      lazygit: { name: "Git" },
-      pi: { name: "Pi (mine)", run: ["pi"] },
-    },
-    shells: ["xonsh"],
-  };
-  writeText(programs, `${JSON.stringify(before, null, 2)}\n`);
-  assert.deepEqual(inspectManagedConfigs(input).findings, [
-    "managed_config_drift: herdrPrograms.programs.pi.run is different",
-  ]);
-  assert.deepEqual(syncManagedConfigs(input).changedPaths, [programs]);
-  assert.deepEqual(JSON.parse(readFileSync(programs, "utf8")), {
-    ...before,
-    programs: {
-      ...before.programs,
-      pi: { name: "Pi (mine)", run: ORCHESTRATOR_ARGV },
-    },
-  });
-  assert.deepEqual(syncManagedConfigs(input).changedPaths, []);
-});
-
-test("GREEN pi-config: ax validate covers herdrApp and herdrKeys together", (t) => {
-  const input = herdrAppFixture(t, {
-    herdrApp: { target: "~/.config/herdr-app" },
-    herdrKeys: HERDR_KEYS,
-  });
-  writeText(join(input.home, ".config/herdr-app/keys.json"), "{}\n");
-  syncManagedConfigs(input);
-  const report = validateManagedConfigs(input);
-  assert.equal(report.ok, true);
-  assert.deepEqual(Object.keys(report.tools).sort(), [
-    "herdrApp/layouts/projects.json",
-    "herdrApp/mods/projects/main.js",
-    "herdrApp/mods/projects/model.js",
-    "herdrKeys",
-  ]);
-});
-
-test("RED pi-config: herdr-app targets must keep their declared paths", (t) => {
-  const input = herdrAppFixture(t, {
-    herdrApp: { target: "~/.config/herdr" },
-  });
-  assert.throws(
-    () => syncManagedConfigs(input),
-    /managed_config_target_invalid: herdrApp must target ~\/.config\/herdr-app/,
-  );
-});
-
-test("herdr-app paths AX may own", () => {
-  for (const file of [
-    "mods/projects/main.js",
-    "mods/projects-edit/LICENSE",
-    "layouts/projects.json",
-  ])
-    assert.equal(herdrAppPathAllowed(file), true, file);
-  for (const file of [
-    "keys.json",
-    "mods/spaces/main.js",
-    "mods/projects",
-    "mods/projects/herdr.d.ts",
-    "mods/projects/../spaces/main.js",
-    "layouts/terminals.json",
-    "layouts/projects.txt",
-    "layouts/x/projects.json",
-    "/abs/mods/projects/main.js",
-  ])
-    assert.equal(herdrAppPathAllowed(file), false, file);
-});
-
-test("GREEN pi-config: the repository ships the projects mods, layout and keys", () => {
-  assert.deepEqual(
-    readHerdrAppFiles(repoRoot).map((f) => f.file),
-    [
-      "layouts/projects.json",
-      "mods/projects/LICENSE",
-      "mods/projects/main.js",
-      "mods/projects/mod.json",
-      "mods/projects/model.js",
-      "mods/projects/trust.js",
-      "mods/projects-edit/LICENSE",
-      "mods/projects-edit/edit.js",
-      "mods/projects-edit/main.js",
-      "mods/projects-edit/mod.json",
-      "mods/projects-edit/model.js",
-    ],
-  );
-  const mod = (file: string) =>
-    readFileSync(join(repoRoot, "herdr-app/mods", file), "utf8");
-  assert.equal(mod("projects-edit/model.js"), mod("projects/model.js"));
-  assert.match(mod("projects/LICENSE"), /Apache License\s+Version 2\.0/u);
-
-  type Node = { id?: string; content?: { mod?: string }; children?: Node[] };
-  const mods: Record<string, string> = {};
-  const walk = (node: Node): void => {
-    if (node.id && node.content?.mod) mods[node.id] = node.content.mod;
-    for (const child of node.children ?? []) walk(child);
-  };
-  walk(
-    JSON.parse(
-      readFileSync(join(repoRoot, "herdr-app/layouts/projects.json"), "utf8"),
-    ),
-  );
-  assert.equal(mods.spaces, "projects");
-  assert.equal(Object.values(mods).includes("spaces"), false);
-  assert.equal(mods.tabs, "tabs");
-
-  const config = JSON.parse(
-    readFileSync(join(repoRoot, "ax.config.json"), "utf8"),
-  );
-  assert.equal(config.runtime.configs.codex, undefined);
-  assert.deepEqual(config.runtime.configs.herdrApp, {
-    target: "~/.config/herdr-app",
-  });
-  assert.deepEqual(config.runtime.configs.herdrKeys, HERDR_KEYS);
-  assert.deepEqual(config.runtime.configs.herdrPrograms, HERDR_PROGRAMS);
 });

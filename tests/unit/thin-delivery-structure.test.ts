@@ -12,7 +12,7 @@ const baseline = {
   "AGENTS.md": "# Project\n",
   "rules/agent-development-workflow-charter.md": "# Workflow\n",
   "rules/details.md": "# Details\n",
-  "hooks/pi/prompts/orchestrator.md": "Coordinate.",
+  "hooks/pi/prompts/coordinator.md": "Coordinate.",
   "hooks/pi/prompts/worker.md": "Deliver.",
   "skills/hello/SKILL.md":
     "---\nname: hello\ndescription: Use when greeting.\n---\n[example](references/example.md)\n",

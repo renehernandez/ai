@@ -34,7 +34,11 @@ export function resolveJsonPaths(
     if (
       (entry.expandHome !== undefined &&
         typeof entry.expandHome !== "boolean") ||
-      (entry.merge !== undefined && entry.merge !== "append-unique")
+      (entry.merge !== undefined && entry.merge !== "append-unique") ||
+      (entry.replaces !== undefined &&
+        (typeof entry.replaces !== "string" ||
+          !entry.replaces ||
+          entry.merge !== "append-unique"))
     )
       throw new Error(`managed_config_paths_invalid: ${name}`);
     const value = jsonValue(entry.value, home, entry.expandHome === true);
@@ -47,7 +51,12 @@ export function resolveJsonPaths(
       throw new Error(
         `managed_config_path_overlap: ${name}.${entry.path.join(".")}`,
       );
-    leaves.push({ path: [...entry.path], value, merge: entry.merge });
+    leaves.push({
+      path: [...entry.path],
+      value,
+      merge: entry.merge,
+      replaces: entry.replaces,
+    });
   }
   return leaves;
 }
@@ -88,14 +97,28 @@ function mergeIdentity(value: unknown): unknown {
   return versionAt > value.lastIndexOf("/") ? value.slice(0, versionAt) : value;
 }
 
-export function mergedArrayContains(
-  values: unknown[],
-  expected: ManagedJsonValue,
-) {
+function mergedArrayContains(values: unknown[], expected: ManagedJsonValue) {
   const matches = values.filter((value) =>
     isDeepStrictEqual(mergeIdentity(value), mergeIdentity(expected)),
   );
   return matches.length === 1 && isDeepStrictEqual(matches[0], expected);
+}
+
+function wantedEntries(value: ManagedJsonValue): ManagedJsonValue[] {
+  return Array.isArray(value) ? value : [value];
+}
+
+export function managedArrayMatches(
+  values: unknown,
+  leaf: ManagedLeaf,
+): boolean {
+  return (
+    Array.isArray(values) &&
+    (!leaf.replaces || !values.includes(leaf.replaces)) &&
+    wantedEntries(leaf.value).every((entry) =>
+      mergedArrayContains(values, entry),
+    )
+  );
 }
 
 export function updateJsonDocument(
@@ -118,14 +141,18 @@ export function updateJsonDocument(
       const current = parent[key];
       if (current !== undefined && !Array.isArray(current))
         throw new Error(`managed_config_array_invalid: ${leaf.path.join(".")}`);
-      const values = Array.isArray(current) ? [...current] : [];
-      if (!mergedArrayContains(values, leaf.value)) {
-        const identity = mergeIdentity(leaf.value);
-        parent[key] = values.filter(
+      let values: unknown[] = (current ?? []).filter(
+        (value: unknown) => value !== leaf.replaces,
+      );
+      for (const entry of wantedEntries(leaf.value)) {
+        if (mergedArrayContains(values, entry)) continue;
+        const identity = mergeIdentity(entry);
+        values = values.filter(
           (value) => !isDeepStrictEqual(mergeIdentity(value), identity),
         );
-        (parent[key] as unknown[]).push(structuredClone(leaf.value));
-      } else parent[key] = values;
+        values.push(structuredClone(entry));
+      }
+      parent[key] = values;
     } else parent[key] = structuredClone(leaf.value);
   }
   return `${JSON.stringify(result, null, 2)}\n`;

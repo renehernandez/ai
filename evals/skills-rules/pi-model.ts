@@ -1,5 +1,5 @@
 // Pi eval model selection: a model family resolved through the selected AX profile's route table, as for the Pi
-// roles. Import-safe: it reaches neither the managed launcher, its policy, nor runtime sync.
+// roles. Import-safe: it reaches neither the shell guards nor runtime sync.
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { resolvePiFamily } from "../../scripts/ax/pi-families.ts";
@@ -14,17 +14,6 @@ export type EvalModel = {
   provider: string;
   model: string;
 };
-
-// The space-name evals run unless only a legacy Codex or Claude lane is selected.
-export function spaceNameEvalSelected(
-  env: NodeJS.ProcessEnv = process.env,
-): boolean {
-  return (
-    !env.AX_EVAL_RUNNER ||
-    Boolean(env.AX_EVAL_FAMILY?.trim()) ||
-    Boolean(env.AX_EVAL_PROFILE?.trim())
-  );
-}
 
 export function readEvalModel(
   env: NodeJS.ProcessEnv = process.env,

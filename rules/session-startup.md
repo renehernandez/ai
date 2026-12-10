@@ -41,31 +41,18 @@ If the worktree is dirty, shared, divergent from its handoff, changed by an
 uncoordinated process, or has unknown ownership, Plan and Execute block or move
 to a new isolated worktree. Review may inspect the state but does not repair it.
 
-## Herdr space name
+## Orca workspace name
 
-In a Herdr terminal, the space is named after the work so the person can scan
-the sidebar, with a short summary of about 40 characters or less, such as
-`Sidebar Esc fix`.
+When a substantive task starts or changes direction, the top-level Orca
+session gives the current workspace a short name, such as `Sidebar Esc fix`:
 
-- **Managed Pi sessions** (started by the AX Pi launcher with a managed role):
-  the adapter names the space automatically for the `planner` role only,
-  after the first substantive prompt and then every 5 user prompts. Other
-  managed roles leave the space name to the planner's adapter.
-- **Unmanaged top-level sessions** (plain Pi in a
-  Herdr terminal without a `parent`): name the space when a substantive task
-  starts and again whenever the work changes direction, using the two steps
-  below. The steps apply to these sessions only.
+```sh
+orca worktree set --worktree current --display-name "Sidebar Esc fix"
+```
 
-1. Read the `herdr.space` label from `hc get "$HC_TERMINAL_ID" --json`. If
-   that terminal has a `parent`, it is a sub-agent or worker: leave the name
-   to the agent that started it.
-2. Run `herdr-app do space.rename --id <space> --name "<summary>"`.
-
-The rename is local Herdr UI state, not repository, tracker, or provider
-state, so it is allowed in every mode, including Explore and Review. Never pass
-an empty name: it resets the space to Herdr's automatic name. Replace the
-current name even if the person set it. If `HC_TERMINAL_ID` or the label is
-missing, or a command fails, skip the step silently and continue the task.
+This changes only local workspace metadata and is allowed in every mode.
+Workers leave the name to the top-level session. Do not pass an empty name.
+Outside Orca, or if naming fails, skip this step and continue the task.
 
 ## Starting from a handoff
 

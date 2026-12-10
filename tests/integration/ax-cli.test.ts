@@ -6,7 +6,6 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   readlinkSync,
   rmSync,
@@ -233,13 +232,15 @@ test("top-level sync applies the selected profile's configs and Pi route table",
   withTempDir((root) => {
     const fixture = createRuntimeSource(root);
     const tracked = JSON.parse(readFileSync(fixture.configPath, "utf-8"));
+    const config = JSON.parse(
+      readFileSync(join(repoRoot, "ax.config.json"), "utf8"),
+    );
     tracked.profiles.work = { ...tracked.profiles.personal };
-    tracked.profiles.personal.configs = {
-      pi: {
-        target: "~/.pi/agent/settings.json",
-        managedPaths: [{ path: ["defaultModel"], value: "gpt-6.1-sol" }],
-      },
-    };
+    for (const profile of ["personal", "work"]) {
+      tracked.profiles[profile].configs = {
+        pi: config.profiles[profile].configs.pi,
+      };
+    }
     const personalRoutes = readFileSync(
       join(repoRoot, "hooks/pi/routes/personal.json"),
       "utf-8",
@@ -283,7 +284,6 @@ test("top-level sync applies the selected profile's configs and Pi route table",
     };
     assert.notEqual(expectedRoute.personal, expectedRoute.work);
     tracked.runtime.configs = {
-      herdrTemplates: { target: "~/.config/herdr-core/templates" },
       piModels: {
         target: "~/.pi/agent/models.json",
         managedPaths: [
@@ -303,13 +303,23 @@ test("top-level sync applies the selected profile's configs and Pi route table",
     const env = { HOME: home };
     const settings = join(home, ".pi/agent/settings.json");
     const installedPi = join(fixture.installRoot, "agents/hooks/pi");
-    const templates = join(home, ".config/herdr-core/templates");
-    mkdirSync(templates, { recursive: true });
-    writeFileSync(join(templates, "reviewer.md"), "person-owned\n");
+    const oldConfig = new Map([
+      [join(home, ".config/herdr-core/templates/ax-plan.md"), "old template\n"],
+      [join(home, ".config/herdr-app/keys.json"), '{"keep":true}\n'],
+    ]);
+    for (const [path, content] of oldConfig) {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, content);
+    }
+    mkdirSync(dirname(settings), { recursive: true });
     for (const profile of ["personal", "work"] as const) {
-      if (profile === "work")
-        writeFileSync(settings, '{"defaultModel":"workstation"}');
-      writeFileSync(join(templates, "ax-orchestrator-retired.md"), "stale\n");
+      writeFileSync(
+        settings,
+        JSON.stringify({
+          defaultModel: "workstation",
+          extensions: ["~/.agents/hooks/pi/side.ts", "~/my-own.ts"],
+        }),
+      );
       const result = runAx(
         [
           "--config",
@@ -336,10 +346,21 @@ test("top-level sync applies the selected profile's configs and Pi route table",
         ).selectedProfile,
         profile,
       );
+      const syncedSettings = JSON.parse(readFileSync(settings, "utf-8"));
       assert.equal(
-        JSON.parse(readFileSync(settings, "utf-8")).defaultModel,
-        profile === "personal" ? "gpt-6.1-sol" : "workstation",
+        syncedSettings.defaultModel,
+        profile === "personal" ? "claude-opus-5-5" : "workstation",
       );
+      assert.deepEqual(syncedSettings.extensions, [
+        "~/my-own.ts",
+        "~/.agents/hooks/pi/enforcement.ts",
+      ]);
+      assert.deepEqual(Object.keys(report.managedConfigs.tools).sort(), [
+        "pi",
+        "piModels",
+      ]);
+      for (const [path, content] of oldConfig)
+        assert.equal(readFileSync(path, "utf8"), content);
       assert.equal(
         JSON.parse(readFileSync(join(installedPi, "routes.json"), "utf-8"))[
           profileRole
@@ -347,22 +368,6 @@ test("top-level sync applies the selected profile's configs and Pi route table",
         expectedRoute[profile],
       );
       assert.equal(existsSync(join(installedPi, "routes")), false);
-      assert.deepEqual(readdirSync(templates).sort(), [
-        "ax-plan-claude-fable-5-2.md",
-        "ax-plan.md",
-        "reviewer.md",
-      ]);
-      for (const file of ["ax-plan.md", "ax-plan-claude-fable-5-2.md"])
-        assert.match(
-          readFileSync(join(templates, file), "utf-8"),
-          /launch\.ts planner --provider /,
-        );
-      assert.match(
-        readFileSync(join(templates, "ax-plan-claude-fable-5-2.md"), "utf-8"),
-        profile === "personal"
-          ? /--provider claude-bridge --model claude-fable-/
-          : /--provider work-gateway --model claude-fable-/,
-      );
       assert.equal(
         JSON.parse(readFileSync(join(home, ".pi/agent/models.json"), "utf-8"))
           .providers["pi-ax"].command[2],

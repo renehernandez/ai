@@ -1,11 +1,12 @@
 {
-  "planner": { "label": "Planner", "routes": ["opus:medium", "fable:medium"] },
-  "orchestrator": { "label": "Orchestrator", "routes": ["opus:medium"] },
+  "coordinator": {
+    "label": "Coordinator",
+    "routes": ["opus:medium", "fable:medium"]
+  },
   "implementer": { "label": "Implementer", "routes": ["sol:high"] },
   "worker": { "label": "Worker", "routes": ["sol:high"] },
   "reviewer": {
     "label": "Reviewer",
     "routes": ["sol:medium", "opus:medium", "terra:high", "astra:medium"]
-  },
-  "side": { "label": "Sol · Side", "routes": ["sol:medium"] }
+  }
 }

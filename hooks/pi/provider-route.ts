@@ -1,30 +1,10 @@
-// Route parsing, provider packages, and the launch environment, importable without the managed policy.
-export const managedLauncherPath = "~/.agents/hooks/pi/launch.ts";
-
-export function withoutSessionEnvironment(
-  env: NodeJS.ProcessEnv,
-): NodeJS.ProcessEnv {
-  return Object.fromEntries(
-    Object.entries(env).filter(
-      ([name]) =>
-        !/^(?:AX_PI_|PASEO_|PI_SESSION_)/u.test(name) &&
-        ![
-          "PI_PROVIDER",
-          "PI_MODEL",
-          "PI_REASONING_LEVEL",
-          "PI_CODING_AGENT",
-          "AI_AGENT",
-        ].includes(name),
-    ),
-  );
-}
-
+// Resolved Pi model routes and their provider packages.
 const claudeBridgePackage = "npm:pi-claude-bridge@0.13.0";
 export function providerPackage(provider: string): string | undefined {
   return provider === "claude-bridge" ? claudeBridgePackage : undefined;
 }
-// A side question travels as base64 in argv and reaches the adapter, never a shell, as this variable.
-export const sideQuestionVariable = "AX_PI_SIDE_QUESTION";
+
+// Keep the live eval on the chosen Claude subscription, not an ambient API key.
 const alternateBillingEnvironment = [
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
@@ -39,10 +19,7 @@ export function launchEnvironment(
   provider: string,
   source: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
-  // A dirty herdr-core holder can carry another session's variables; prepare sets this launch's own.
-  const env = withoutSessionEnvironment(source);
-  delete env[sideQuestionVariable];
-  delete env.PI_WEB_SEARCH_CONFIG;
+  const env = { ...source };
   if (provider === "claude-bridge")
     for (const name of alternateBillingEnvironment) delete env[name];
   return env;
@@ -53,10 +30,6 @@ export type RouteTable = Record<
   string,
   { label: string; routes: string[]; aliases?: string[] }
 >;
-
-export function routeSpec(route: Route): string {
-  return `${route.provider}/${route.model}:${route.thinking}`;
-}
 
 export function parseRoute(spec: string): Route {
   const slash = spec.indexOf("/");
