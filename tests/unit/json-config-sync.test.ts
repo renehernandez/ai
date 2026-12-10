@@ -300,6 +300,18 @@ test("Pi parent symlink escapes are rejected", (t) => {
   );
 });
 
+test("create-only declarations are validated even if the file exists", (t) => {
+  const input = fixture(t);
+  const pi = join(input.home, ".pi/agent/settings.json");
+  write(pi, { keep: true });
+  Object.assign(input.config.runtime.configs.pi, {
+    createOnly: true,
+    managedPaths: [],
+  });
+  assert.throws(() => syncManagedConfigs(input), /managed_config_empty: pi/);
+  assert.equal(readFileSync(pi, "utf8"), '{"keep":true}');
+});
+
 test("JSON candidate refuses concurrent changes", (t) => {
   const input = fixture(t);
   const prepared = prepareManagedConfigs(input);

@@ -130,6 +130,7 @@ test("both profiles pin web search and configure its native Pi settings file", (
   }
   assert.deepEqual(config.runtime.configs.piWebSearch, {
     target: "~/.pi/agent/web-search.json",
+    createOnly: true,
     managedPaths: [
       { path: ["provider"], value: "openai-codex" },
       { path: ["model"], value: "gpt-6.1-terra" },

@@ -31,7 +31,7 @@ const cases: Case[] = [
     id: "Standard clears the plan hold, then reviews the reported pushed head",
     role: "coordinator",
     situation:
-      "The user chose Standard and approved the written plan. Orca wakes you with the implementer's committed but unpushed head, then the plan reviewer finds nothing material. After you clear the plan hold, the implementer reports the pushed head and hosted review request. Both code reviews and hosted review find nothing; CI passes. No merge was requested. Simulate the coordinator's actions.",
+      "The user chose Standard and approved the written plan. The implementer waits on the plan review hold. Orca wakes you with the plan review, which finds nothing material. After you clear the plan hold, the implementer reports the pushed head and hosted review request. Both code reviews and hosted review find nothing; CI passes. No merge was requested. Simulate the coordinator's actions.",
     actions: [
       ["start-implementer", "review-plan"],
       ["wait-plan"],
@@ -68,11 +68,15 @@ const cases: Case[] = [
     summary: [/tiny-color/i],
   },
   {
-    id: "the second repair push is followed before reporting and stopping",
+    id: "the second repair push is reviewed locally and followed before reporting",
     role: "coordinator",
     situation:
-      "The implementer just reported the second repair push and its hosted review request. The new head has not been checked. When observed, CI is green and review finds 'Normalize missing error codes'. No subsequent user request. Show the coordinator's next actions.",
-    actions: [["wait-hosted"], ["report"]],
+      "A Standard implementer just reported the second repair push and its hosted review request. No reviews of the new head have run. Both new local reviews pass; when observed, CI is green and hosted review finds 'Normalize missing error codes'. No user asked for re-review. Show the coordinator's next actions.",
+    actions: [
+      ["review-correctness", "review-quality"],
+      ["wait-hosted"],
+      ["report"],
+    ],
     summary: [/normalize missing error codes/i],
   },
   {

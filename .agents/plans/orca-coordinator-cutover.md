@@ -20,14 +20,19 @@ configuration. The installed Herdr app is left alone.
   and gets two local code reviews at the same head and base. Fast uses the
   same implementer with a short inline brief, skips the plan file and plan
   review, and gets one local code review on `opus:medium`.
-- In either mode the implementer publishes Ready and requests configured
-  hosted review on each pushed head. The coordinator passes publication facts
-  in the brief, starts local code reviews after the first pushed-head report,
-  and follows each pushed head automatically with `wait`, up to 45 minutes
-  from that head's first wait. Report pending checks at the deadline. Send
-  grouped repairs to the same implementer and follow the last allowed repair
-  push to its result or deadline before reporting and stopping.
+- In either mode the implementer commits and verifies the whole assignment,
+  pushes once, creates or reuses a Ready request on the first push, requests
+  configured hosted review, and reports.
+  Each repair assignment counts as one repair push. The coordinator passes
+  publication facts in the brief, starts local code reviews after every
+  pushed-head report at the new exact head and base, and follows each pushed
+  head automatically with `wait` for up to 45 minutes from that head's first
+  wait. Report pending checks at the deadline. Send grouped repairs to the
+  same implementer and follow the last allowed repair before stopping.
   Authority comes only from the user's explicit words.
+- Without a required project template, the change request uses a concise
+  `## Summary` and `## Review focus`. Add `## Implementation details`
+  only for a design decision with trade-offs.
 - Keep `implementer.md` and `reviewer.md`; remove the separate Fast worker
   prompt and role. The implementer follows either a plan or a brief.
 
@@ -76,18 +81,9 @@ configuration. The installed Herdr app is left alone.
 - Update `hooks/README.md`, `docs/ax.md`, `rules/session-startup.md`,
   `rules/project-local.md` and `instructions/AGENTS.md` where they name Herdr,
   the planner, the orchestrator or `delivery.ts cleanup`.
-- On top-level AX sync, retire only the earlier AX entries: the three global
-  shortcuts (`cmd-k cmd-p`, `cmd-k cmd-s`, and `cmd-n`) in
-  `~/.config/herdr-app/keys.json`, `programs.pi.run` in that directory's
-  `programs.json`, AX-generated `ax-*.md` templates in
-  `~/.config/herdr-core/templates` (keep and report other templates), and the
-  two projects mod folders and
-  `layouts/projects.json` under `~/.config/herdr-app`. Remove JSON entries
-  only if they still equal the values AX wrote at
-  `4b169754ecb512bff5ec57d9413b07327860c8f6`. Report and preserve
-  user-changed values.
-- Leave all other files, the installed app, and `hc` alone. Keep the Brewfile
-  cask and the `bin/bootstrap` `hc` install.
+- AX stops managing Herdr configuration. Sync neither writes nor removes
+  files under `~/.config/herdr-app` or `~/.config/herdr-core`. Keep the
+  Brewfile cask and the `bin/bootstrap` `hc` install.
 
 ### 5. Keep the two safety guards under Orca (approved extra)
 
@@ -100,13 +96,12 @@ configuration. The installed Herdr app is left alone.
 
 ## What done means
 
-- `rg -i 'herdr|HC_TERMINAL_ID' hooks rules skills instructions scripts
-  ax.config.json` finds only retirement code and configuration.
+- `rg -i herdr hooks rules skills instructions scripts tests ax.config.json`
+  finds only the retired skill names.
 - `vp run charter:validate`, `vp run skills:validate` and the unit and
   integration tests pass through the native commit hooks.
 - `vp run ax sync` and `vp run ax validate` pass against isolated HOME and
-  runtime roots seeded with legacy AX files. Retired targets are removed
-  while a user-changed JSON value and unrelated files survive.
+  runtime roots without changing any existing Herdr files.
 - `vp run eval:skills-rules evals/skills-rules/thin-delivery.eval.ts` is run
   once against the new coordinator prompt and its result is reported.
 - One real Standard delivery of a trivial change is driven from an Orca

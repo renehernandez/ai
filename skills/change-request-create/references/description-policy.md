@@ -18,8 +18,8 @@ relationship. Do not enumerate the changes; the diff shows them. The asked-for
 and extras lists belong in chat and plans, not descriptions.
 
 Write in plain English for a reviewer who has not followed the task. Never add
-CI state, merge or rollout steps, approvals, testing or verification notes, or
-private workflow details. Aim for 150 words or fewer of agent-written text in
+CI state, merge or rollout steps, approvals, testing or verification notes,
+the plan file, local filesystem paths, or private workflow details. Aim for 150 words or fewer of agent-written text in
 managed sections. Exclude template boilerplate, human-owned content, checklists,
 and Tracking. Go over the target only if a reviewer needs the text to judge risk.
 

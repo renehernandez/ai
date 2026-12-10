@@ -46,6 +46,7 @@ export type ManagedJsonValue =
   | { [key: string]: ManagedJsonValue };
 export type ManagedConfigDeclaration = {
   target: string;
+  createOnly?: boolean;
   managed?: Record<string, unknown>;
   managedPaths?: Array<{
     path: string[];
@@ -113,6 +114,7 @@ type ResolvedToolConfig = {
   target: string;
   home: string;
   leaves: ManagedLeaf[];
+  createOnly?: boolean;
 };
 
 type PreparedCandidate = {
@@ -146,6 +148,7 @@ export function inspectManagedConfigs(
   try {
     for (const tool of resolveToolConfigs(input)) {
       const observed = readObserved(tool);
+      if (!observed) continue;
       const drift = compareTool(observed.content, tool);
       tools[tool.name] = {
         target: tool.target,
@@ -258,8 +261,7 @@ function prepareCore(
   }
   for (const tool of configs) {
     const observed = readObserved(tool);
-    const createOnly = tool.name === "piWebSearch";
-    if (createOnly && observed.content !== undefined) continue;
+    if (!observed) continue;
     const drift = compareTool(observed.content, tool);
     let candidate = observed.content;
     if (drift.length > 0) {
@@ -293,7 +295,8 @@ function prepareCore(
       tool,
       original: observed.content,
       originalMode: observed.mode,
-      originalHash: createOnly ? ABSENT_HASH : hashPath(tool.target),
+      originalHash:
+        observed.content === undefined ? ABSENT_HASH : hashPath(tool.target),
       candidate,
       report,
     });
@@ -343,7 +346,12 @@ function resolveToolConfigs(input: ManagedConfigOptions): ResolvedToolConfig[] {
     if (!Object.hasOwn(CONFIG_TARGETS, name)) {
       throw new Error(`managed_config_tool_unsupported: ${name}`);
     }
-    if (!declaration || typeof declaration !== "object") {
+    if (
+      !declaration ||
+      typeof declaration !== "object" ||
+      (declaration.createOnly !== undefined &&
+        typeof declaration.createOnly !== "boolean")
+    ) {
       throw new Error(`managed_config_invalid: ${name} declaration`);
     }
     const supportedName = name as ResolvedToolConfig["name"];
@@ -354,16 +362,20 @@ function resolveToolConfigs(input: ManagedConfigOptions): ResolvedToolConfig[] {
       );
     }
     const target = join(home, expectedTarget.slice(2));
-    // Seed the web search default; an existing file belongs to the user.
-    if (supportedName === "piWebSearch" && lstatIfExists(target)) continue;
-    assertTargetSafe(target, home);
+    if (!declaration.createOnly) assertTargetSafe(target, home);
     const leaves = isToml(name)
       ? flattenManagedLeaves(name, declaration.managed)
       : resolveJsonPaths(name, declaration, home);
     if (leaves.length === 0) {
       throw new Error(`managed_config_empty: ${name}`);
     }
-    resolved.push({ name: supportedName, target, home, leaves });
+    resolved.push({
+      name: supportedName,
+      target,
+      home,
+      leaves,
+      createOnly: declaration.createOnly,
+    });
   }
   return resolved;
 }
@@ -417,11 +429,8 @@ function compareLeaves(
   return drift;
 }
 
-export function assertConfigMutationSource(
-  input: Pick<
-    ManagedConfigOptions,
-    "sourceRoot" | "sourceVerified" | "home" | "liveHome" | "runtimeRoot"
-  >,
+function assertConfigMutationSource(
+  input: ManagedConfigOptions,
   targets: string[],
 ): void {
   const verified =
@@ -489,12 +498,15 @@ function assertTargetSafe(target: string, home: string): void {
   }
 }
 
-function readObserved({ target, home }: ResolvedToolConfig): {
-  content?: string;
-  mode?: number;
-} {
-  assertTargetSafe(target, home);
+function readObserved({ target, home, createOnly }: ResolvedToolConfig):
+  | {
+      content?: string;
+      mode?: number;
+    }
+  | undefined {
   const stats = lstatIfExists(target);
+  if (createOnly && stats) return;
+  assertTargetSafe(target, home);
   if (!stats) {
     return {};
   }
@@ -507,6 +519,7 @@ function readObserved({ target, home }: ResolvedToolConfig): {
 function assertOriginalUnchanged(entry: PreparedCandidate): void {
   const observed = readObserved(entry.tool);
   if (
+    !observed ||
     observed.content !== entry.original ||
     observed.mode !== entry.originalMode ||
     hashPath(entry.tool.target) !== entry.originalHash

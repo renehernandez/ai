@@ -201,9 +201,7 @@ compaction is enabled. AX manages neither `compaction.enabled` nor
 compare contents, so use `vp run ax configs status` and
 `vp run ax configs validate` to detect drift in these leaves.
 
-AX sync retires the old Herdr configuration it installed while preserving
-user-changed JSON values and unrelated files, and leaves the app and `hc`
-installed.
+AX no longer manages Herdr configuration.
 
 ## Use Pi with Orca
 

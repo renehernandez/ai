@@ -116,8 +116,8 @@ Open a Pi chat in Orca. The coordinator reads the installed
 one implementer and a plan reviewer; Fast gives the same implementer a brief
 without a plan or plan review. The implementer publishes and requests hosted
 review in both modes. The coordinator follows hosted results, handles repairs,
-and starts local code reviews once it has the pushed head: two for Standard
-or one on `opus:medium` for Fast. Role limits are instructions, not locks.
+and starts local code reviews at each pushed head and base, including after
+repairs: two for Standard or one on `opus:medium` for Fast. Role limits are instructions, not locks.
 
 The [role table](pi/routes/roles.json) selects model families and effort. The
 synced `~/.agents/hooks/pi/routes.json` maps those choices to the selected

@@ -161,7 +161,6 @@ Bootstrap complete for profile "$profile".
 Remaining manual steps:
   - After a PATH change, run \`hc server restart\`; running terminals keep going.
   - Open a Pi chat in Orca for managed delivery.
-  - AX sync retires the old AX-installed Herdr config and preserves user-changed JSON values.
   - Sign in where needed with Pi's /login.
 EOF
 if [[ "$profile" == work ]]; then

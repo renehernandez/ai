@@ -27,7 +27,6 @@
       "worker-handoff"
     ],
     "retiredInstructionLinks": ["rules/feature-delivery.md"],
-    "retireHerdrConfig": true,
     "canonicalSkillsDir": "~/.agents/skills",
     "skillSymlinkTargets": ["~/.pi/agent/skills"],
     "instructionSymlinkTargets": {
@@ -41,6 +40,7 @@
     "configs": {
       "piWebSearch": {
         "target": "~/.pi/agent/web-search.json",
+        "createOnly": true,
         "managedPaths": [
           { "path": ["provider"], "value": "openai-codex" },
           { "path": ["model"], "value": "gpt-6.1-terra" }
