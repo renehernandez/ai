@@ -211,8 +211,8 @@ Open a Pi chat in Orca with the normal AX-synced Pi agent directory. The
 coordinator reads the [installed coordinator prompt](../hooks/pi/prompts/coordinator.md)
 through the shared instructions. It explores first, then asks once,
 "Fast or Standard?" The choice stays fixed throughout the delivery.
-The coordinator publishes, tracks hosted checks and review, and sends repairs
-in either mode. Fast gives the same implementer a brief instead of a plan,
+In either mode, the implementer publishes and requests hosted review. The
+coordinator follows the pushed head and sends repairs. Fast gives the same implementer a brief instead of a plan,
 skips plan review, and gets one local code review instead of two.
 Use Orca's own new-workspace flow and its workspace removal UI. AX no longer
 provides `/side`, `/new-space`, or a cleanup command.
@@ -244,10 +244,10 @@ sessions, including Orca workers. The old launcher-provided copy commands
 are not loaded.
 
 Both profiles pin `pi-web-search@1.7.0` in Pi's packages. By default the
-package reads `~/.pi/agent/web-search.json`, where AX sets
-`openai-codex/gpt-6.1-terra` for web search. It uses that search model even
-when the coordinator uses another model. Search needs the operator's Codex
-login. Do not send secrets or repository text in search queries.
+package reads `~/.pi/agent/web-search.json`. AX creates it with
+`openai-codex/gpt-6.1-terra` only if missing; it leaves an existing file
+alone. The default search model requires the operator's Codex login. Do not
+send secrets or repository text in search queries.
 
 ### Pi display defaults
 

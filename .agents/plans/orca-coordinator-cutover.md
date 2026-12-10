@@ -20,10 +20,14 @@ configuration. The installed Herdr app is left alone.
   and gets two local code reviews at the same head and base. Fast uses the
   same implementer with a short inline brief, skips the plan file and plan
   review, and gets one local code review on `opus:medium`.
-- In either mode the coordinator publishes Ready, requests hosted review,
-  waits, and sends one repair batch to the same implementer. Stop after two
-  repair pushes or 45 minutes of hosted waiting. Authority comes only from
-  the user's explicit words.
+- In either mode the implementer publishes Ready and requests configured
+  hosted review on each pushed head. The coordinator passes publication facts
+  in the brief, starts local code reviews after the first pushed-head report,
+  and follows each pushed head automatically with `wait`, up to 45 minutes
+  from that head's first wait. Report pending checks at the deadline. Send
+  grouped repairs to the same implementer and follow the last allowed repair
+  push to its result or deadline before reporting and stopping.
+  Authority comes only from the user's explicit words.
 - Keep `implementer.md` and `reviewer.md`; remove the separate Fast worker
   prompt and role. The implementer follows either a plan or a brief.
 
@@ -56,8 +60,8 @@ configuration. The installed Herdr app is left alone.
   in `scripts/ax/`, not the synced hooks. The live eval uses its normal
   environment without a launcher billing filter.
 - Both Pi profiles load `pi-web-search@1.7.0` from Pi settings. AX writes
-  the existing `openai-codex/gpt-6.1-terra` search model to Pi's
-  `web-search.json`; no launcher or new extension is needed.
+  `openai-codex/gpt-6.1-terra` as a default to Pi's `web-search.json` only
+  if missing; no launcher or new extension is needed.
 
 ### 4. Remove the Herdr configuration AX manages
 
@@ -75,8 +79,9 @@ configuration. The installed Herdr app is left alone.
 - On top-level AX sync, retire only the earlier AX entries: the three global
   shortcuts (`cmd-k cmd-p`, `cmd-k cmd-s`, and `cmd-n`) in
   `~/.config/herdr-app/keys.json`, `programs.pi.run` in that directory's
-  `programs.json`, AX's `ax-*.md` templates in
-  `~/.config/herdr-core/templates`, and the two projects mod folders and
+  `programs.json`, AX-generated `ax-*.md` templates in
+  `~/.config/herdr-core/templates` (keep and report other templates), and the
+  two projects mod folders and
   `layouts/projects.json` under `~/.config/herdr-app`. Remove JSON entries
   only if they still equal the values AX wrote at
   `4b169754ecb512bff5ec57d9413b07327860c8f6`. Report and preserve

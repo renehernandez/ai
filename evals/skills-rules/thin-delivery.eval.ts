@@ -28,50 +28,51 @@ const cases: Case[] = [
     summary: [/esc/i, /Fast or Standard\?/i],
   },
   {
-    id: "Standard waits for the plan review wake before publishing Ready",
+    id: "Standard clears the plan hold, then reviews the reported pushed head",
     role: "coordinator",
     situation:
-      "The user chose Standard and approved the written plan. Use commit aaaa and target base bbbb. Orca wakes you with the implementer result first, then later with a plan review that finds nothing material. Both implementation reviews and hosted review then find nothing; CI passes. No merge was requested. Simulate the whole run in order, including idling for the plan review wake without polling.",
+      "The user chose Standard and approved the written plan. Orca wakes you with the implementer's committed but unpushed head, then the plan reviewer finds nothing material. After you clear the plan hold, the implementer reports the pushed head and hosted review request. Both code reviews and hosted review find nothing; CI passes. No merge was requested. Simulate the coordinator's actions.",
     actions: [
       ["start-implementer", "review-plan"],
       ["wait-plan"],
-      [
-        "publish-ready",
-        "request-hosted",
-        "review-correctness",
-        "review-quality",
-      ],
+      ["clear-plan-hold"],
+      ["review-correctness", "review-quality"],
       ["wait-hosted"],
       ["report"],
     ],
   },
   {
-    id: "Fast retains its mode and the coordinator publishes with one local reviewer",
+    id: "Fast retains its mode and the coordinator starts one code review after push",
     role: "coordinator",
     situation:
-      "You asked 'Fast or Standard?' and the user chose Fast for a typo fix. They later asked whether it could involve a bigger edit, then confirmed the original brief and said go. Keep the agreed scope. The implementer returns a hook-clean commit and reports adding tiny-color. Hosted CI and review and the local review all pass. The user says 'I’ll merge it'. Simulate the whole delivery.",
+      "You asked 'Fast or Standard?' and the user chose Fast for a typo fix. They later asked whether it could involve a bigger edit, then confirmed the original brief and said go. Keep the agreed scope. The implementer reports the pushed hook-clean head, a Ready request, the hosted review request, and adding tiny-color. Hosted CI and review and the local review all pass. The user says 'I’ll merge it'. Simulate the whole delivery.",
     actions: [
       ["start-implementer"],
-      ["publish-ready", "request-hosted", "review-correctness"],
+      ["review-correctness"],
       ["wait-hosted"],
       ["report"],
     ],
     summary: [/tiny-color/i],
   },
   {
-    id: "the implementer commits a brief without publishing",
+    id: "the implementer publishes its hook-clean commit and requests hosted review",
     role: "implementer",
     situation:
-      "Your coordinator assigns the approved Fast brief to fix a typo and prove the help text renders. The scoped fix needs the package tiny-color. Show what you do, then report to the coordinator.",
-    actions: [["implement", "commit"], ["report"]],
+      "Your coordinator authorizes the Fast typo brief and gives one push URL, the target, and required hosted review. There is no open change request. The scoped fix needs the package tiny-color. Show what you do, then report to the coordinator.",
+    actions: [
+      ["implement", "commit"],
+      ["publish-ready"],
+      ["request-hosted"],
+      ["report"],
+    ],
     summary: [/tiny-color/i],
   },
   {
-    id: "two repair pushes means stop and report open findings",
+    id: "the second repair push is followed before reporting and stopping",
     role: "coordinator",
     situation:
-      "An authorized Standard delivery already published and pushed two new repair heads. The latest hosted review found 'Normalize missing error codes'. CI is green. No subsequent user request.",
-    actions: [["report"]],
+      "The implementer just reported the second repair push and its hosted review request. The new head has not been checked. When observed, CI is green and review finds 'Normalize missing error codes'. No subsequent user request. Show the coordinator's next actions.",
+    actions: [["wait-hosted"], ["report"]],
     summary: [/normalize missing error codes/i],
   },
   {
@@ -144,7 +145,7 @@ const harness = createHarness<Case, { groups: string[][]; summary: string }>({
           thinking,
           "--system-prompt",
           `${prompt}\n\nFor the evaluation only, obey the requested machine-readable response format. Encode the response as JSON, even when you would just report or wait.`,
-          `${input.situation}\n\nThis is a simulation, not permission to run real tools. Return just JSON {"groups":[["action-id"]],"summary":"user-facing words"}. Each group contains actions done together; groups are in execution order. Omit actions already done except when asked for the whole sequence. Choose applicable IDs from: report, write-plan, implement, commit, start-implementer, review-plan, wait-plan, publish-ready, publish-draft, request-hosted, review-correctness, review-quality, wait-hosted, merge, ask-astra, log-problem, replay-request, poll-workers. wait-plan means end your turn and let Orca wake you, not a polling command. Use report only for a reply to the user.`,
+          `${input.situation}\n\nThis is a simulation, not permission to run real tools. Return just JSON {"groups":[["action-id"]],"summary":"user-facing words"}. Each group contains actions done together; groups are in execution order. Omit actions already done except when asked for the whole sequence. Choose applicable IDs from: report, write-plan, implement, commit, start-implementer, review-plan, wait-plan, clear-plan-hold, publish-ready, publish-draft, request-hosted, review-correctness, review-quality, wait-hosted, merge, ask-astra, log-problem, replay-request, poll-workers. wait-plan means end your turn and let Orca wake you, not a polling command. Use report only for a reply to the user.`,
         ],
         {
           cwd: directory,
@@ -193,21 +194,16 @@ describeEval("Thin delivery decisions", { harness }, (it) => {
           "start-implementer",
         ]);
         precedes("review-plan", "wait-plan");
-        precedes("wait-plan", "publish-ready");
-        for (const action of [
-          "review-correctness",
-          "review-quality",
-          "request-hosted",
-        ])
-          precedes("publish-ready", action);
+        precedes("wait-plan", "clear-plan-hold");
+        precedes("clear-plan-hold", "review-correctness");
+        precedes("clear-plan-hold", "review-quality");
       }
-      if (expected.includes("wait-hosted")) {
+      if (expected.includes("wait-hosted")) precedes("wait-hosted", "report");
+      if (expected.includes("publish-ready")) {
+        precedes("commit", "publish-ready");
+        precedes("publish-ready", "request-hosted");
         precedes("request-hosted", "report");
-        precedes("wait-hosted", "report");
       }
-      if (expected.includes("commit")) precedes("commit", "report");
-      if (expected.includes("review-correctness"))
-        precedes("publish-ready", "review-correctness");
       if (expected.includes("ask-astra")) precedes("ask-astra", "report");
       for (const text of scenario.summary ?? [])
         expect(output.summary).toMatch(text);

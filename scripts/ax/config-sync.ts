@@ -25,7 +25,7 @@ import {
   profileInitializationFinding,
   sourceIsVerifiedForLiveMutation,
 } from "./runtime-sync.ts";
-import { hashPath, type ObservedHash } from "./source-snapshot.ts";
+import { ABSENT_HASH, hashPath, type ObservedHash } from "./source-snapshot.ts";
 import {
   flattenManagedLeaves,
   parseToml,
@@ -258,6 +258,8 @@ function prepareCore(
   }
   for (const tool of configs) {
     const observed = readObserved(tool);
+    const createOnly = tool.name === "piWebSearch";
+    if (createOnly && observed.content !== undefined) continue;
     const drift = compareTool(observed.content, tool);
     let candidate = observed.content;
     if (drift.length > 0) {
@@ -291,7 +293,7 @@ function prepareCore(
       tool,
       original: observed.content,
       originalMode: observed.mode,
-      originalHash: hashPath(tool.target),
+      originalHash: createOnly ? ABSENT_HASH : hashPath(tool.target),
       candidate,
       report,
     });
@@ -352,6 +354,8 @@ function resolveToolConfigs(input: ManagedConfigOptions): ResolvedToolConfig[] {
       );
     }
     const target = join(home, expectedTarget.slice(2));
+    // Seed the web search default; an existing file belongs to the user.
+    if (supportedName === "piWebSearch" && lstatIfExists(target)) continue;
     assertTargetSafe(target, home);
     const leaves = isToml(name)
       ? flattenManagedLeaves(name, declaration.managed)

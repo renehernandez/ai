@@ -114,9 +114,10 @@ Open a Pi chat in Orca. The coordinator reads the installed
 [coordinator prompt](pi/prompts/coordinator.md), explores, and asks once,
 "Fast or Standard?" The choice stays fixed for the delivery. Standard starts
 one implementer and a plan reviewer; Fast gives the same implementer a brief
-without a plan or plan review. The coordinator publishes and manages review
-and repairs in both modes. Standard gets two local code reviews; Fast gets
-one on `opus:medium`. Role limits are instructions, not tool or model locks.
+without a plan or plan review. The implementer publishes and requests hosted
+review in both modes. The coordinator follows hosted results, handles repairs,
+and starts local code reviews once it has the pushed head: two for Standard
+or one on `opus:medium` for Fast. Role limits are instructions, not locks.
 
 The [role table](pi/routes/roles.json) selects model families and effort. The
 synced `~/.agents/hooks/pi/routes.json` maps those choices to the selected
@@ -131,8 +132,10 @@ writer is idle or exited first; unknown liveness blocks delivery. For a lost
 result, use only the exact replay command and request ID Orca prints.
 
 Run `node ~/.agents/hooks/pi/delivery.ts --help` for the hosted `wait` and
-`problem` commands. Keep the same exact head per wait and one 45-minute
-deadline across waits and repairs; honor the returned rate-limit resume time.
+`problem` commands. The coordinator follows the exact head automatically after
+every push, including the last repair, with a 45-minute deadline from that
+head's first wait. Honor rate-limit resume times and report
+pending checks at the deadline.
 Use `problem` to append a short non-sensitive line to `ax/problems.log` under the
 state root. Only the user removes an authorized Orca workspace, from outside
 that workspace and worktree.

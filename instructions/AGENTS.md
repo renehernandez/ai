@@ -29,15 +29,18 @@ user’s current constraints rather than asking them to repeat an agreement.
   Use two independent local code reviews at the same head and base.
 - **Fast:** Give the same implementer a short brief instead of writing a plan
   or reviewing one. Use one local code review at the exact head and base.
-- In both modes the coordinator publishes Ready from the hook-clean head,
-  requests hosted review, waits for required checks, and batches valid
-  findings for the same implementer. Reply on skipped hosted threads
-  with the reason each finding was skipped.
-- In either mode, Draft only on request. Never treat inaccessible review or
-  stale/missing evidence as passed. After at most two repair pushes or 45
-  minutes of hosted waiting, report what remains and stop until asked. Re-review
-  a repaired head locally only on request. The publication skill owns creating
-  or reusing the change request and writing its description.
+- In both modes, the implementer pushes verified hook-clean batches to the
+  single known URL, uses the publication skill for Ready creation or reuse
+  (Draft only on request), and requests configured hosted review after each
+  push. The coordinator starts code reviews after the first pushed-head
+  report and follows hosted results automatically with `wait`. Each head
+  gets 45 minutes from its first wait. At the deadline report what is pending;
+  do not ask the user to check.
+- Batch valid findings for the same implementer. Explain skipped hosted
+  findings in their threads. After the second repair push, follow its hosted
+  result or deadline before reporting and stopping.
+- Never pass inaccessible, stale, or missing evidence. Re-review a repaired
+  head locally only on request. The publication skill owns the description.
 - After an authorized merge, follow the target pipeline, then the project’s
   post-merge step. On failure, report the job and propose a fix; don’t revert
   or rerun it. Recover interrupted work by inspecting Git and the change
