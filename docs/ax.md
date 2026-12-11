@@ -164,18 +164,22 @@ AX rejects alternate targets, symlinked config paths, unsafe parent paths,
 ambiguous TOML representations, validator failures, and concurrent target
 changes without replacing the original file.
 
-Only the `personal` profile manages the Claude bridge settings:
-`profiles.personal.configs` sets `~/.pi/agent/settings.json` and
-`~/.pi/agent/claude-bridge.json` for the Claude bridge on the Max plan. The
-`work` profile leaves provider selection to the workstation. Both profiles
-configure the Pi shell guard extension, the pinned MCP and web search
-packages, and [display defaults](#pi-display-defaults). Both manage one model leaf per GPT
-route model through global `runtime.configs.piModels`:
+Both profiles set Pi's startup defaults in `~/.pi/agent/settings.json` to
+match the coordinator route: Opus 5.5 at `medium` thinking.
+
+- `personal`: `claude-bridge/claude-opus-5-5`
+- `work`: `fs-gateway/global.anthropic.claude-opus-5-5`
+
+Only `personal` manages `~/.pi/agent/claude-bridge.json` for the Max plan.
+Switching to `work` leaves that file in place. On `work`, the workstation
+still registers the `fs-gateway` provider in `~/.pi/agent/models.json` and
+handles authentication. AX does not manage credentials or unrelated Pi settings.
+
+Both profiles configure the Pi shell guard extension, the pinned MCP and web
+search packages, and [display defaults](#pi-display-defaults). Both manage one
+model leaf per GPT route model through global `runtime.configs.piModels`:
 the `contextWindow` of `gpt-6.2-sol`, `gpt-6.2-astra`, and `gpt-6.1-terra`
-under `providers.openai-codex.modelOverrides`. Each work workstation still
-owns every other Pi provider and model setting, such as Claude through
-Cloudflare AI Gateway. Switching a machine to `work` leaves
-earlier bridge values in place.
+under `providers.openai-codex.modelOverrides`.
 
 Pi settings use JSON `managedPaths` at `~/.pi/agent/settings.json`; the GPT
 route model overrides at `~/.pi/agent/models.json` use the same form.
