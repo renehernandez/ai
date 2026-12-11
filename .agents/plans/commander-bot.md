@@ -8,8 +8,10 @@ changes code, merges, or approves.
 
 ## Approach
 
-Commander behavior lives in `hooks/pi/prompts/commander.md`. Keep the prompt
-under 3,000 characters by manual check.
+Commander behavior lives in `hooks/pi/prompts/commander.md`. Charter
+validation enforces its 3,000-character cap. Use the Orca inbox as the wake
+record, not Linear comments. Leave issue status changes to GitLab. A manual
+inbox reset can allow repeat wakes for already-merged blockers.
 
 ## Proof
 
