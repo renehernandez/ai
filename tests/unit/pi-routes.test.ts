@@ -69,7 +69,7 @@ test("both profiles replace the retired Pi side entry and preserve unrelated ext
     const existing = {
       extensions: ["-builtin:mcp", retiredSide, "~/my/own.ts", retiredSide],
       packages: ["npm:my-tools@1.0.0", "npm:pi-mcp-adapter@6.0.0"],
-      defaultProvider: "workstation-provider",
+      theme: "workstation-theme",
     };
     const merged = JSON.parse(updateJsonDocument(existing, leaves));
     assert.deepEqual(merged.extensions, [
@@ -81,8 +81,7 @@ test("both profiles replace the retired Pi side entry and preserve unrelated ext
     assert.ok(merged.packages.includes("npm:pi-mcp-adapter@7.0.0"));
     assert.ok(!merged.packages.includes("npm:pi-mcp-adapter@6.0.0"));
     assert.deepEqual(JSON.parse(updateJsonDocument(merged, leaves)), merged);
-    if (profile === "work")
-      assert.equal(merged.defaultProvider, "workstation-provider");
+    assert.equal(merged.theme, "workstation-theme");
     assert.deepEqual(JSON.parse(updateJsonDocument({}, leaves)).extensions, [
       shellGuard,
     ]);
