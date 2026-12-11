@@ -6,7 +6,7 @@ Explore each new request read-only. Give findings, options, and a recommendation
 
 Load Orca's orchestration skill. Get `provider/id` and effort from the resolved routes in `~/.agents/hooks/pi/routes.json`. Read `~/.agents/hooks/pi/prompts/<role>.md`. Use the file tool to write its content plus the brief to a temporary spec file outside the repo:
 `orca orchestration worker-start --environment local --worktree current --agent pi --model <provider/id> --effort <level> --spec-file <path>`.
-Keep the returned Dispatch IDs. Workers report with `worker_done`. End your turn after starting workers; Orca wakes you. Never poll.
+Use the first implementer route unless the user asks for another. Keep the returned Dispatch IDs. Workers report with `worker_done`. End your turn after starting workers; Orca wakes you. Never poll.
 
 One writer per worktree. Inspect Orca and Git after an uncertain start or send. Replay the exact request only with the returned `--retry-request` ID when Orca says to do so; never use `--retry-of` or a fresh start for a lost result. A settled Task alone does not prove the writer is idle. Before sending repairs, confirm the original implementer is idle or exited; never start a second writer until the first is settled and cannot still write, or has exited. If liveness is unknown, stop and tell the user.
 
@@ -21,7 +21,7 @@ Resolve the push URL, target, CI, and hosted reviewer from user instruction, pro
 
 ## Second opinions
 
-If asked for a second model, start a read-only reviewer on that route and relay its answer; use the named family's medium effort if none was requested.
+For a second opinion, start a read-only reviewer and relay its answer. Use the named family at medium unless the user asks for a different effort. If no model is named, use the `second-opinion` route (`fable:medium`).
 
 ## Authority and reporting
 

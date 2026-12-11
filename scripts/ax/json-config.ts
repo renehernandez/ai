@@ -97,10 +97,14 @@ function mergeIdentity(value: unknown): unknown {
   return versionAt > value.lastIndexOf("/") ? value.slice(0, versionAt) : value;
 }
 
+function sameArrayEntry(value: unknown, expected: ManagedJsonValue): boolean {
+  if (isPlainObject(expected) && typeof expected.id === "string" && expected.id)
+    return isPlainObject(value) && value.id === expected.id;
+  return isDeepStrictEqual(mergeIdentity(value), mergeIdentity(expected));
+}
+
 function mergedArrayContains(values: unknown[], expected: ManagedJsonValue) {
-  const matches = values.filter((value) =>
-    isDeepStrictEqual(mergeIdentity(value), mergeIdentity(expected)),
-  );
+  const matches = values.filter((value) => sameArrayEntry(value, expected));
   return matches.length === 1 && isDeepStrictEqual(matches[0], expected);
 }
 
@@ -146,10 +150,7 @@ export function updateJsonDocument(
       );
       for (const entry of wantedEntries(leaf.value)) {
         if (mergedArrayContains(values, entry)) continue;
-        const identity = mergeIdentity(entry);
-        values = values.filter(
-          (value) => !isDeepStrictEqual(mergeIdentity(value), identity),
-        );
+        values = values.filter((value) => !sameArrayEntry(value, entry));
         values.push(structuredClone(entry));
       }
       parent[key] = values;

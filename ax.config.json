@@ -75,20 +75,64 @@
               "providers",
               "openai-codex",
               "modelOverrides",
-              "gpt-6.2-astra",
+              "gpt-6.2-sol",
               "contextWindow"
             ],
             "value": 840000
           },
           {
-            "path": [
-              "providers",
-              "openai-codex",
-              "modelOverrides",
-              "gpt-6.2-sol",
-              "contextWindow"
-            ],
-            "value": 840000
+            "path": ["providers", "openai-codex", "models"],
+            "merge": "append-unique",
+            "value": {
+              "id": "gpt-6.3-astra",
+              "name": "GPT-6.3 Astra",
+              "api": "openai-codex-responses",
+              "reasoning": true,
+              "input": ["text", "image"],
+              "contextWindow": 1000000,
+              "maxTokens": 128000,
+              "thinkingLevelMap": {
+                "off": null,
+                "minimal": "low",
+                "low": "low",
+                "medium": "medium",
+                "high": "high",
+                "xhigh": "xhigh",
+                "max": "max"
+              },
+              "compat": {
+                "supportsOpenAIGrammarTools": true,
+                "supportsAdditionalTools": true,
+                "supportsToolSearch": true,
+                "supportsMidConvoSystemMessages": true,
+                "supportsMidConvoEffort": true
+              },
+              "inputLimits": {
+                "images": {
+                  "resize": {
+                    "maxWidth": 2000,
+                    "maxHeight": 2000,
+                    "maxBytes": 4718592,
+                    "jpegQuality": 80
+                  }
+                }
+              },
+              "cost": {
+                "input": 8,
+                "output": 40,
+                "cacheRead": 0.4,
+                "cacheWrite": 10,
+                "tiers": [
+                  {
+                    "inputTokensAbove": 272000,
+                    "input": 16,
+                    "output": 60,
+                    "cacheRead": 0.8,
+                    "cacheWrite": 20
+                  }
+                ]
+              }
+            }
           }
         ]
       }
