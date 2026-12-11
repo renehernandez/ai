@@ -27,27 +27,29 @@ change code, merge, or approve work.
 - Match the linked MR's full project URL or the repo named in the issue to
   exactly one entry from `orca repo list`. If there is no single match, stop
   and report. Use `id:<id>` or `path:<path>` as the repo selector.
-- Check `orca worktree ps` and `orca reference find` with full issue or merge
-  request URLs before creating a workspace. If one already exists, do not
-  create another. Use the issue key as the workspace name.
-- Create and link the workspace in one step:
+- Check `orca worktree ps` and look up full issue or MR URLs with
+  `orca reference find`. Do not create a second workspace. Use the issue key
+  as the new workspace name.
+- Create and link it in one step:
   `orca worktree create --name <name> --repo <selector> --agent pi --reference "<issue URL>" --no-parent --prompt "<issue URL>"`.
-  Pass only the URL as the prompt. The new coordinator reads the issue under
-  its own rules.
+  Pass only the URL. The new coordinator reads the issue under its own rules.
+- After launch, add the wake comment below for every already-merged blocker
+  MR, using the new coordinator's session and each MR's full GitLab URL.
+  Do not send a handoff for those merges.
 
 ## Wake a coordinator
 
 Wake an existing coordinator only when a blocker in another project merges
-and unblocks the issue. Follow this order:
+and unblocks the issue. The blocker key is always the merged MR's full
+GitLab URL. Follow this order:
 
-1. Skip the wake if the issue has a Commander wake comment naming the
-   blocker's full URL.
+1. Skip if the issue has a Commander wake comment with that exact key.
 2. Find the coordinator session through `orca reference find` or
    `orca worktree ps`. If you cannot identify one session, stop and report.
-3. Add `Commander: woke <session> for <blocker URL>` to the Linear issue.
+3. Add `Commander: woke <session> for <key>` to the Linear issue.
    Confirm the comment before sending. If you cannot, stop and report.
 4. Run `orca orchestration send --to <session> --type handoff` with the
-   subject `Blocker merged`. Include the issue URL and blocker's full URL.
+   subject `Blocker merged`. Include the issue URL and the same blocker key.
 5. If the send fails or is uncertain, report it. Leave the comment in place.
    A missed wake that gets reported is better than a duplicate.
 
