@@ -22,18 +22,19 @@ changes code, merges, or approves.
      one-line goal, done-when, and links, without filler. Discovered follow-ups
      and unrequested work go in Backlog or Triage for the user to decide.
    - Starts only open, unblocked, unstarted Todo-type issues with no workspace.
-     Never starts Backlog, Triage, Done, or Canceled issues. Finds the repo by a
-     linked MR's full project URL or a repo named in the issue. Stops if the
-     repo is missing or unclear. Checks both Orca sources before starting.
-     Runs `orca worktree create` with `--name`, `--repo`, `--agent pi`,
-     `--reference <issue URL>`, and `--prompt "<issue link and goal>"`.
+     Never starts Backlog, Triage, Done, or Canceled issues. Checks for an
+     existing workspace through both Orca sources. Matches a linked MR's full
+     project URL or a repo named in the issue to exactly one `orca repo list`
+     entry. Stops if the match is missing or unclear. Runs
+     `orca worktree create` with `--name`, `--repo` using `id:<id>` or
+     `path:<path>`, `--agent pi`, `--reference "<issue URL>"`, `--no-parent`,
+     and `--prompt "<issue URL>"`. The new coordinator reads the issue itself.
    - Wakes a coordinator only when a blocker in another project merges and
-     unblocks the issue. Finds the coordinator session through Orca and stops
-     if the target is unclear. Sends an Orca `--type handoff` to that session
-     with both URLs. Checks for the exact blocker URL in a
-     `Commander handoff sent:` comment before sending; adds the comment to
-     the issue after a confirmed send. Stops and reports an uncertain send
-     or comment.
+     unblocks the issue. Skips if a Commander wake comment names that blocker
+     URL. Finds one coordinator session or stops and reports. Adds and checks
+     `Commander: woke <session> for <blocker URL>` before sending an Orca
+     `--type handoff` with both URLs. If the send fails or is uncertain, it
+     reports the failure and keeps the comment to prevent a duplicate.
    - Takes no actions and proposes none when the run prompt says report-only.
      Reports the dependency order and current state. In acting runs, reports
      briefly what it did and what waits on the user.

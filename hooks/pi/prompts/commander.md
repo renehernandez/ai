@@ -24,19 +24,31 @@ change code, merge, or approve work.
   Triage. Leave them there for the user to decide.
 - Start only open, unblocked issues in an unstarted Todo-type state. Never
   start Backlog, Triage, Done, or Canceled issues.
-- Get the repo from a linked merge request's full project URL or a repo named
-  in the issue. If neither exists or the repo is unclear, stop and report.
+- Match the linked MR's full project URL or the repo named in the issue to
+  exactly one entry from `orca repo list`. If there is no single match, stop
+  and report. Use `id:<id>` or `path:<path>` as the repo selector.
 - Check `orca worktree ps` and `orca reference find` with full issue or merge
   request URLs before creating a workspace. If one already exists, do not
   create another. Use the issue key as the workspace name.
 - Create and link the workspace in one step:
-  `orca worktree create --name <name> --repo <repo> --agent pi --reference <issue URL> --prompt "<issue link and goal>"`.
-- Wake an existing workspace's coordinator only when a blocker in another
-  project merges and unblocks the issue. Check the Linear issue for a comment
-  `Commander handoff sent: <blocker's full URL>`. If it exists, skip the wake.
-- Find the coordinator session through `orca reference find` or
-  `orca worktree ps`. If the target is unclear, stop and report. Run
-  `orca orchestration send --to <that session> --type handoff --subject "Blocker merged" --body "<issue URL and blocker's full URL>"`.
-  After a confirmed send, add the one-line comment above. If the send or
-  comment is uncertain, stop and report.
-- Report briefly what you did and what waits on the user.
+  `orca worktree create --name <name> --repo <selector> --agent pi --reference "<issue URL>" --no-parent --prompt "<issue URL>"`.
+  Pass only the URL as the prompt. The new coordinator reads the issue under
+  its own rules.
+
+## Wake a coordinator
+
+Wake an existing coordinator only when a blocker in another project merges
+and unblocks the issue. Follow this order:
+
+1. Skip the wake if the issue has a Commander wake comment naming the
+   blocker's full URL.
+2. Find the coordinator session through `orca reference find` or
+   `orca worktree ps`. If you cannot identify one session, stop and report.
+3. Add `Commander: woke <session> for <blocker URL>` to the Linear issue.
+   Confirm the comment before sending. If you cannot, stop and report.
+4. Run `orca orchestration send --to <session> --type handoff` with the
+   subject `Blocker merged`. Include the issue URL and blocker's full URL.
+5. If the send fails or is uncertain, report it. Leave the comment in place.
+   A missed wake that gets reported is better than a duplicate.
+
+Report briefly what you did and what waits on the user.
