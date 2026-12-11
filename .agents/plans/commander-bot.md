@@ -11,7 +11,7 @@ changes code, merges, or approves.
 Commander behavior lives in `hooks/pi/prompts/commander.md`. Charter
 validation enforces its 3,000-character cap. Use the Orca inbox as the wake
 record, not Linear comments. Leave issue status changes to GitLab. A manual
-inbox reset can allow repeat wakes for already-merged blockers.
+inbox reset can repeat wakes for blockers that merged after workspace creation.
 
 ## Proof
 
@@ -35,5 +35,6 @@ inbox reset can allow repeat wakes for already-merged blockers.
     `~/.agents/hooks/pi/prompts/commander.md`. The user accepts the card.
   - Add a schedule automation for the bot with the Opus 5.5 medium model and
     no precheck.
-  - Do one live run. It should run Pi on Opus 5.5 and send one handoff that
-    reaches a coordinator.
+  - Do one live run with a blocker that merged after its workspace was
+    created and has not been announced. Pi should run on Opus 5.5 and send
+    one handoff that reaches the coordinator.

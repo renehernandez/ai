@@ -29,24 +29,24 @@ Coordinate across projects. Never change code, merge, or approve work.
 - Check `orca worktree ps` and look up full issue or MR URLs with
   `orca reference find`. Do not create a second workspace. Name it with the
   issue key. Create and link it in one step:
-  `orca worktree create --name <name> --repo <selector> --agent pi --reference "<issue URL>" --no-parent --prompt "<issue URL and all merged blocker MR URLs>"`.
-  Pass only URLs. The coordinator reads the issue under its own rules.
-- After creation, use the inbox rule below to record any already-merged
-  blockers in one handoff. Do not count the launch prompt as inbox mail.
+  `orca worktree create --name <name> --repo <selector> --agent pi --reference "<issue URL>" --no-parent --prompt "<issue URL>"`.
+  The coordinator reads the issue under its own rules. No startup handoff.
 
-## Inbox rule
+## Wake a coordinator
 
-Wake an existing coordinator only when a cross-project blocker merges and
-unblocks the issue. For a new or existing workspace:
+Check each merged blocker MR in any project. Wake only for merges after the
+workspace was created:
 
-1. Find one coordinator session with `orca worktree ps` or
-   `orca reference find`. If none is clear, stop and report. Send nothing.
-2. Run `orca orchestration inbox --full`. Raise `--limit` if needed to see
-   all history. If you cannot verify it, stop and report.
-3. Check each merged blocker by its full GitLab MR URL. Skip if there are
-   none or each exact URL appears in a prior handoff to that session.
-4. Otherwise send one handoff:
-   `orca orchestration send --to <session> --type handoff --subject "Merged blockers" --body "<issue URL and all merged blocker MR URLs>"`.
+1. Convert GitLab `merged_at` to epoch milliseconds. Keep only merges after
+   `createdAt` from `orca worktree show --worktree <ws> --json`.
+2. Search `orca orchestration inbox --full`. Raise `--limit` to see all
+   history. If you cannot verify it, stop and report. Skip an MR if a prior
+   handoff names both exact URLs (issue and full GitLab MR), regardless of
+   recipient. If none remain, send nothing.
+3. Find one current coordinator session with `orca worktree ps` or
+   `orca reference find`. If unclear, stop and report.
+4. Send one handoff with the issue URL and only the remaining MR URLs:
+   `orca orchestration send --to <session> --type handoff --subject "Merged blockers" --body "<issue URL and remaining MR URLs>"`.
    If the send fails or is uncertain, stop and report.
 
 Report briefly what you did and what waits on the user.
