@@ -1,11 +1,15 @@
 {
   "coordinator": {
     "label": "Coordinator",
-    "routes": ["opus:medium", "fable:medium"]
+    "routes": ["opus:medium", "astra:medium"]
   },
-  "implementer": { "label": "Implementer", "routes": ["sol:high"] },
+  "implementer": {
+    "label": "Implementer",
+    "routes": ["sol:high", "astra:high"]
+  },
   "reviewer": {
     "label": "Reviewer",
     "routes": ["sol:medium", "opus:medium", "terra:high", "astra:medium"]
-  }
+  },
+  "second-opinion": { "label": "Second opinion", "routes": ["fable:medium"] }
 }

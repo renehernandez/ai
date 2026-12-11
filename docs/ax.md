@@ -176,34 +176,36 @@ still registers the `fs-gateway` provider in `~/.pi/agent/models.json` and
 handles authentication. AX does not manage credentials or unrelated Pi settings.
 
 Both profiles configure the Pi shell guard extension, the pinned MCP and web
-search packages, and [display defaults](#pi-display-defaults). Both manage one
-model leaf per GPT route model through global `runtime.configs.piModels`:
-the `contextWindow` of `gpt-6.2-sol`, `gpt-6.2-astra`, and `gpt-6.1-terra`
-under `providers.openai-codex.modelOverrides`.
+search packages, and [display defaults](#pi-display-defaults). Global
+`runtime.configs.piModels` overrides the `contextWindow` of `gpt-6.2-sol`
+and `gpt-6.1-terra`. It also adds `gpt-6.3-astra` to the built-in
+`openai-codex` provider's `models` array because Pi 1.7.0 lacks that model.
+Astra uses the same ChatGPT subscription sign-in as Sol and Terra.
 
-Pi settings use JSON `managedPaths` at `~/.pi/agent/settings.json`; the GPT
-route model overrides at `~/.pi/agent/models.json` use the same form.
+Pi settings at `~/.pi/agent/settings.json` and model configuration at
+`~/.pi/agent/models.json` both use JSON `managedPaths`.
 Each entry names a path and value. An object or array at that path is replaced
 as a whole; other JSON values survive, although formatting may change.
 `expandHome: true` expands strings beginning with `~/` within that entry.
 `merge: "append-unique"` keeps unowned array entries and ensures the declared
-entry or list of entries is present once. An optional `replaces` removes a
-named obsolete entry without touching others. Both profiles replace the
-retired `side.ts` settings entry with the shell guards.
+entry or list of entries is present once. Object entries match by their full
+value unless the leaf sets `key`. The Codex model list sets `key: "id"` so AX
+replaces the matching model without touching other models. An optional
+`replaces` removes a named obsolete entry without touching others. Both
+profiles replace the retired `side.ts` settings entry with the shell guards.
 
-The GPT route models report an 840,000-token context window instead of the
-catalog's 500K (Sol, Terra) or 272K (Astra). When automatic compaction is
-enabled and no per-model or global `compaction.reserveTokens` override exists,
-Pi compacts with its default 16,384-token reserve once estimated context
-passes about 824K, checked between turns. For Sol and Astra, that is below the
-839,684 input tokens verified live and their documented 922K input cap.
-Terra's Codex input cap is not documented. The threshold is not a guarantee:
-one turn that adds more than the remaining room can still overflow. Pi attempts
-its single compact-and-retry for a recognized overflow only when automatic
-compaction is enabled. AX manages neither `compaction.enabled` nor
-`compaction.reserveTokens`. Unscoped `ax status` and `ax validate` do not
-compare contents, so use `vp run ax configs status` and
-`vp run ax configs validate` to detect drift in these leaves.
+Pi sees an 840,000-token context window for Sol, Terra, and Astra. For Sol
+and Terra, this overrides the catalog's 500K window. Astra's output limit is
+128,000 tokens. When automatic compaction is enabled and no per-model or
+global `compaction.reserveTokens` override exists, Pi uses a 16,384-token
+reserve. It checks between turns and compacts once estimated context passes
+about 824K. This is a Pi setting, not a guarantee of what the provider accepts.
+Terra's Codex input cap is not documented. One turn can still overflow, and Pi
+only attempts a compact-and-retry for recognized overflow when automatic
+compaction is enabled.
+AX manages neither `compaction.enabled` nor `compaction.reserveTokens`.
+The unscoped commands do not compare contents, so use `vp run ax configs status`
+and `vp run ax configs validate` to detect drift in these leaves.
 
 AX no longer manages Herdr configuration.
 
@@ -226,7 +228,16 @@ exact providers and model IDs. AX writes the resolved table to
 `provider/id` and effort to Orca for each worker. The role prompt and brief
 are the worker's assignment, not a tool or model lock. See
 [managed Pi roles](../hooks/README.md#managed-pi-roles) for dispatch and recovery.
-Ask the coordinator for a second opinion from a named model, such as Astra.
+
+| Role | Routes in order |
+| --- | --- |
+| Coordinator | `opus:medium`, `astra:medium` |
+| Implementer | `sol:high` (default), `astra:high` (on request) |
+| Reviewer | `sol:medium`, `opus:medium`, `terra:high`, `astra:medium` |
+
+Ask the coordinator for a read-only second opinion. It uses `fable:medium`
+if you do not name a model. You can ask for Astra or another available route
+instead.
 
 Authenticate `openai-codex` with your ChatGPT account. Personal Claude routes
 use the pinned `pi-claude-bridge@0.13.0`. On the managed Max plan, every

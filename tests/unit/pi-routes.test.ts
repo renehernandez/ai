@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import {
+  managedArrayMatches,
   resolveJsonPaths,
   updateJsonDocument,
 } from "../../scripts/ax/json-config.ts";
@@ -97,11 +98,22 @@ test("delivery roles resolve only the requested families and effort", () => {
       Object.entries(roles).map(([role, entry]) => [role, entry.routes]),
     ),
     {
-      coordinator: ["opus:medium", "fable:medium"],
-      implementer: ["sol:high"],
+      coordinator: ["opus:medium", "astra:medium"],
+      implementer: ["sol:high", "astra:high"],
       reviewer: ["sol:medium", "opus:medium", "terra:high", "astra:medium"],
+      "second-opinion": ["fable:medium"],
     },
   );
+  for (const profile of ["work", "personal"]) {
+    assert.deepEqual(resolvePiFamily(profile, "astra:high"), {
+      provider: "openai-codex",
+      model: "gpt-6.3-astra",
+      thinking: "high",
+    });
+  }
+  assert.deepEqual(routes["second-opinion"].routes, [
+    "claude-bridge/claude-fable-5-2:medium",
+  ]);
 });
 
 test("Opus is the default and Claude bridge settings disable Extra Usage", () => {
@@ -157,21 +169,27 @@ const gptRouteModels = [
   ),
 ].sort();
 
-test("AX sets only the GPT route models' context window in Pi models and manages no credentials", () => {
+test("AX adds GPT-6.3 Astra and only overrides the built-in GPT route models' context windows", () => {
   const piModels = config.runtime.configs.piModels;
-  assert.deepEqual(piModels, {
-    target: "~/.pi/agent/models.json",
-    managedPaths: gptRouteModels.map((id) => ({
-      path: [
-        "providers",
-        "openai-codex",
-        "modelOverrides",
-        id,
-        "contextWindow",
-      ],
-      value: 840000,
-    })),
-  });
+  const [terra, sol, astra] = gptRouteModels;
+  assert.deepEqual(gptRouteModels, [
+    "gpt-6.1-terra",
+    "gpt-6.2-sol",
+    "gpt-6.3-astra",
+  ]);
+  const leaves = resolveJsonPaths("piModels", piModels, "/home/me");
+  assert.equal(piModels.target, "~/.pi/agent/models.json");
+  assert.deepEqual(
+    leaves.map(({ path }) => path),
+    [
+      ["providers", "openai-codex", "modelOverrides", terra, "contextWindow"],
+      ["providers", "openai-codex", "modelOverrides", sol, "contextWindow"],
+      ["providers", "openai-codex", "models"],
+    ],
+  );
+  const modelLeaf = leaves[2];
+  assert.equal(modelLeaf.merge, "append-unique");
+  assert.equal(modelLeaf.key, "id");
   const profiles = Object.values(config.profiles).map(
     (profile) => profile.configs ?? {},
   );
@@ -196,17 +214,37 @@ test("AX sets only the GPT route models' context window in Pi models and manages
           "gpt-5-mini": { contextWindow: 200000 },
           "gpt-6.2-sol": { reasoning: true },
         },
+        models: [
+          { id: "local-model", name: "Keep me" },
+          { id: astra, contextWindow: 272000 },
+          { id: astra },
+        ],
       },
     },
   };
-  const merged = JSON.parse(
-    updateJsonDocument(
-      structuredClone(seed),
-      resolveJsonPaths("piModels", piModels, "/home/me"),
-    ),
+  assert.equal(
+    managedArrayMatches(seed.providers["openai-codex"].models, modelLeaf),
+    false,
   );
-  const overrides = merged.providers["openai-codex"].modelOverrides;
-  for (const id of gptRouteModels) {
+  const merged = JSON.parse(updateJsonDocument(seed, leaves));
+  const codex = merged.providers["openai-codex"];
+  assert.deepEqual(Object.keys(codex).sort(), ["modelOverrides", "models"]);
+  assert.deepEqual(
+    codex.models.map(({ id }) => id),
+    ["local-model", astra],
+  );
+  assert.deepEqual(codex.models[0], seed.providers["openai-codex"].models[0]);
+  const model = codex.models[1];
+  assert.equal(model.api, "openai-codex-responses");
+  assert.equal(model.contextWindow, 840000);
+  assert.equal(model.maxTokens, 128000);
+  assert.equal(model.reasoning, true);
+  assert.deepEqual(model.input, ["text", "image"]);
+  assert.equal(managedArrayMatches(codex.models, modelLeaf), true);
+  assert.deepEqual(JSON.parse(updateJsonDocument(merged, leaves)), merged);
+
+  const overrides = codex.modelOverrides;
+  for (const id of [terra, sol]) {
     assert.equal(overrides[id].contextWindow, 840000, id);
     assert.equal(overrides[id].maxTokens, undefined, id);
   }

@@ -20,6 +20,7 @@ import {
   prepareManagedConfigs,
   syncManagedConfigs,
 } from "../../scripts/ax/config-sync.ts";
+import { resolveJsonPaths } from "../../scripts/ax/json-config.ts";
 import * as piRoutes from "../../scripts/ax/pi-routes.ts";
 import { selectedProfilePayload } from "../../scripts/ax/profile-state.ts";
 import * as runtimeSync from "../../scripts/ax/runtime-sync.ts";
@@ -175,6 +176,54 @@ test("GREEN pi-config: JSON sync preserves unowned configuration and credentials
   );
   assert.equal(inspectManagedConfigs(input).ok, true);
   assert.deepEqual(syncManagedConfigs(input).changedPaths, []);
+});
+
+test("append-unique replaces by an explicit key and otherwise matches objects exactly", (t) => {
+  const input = fixture(t);
+  const config = input.config.runtime.configs.piModels;
+  const models = join(input.home, ".pi/agent/models.json");
+  const previous = { id: "managed", contextWindow: 272000 };
+  const desired = { id: "managed", contextWindow: 840000 };
+  const unowned = { id: "local", contextWindow: 200000 };
+  const entry = { merge: "append-unique", value: desired };
+  Object.assign(config, {
+    managedPaths: [
+      { ...entry, path: ["keyed"], key: "id" },
+      { ...entry, path: ["unkeyed"] },
+    ],
+  });
+  write(models, { keyed: [previous, unowned], unkeyed: [previous, unowned] });
+  assert.equal(inspectManagedConfigs(input).ok, false);
+  syncManagedConfigs(input);
+  assert.deepEqual(JSON.parse(readFileSync(models, "utf8")), {
+    keyed: [unowned, desired],
+    unkeyed: [previous, unowned, desired],
+  });
+  assert.equal(inspectManagedConfigs(input).ok, true);
+  assert.deepEqual(syncManagedConfigs(input).changedPaths, []);
+});
+
+test("JSON array keys must be non-empty strings and require append-unique", () => {
+  for (const invalid of [
+    '{"key":"id"}',
+    '{"merge":"append-unique","key":"  "}',
+    '{"merge":"append-unique","key":1}',
+  ]) {
+    assert.throws(
+      () =>
+        resolveJsonPaths(
+          "piModels",
+          {
+            target: "~/.pi/agent/models.json",
+            managedPaths: [
+              { path: ["models"], value: [], ...JSON.parse(invalid) },
+            ],
+          },
+          "/home/me",
+        ),
+      /managed_config_paths_invalid: piModels/,
+    );
+  }
 });
 
 test("RED pi-config: invalid JSON leaves every target unchanged", (t) => {

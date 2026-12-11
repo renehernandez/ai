@@ -122,7 +122,14 @@ repairs: two for Standard or one on `opus:medium` for Fast. Role limits are inst
 
 The [role table](pi/routes/roles.json) selects model families and effort. The
 synced `~/.agents/hooks/pi/routes.json` maps those choices to the selected
-profile’s provider/model IDs. Start with
+profile’s provider/model IDs. The coordinator routes are `opus:medium` and
+`astra:medium`. For the implementer, use `sol:high` first, or `astra:high` if
+requested. The reviewer routes are `sol:medium`, `opus:medium`, `terra:high`,
+and `astra:medium`. Astra resolves to GPT-6.3 Astra in both profiles. A
+read-only second opinion defaults to `fable:medium`; ask for Astra by name
+to use it instead.
+
+Start with
 `orca orchestration worker-start --environment local --worktree current --agent pi`,
 passing the resolved `--model <provider/id>` and `--effort <level>`. Use
 the file tool to read the role prompt, then write its content plus the brief

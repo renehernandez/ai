@@ -53,6 +53,7 @@ export type ManagedConfigDeclaration = {
     value: ManagedJsonValue;
     expandHome?: boolean;
     merge?: "append-unique";
+    key?: string;
     replaces?: string;
   }>;
 };
@@ -106,6 +107,7 @@ export type ManagedLeaf = {
   path: string[];
   value: ManagedJsonValue;
   merge?: "append-unique";
+  key?: string;
   replaces?: string;
 };
 

@@ -17,7 +17,7 @@ type RoleAssignments = Record<
   { label?: unknown; routes?: unknown } | null
 >;
 
-const roleNames = ["coordinator", "implementer", "reviewer"];
+const roleNames = ["coordinator", "implementer", "reviewer", "second-opinion"];
 const thinkingLevels = [
   "off",
   "minimal",
@@ -57,8 +57,7 @@ export function resolvePiRoutes(
         typeof label !== "string" ||
         !Array.isArray(aliases) ||
         aliases.length === 0 ||
-        new Set(aliases).size !== aliases.length ||
-        (role === "implementer" && aliases.length !== 1)
+        new Set(aliases).size !== aliases.length
       )
         throw new Error(`Invalid Pi family assignment: ${role}`);
       const routes = aliases.map((assignment) => {

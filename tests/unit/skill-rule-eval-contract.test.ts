@@ -339,9 +339,12 @@ test("GREEN skill-rule-evals: Pi settings, the provider package, and docs name o
   );
 });
 
-test("GREEN skill-rule-evals: docs name the managed 840K GPT window, its compaction limits, and drift check", () => {
+test("GREEN skill-rule-evals: docs name the managed GPT context windows, compaction limits, and drift check", () => {
   const docs = read("docs/ax.md").replace(/\s+/g, " ");
-  assert.match(docs, /an 840,000-token context window/);
+  assert.match(
+    docs,
+    /an 840,000-token context window for Sol, Terra, and Astra/,
+  );
   assert.match(
     docs,
     /compaction is enabled and no per-model or global `compaction\.reserveTokens` override exists/,
