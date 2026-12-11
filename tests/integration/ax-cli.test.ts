@@ -241,48 +241,18 @@ test("top-level sync applies the selected profile's configs and Pi route table",
         pi: config.profiles[profile].configs.pi,
       };
     }
-    const personalRoutes = readFileSync(
-      join(repoRoot, "hooks/pi/routes/personal.json"),
-      "utf-8",
-    );
-    const maps = {
-      personal: personalRoutes,
-      work: personalRoutes.replaceAll("claude-bridge/", "work-gateway/"),
-    };
     mkdirSync(join(fixture.sourceRoot, "hooks/pi/routes"), { recursive: true });
-    writeFileSync(
-      join(fixture.sourceRoot, "hooks/pi/routes/roles.json"),
-      readFileSync(join(repoRoot, "hooks/pi/routes/roles.json")),
-    );
-    for (const [profile, table] of Object.entries(maps))
+    for (const file of ["roles.json", "personal.json", "work.json"]) {
+      const path = `hooks/pi/routes/${file}`;
       writeFileSync(
-        join(fixture.sourceRoot, "hooks/pi/routes", `${profile}.json`),
-        table,
+        join(fixture.sourceRoot, path),
+        readFileSync(join(repoRoot, path)),
       );
-    const families: Record<string, Record<string, string>> = {
-      personal: JSON.parse(maps.personal),
-      work: JSON.parse(maps.work),
-    };
-    const roleTable: Record<string, { routes: string[] }> = JSON.parse(
-      readFileSync(
-        join(fixture.sourceRoot, "hooks/pi/routes/roles.json"),
-        "utf-8",
-      ),
-    );
-    // A role whose personal model uses the bridge resolves differently per profile.
-    const profileEntry = Object.entries(roleTable).find(([, entry]) =>
-      families.personal[entry.routes[0].split(":")[0]]?.startsWith(
-        "claude-bridge/",
-      ),
-    );
-    assert.ok(profileEntry, "a role routes through the bridge on personal");
-    const [profileRole, { routes: profileRoutes }] = profileEntry;
-    const [family, effort] = profileRoutes[0].split(":");
+    }
     const expectedRoute = {
-      personal: `${families.personal[family]}:${effort}`,
-      work: `${families.work[family]}:${effort}`,
+      personal: "claude-bridge/claude-opus-5-5:medium",
+      work: "fs-gateway/global.anthropic.claude-opus-5-5:medium",
     };
-    assert.notEqual(expectedRoute.personal, expectedRoute.work);
     tracked.runtime.configs = {
       piWebSearch: config.runtime.configs.piWebSearch,
       piModels: {
@@ -312,7 +282,9 @@ test("top-level sync applies the selected profile's configs and Pi route table",
       writeFileSync(
         settings,
         JSON.stringify({
+          defaultProvider: "workstation",
           defaultModel: "workstation",
+          defaultThinkingLevel: "high",
           extensions: ["~/.agents/hooks/pi/side.ts", "~/my-own.ts"],
         }),
       );
@@ -344,8 +316,9 @@ test("top-level sync applies the selected profile's configs and Pi route table",
       );
       const syncedSettings = JSON.parse(readFileSync(settings, "utf-8"));
       assert.equal(
-        syncedSettings.defaultModel,
-        profile === "personal" ? "claude-opus-5-5" : "workstation",
+        `${syncedSettings.defaultProvider}/${syncedSettings.defaultModel}:${syncedSettings.defaultThinkingLevel}`,
+        expectedRoute[profile],
+        profile,
       );
       assert.deepEqual(syncedSettings.extensions, [
         "~/my-own.ts",
@@ -368,9 +341,8 @@ test("top-level sync applies the selected profile's configs and Pi route table",
         profile === "personal",
       );
       assert.equal(
-        JSON.parse(readFileSync(join(installedPi, "routes.json"), "utf-8"))[
-          profileRole
-        ].routes[0],
+        JSON.parse(readFileSync(join(installedPi, "routes.json"), "utf-8"))
+          .coordinator.routes[0],
         expectedRoute[profile],
       );
       assert.equal(existsSync(join(installedPi, "routes")), false);

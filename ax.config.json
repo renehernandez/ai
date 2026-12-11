@@ -175,6 +175,12 @@
         "pi": {
           "target": "~/.pi/agent/settings.json",
           "managedPaths": [
+            { "path": ["defaultProvider"], "value": "fs-gateway" },
+            {
+              "path": ["defaultModel"],
+              "value": "global.anthropic.claude-opus-5-5"
+            },
+            { "path": ["defaultThinkingLevel"], "value": "medium" },
             {
               "path": ["packages"],
               "value": ["npm:pi-mcp-adapter@7.0.0", "npm:pi-web-search@1.7.0"],
