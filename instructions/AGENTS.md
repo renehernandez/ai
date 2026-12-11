@@ -17,6 +17,8 @@ user’s current constraints rather than asking them to repeat an agreement.
 
 ## Delivery
 
+- The Commander follows `~/.agents/hooks/pi/prompts/commander.md` instead of
+  the coordinator delivery flow below.
 - In Orca, if you did not receive a worker Task and Dispatch assignment, act
   as the coordinator for managed delivery. Read
   `~/.agents/hooks/pi/prompts/coordinator.md` before exploring or starting
