@@ -35,6 +35,10 @@ export function resolveJsonPaths(
       (entry.expandHome !== undefined &&
         typeof entry.expandHome !== "boolean") ||
       (entry.merge !== undefined && entry.merge !== "append-unique") ||
+      (entry.key !== undefined &&
+        (typeof entry.key !== "string" ||
+          !entry.key.trim() ||
+          entry.merge !== "append-unique")) ||
       (entry.replaces !== undefined &&
         (typeof entry.replaces !== "string" ||
           !entry.replaces ||
@@ -55,6 +59,7 @@ export function resolveJsonPaths(
       path: [...entry.path],
       value,
       merge: entry.merge,
+      key: entry.key,
       replaces: entry.replaces,
     });
   }
@@ -97,14 +102,32 @@ function mergeIdentity(value: unknown): unknown {
   return versionAt > value.lastIndexOf("/") ? value.slice(0, versionAt) : value;
 }
 
-function sameArrayEntry(value: unknown, expected: ManagedJsonValue): boolean {
-  if (isPlainObject(expected) && typeof expected.id === "string" && expected.id)
-    return isPlainObject(value) && value.id === expected.id;
+function sameArrayEntry(
+  value: unknown,
+  expected: ManagedJsonValue,
+  key?: string,
+): boolean {
+  if (
+    key !== undefined &&
+    isPlainObject(expected) &&
+    Object.hasOwn(expected, key)
+  )
+    return (
+      isPlainObject(value) &&
+      Object.hasOwn(value, key) &&
+      isDeepStrictEqual(value[key], expected[key])
+    );
   return isDeepStrictEqual(mergeIdentity(value), mergeIdentity(expected));
 }
 
-function mergedArrayContains(values: unknown[], expected: ManagedJsonValue) {
-  const matches = values.filter((value) => sameArrayEntry(value, expected));
+function mergedArrayContains(
+  values: unknown[],
+  expected: ManagedJsonValue,
+  key?: string,
+) {
+  const matches = values.filter((value) =>
+    sameArrayEntry(value, expected, key),
+  );
   return matches.length === 1 && isDeepStrictEqual(matches[0], expected);
 }
 
@@ -120,7 +143,7 @@ export function managedArrayMatches(
     Array.isArray(values) &&
     (!leaf.replaces || !values.includes(leaf.replaces)) &&
     wantedEntries(leaf.value).every((entry) =>
-      mergedArrayContains(values, entry),
+      mergedArrayContains(values, entry, leaf.key),
     )
   );
 }
@@ -149,8 +172,10 @@ export function updateJsonDocument(
         (value: unknown) => value !== leaf.replaces,
       );
       for (const entry of wantedEntries(leaf.value)) {
-        if (mergedArrayContains(values, entry)) continue;
-        values = values.filter((value) => !sameArrayEntry(value, entry));
+        if (mergedArrayContains(values, entry, leaf.key)) continue;
+        values = values.filter(
+          (value) => !sameArrayEntry(value, entry, leaf.key),
+        );
         values.push(structuredClone(entry));
       }
       parent[key] = values;

@@ -188,20 +188,21 @@ Each entry names a path and value. An object or array at that path is replaced
 as a whole; other JSON values survive, although formatting may change.
 `expandHome: true` expands strings beginning with `~/` within that entry.
 `merge: "append-unique"` keeps unowned array entries and ensures the declared
-entry or list of entries is present once. Model entries match by `id`. An
-optional `replaces` removes a named obsolete entry without touching others.
-Both profiles replace the retired `side.ts` settings entry with the shell
-guards.
+entry or list of entries is present once. Object entries match by their full
+value unless the leaf sets `key`. The Codex model list sets `key: "id"` so AX
+replaces the matching model without touching other models. An optional
+`replaces` removes a named obsolete entry without touching others. Both
+profiles replace the retired `side.ts` settings entry with the shell guards.
 
-Pi sees an 840,000-token context window for Sol and Terra instead of the
-catalog's 500K. AX sets Astra's context window to 1,000,000 tokens and its
-output limit to 128,000 tokens. When automatic compaction is enabled and no
-per-model or global `compaction.reserveTokens` override exists, Pi uses a
-16,384-token reserve. It checks between turns and compacts once estimated
-context passes about 824K for Sol and Terra or 984K for Astra. These are Pi
-settings, not guarantees of what the provider accepts. Terra's Codex input
-cap is not documented. One turn can still overflow, and Pi only attempts a
-compact-and-retry for recognized overflow when automatic compaction is enabled.
+Pi sees an 840,000-token context window for Sol, Terra, and Astra. For Sol
+and Terra, this overrides the catalog's 500K window. Astra's output limit is
+128,000 tokens. When automatic compaction is enabled and no per-model or
+global `compaction.reserveTokens` override exists, Pi uses a 16,384-token
+reserve. It checks between turns and compacts once estimated context passes
+about 824K. This is a Pi setting, not a guarantee of what the provider accepts.
+Terra's Codex input cap is not documented. One turn can still overflow, and Pi
+only attempts a compact-and-retry for recognized overflow when automatic
+compaction is enabled.
 AX manages neither `compaction.enabled` nor `compaction.reserveTokens`.
 The unscoped commands do not compare contents, so use `vp run ax configs status`
 and `vp run ax configs validate` to detect drift in these leaves.

@@ -189,6 +189,7 @@ test("AX adds GPT-6.3 Astra and only overrides the built-in GPT route models' co
   );
   const modelLeaf = leaves[2];
   assert.equal(modelLeaf.merge, "append-unique");
+  assert.equal(modelLeaf.key, "id");
   const profiles = Object.values(config.profiles).map(
     (profile) => profile.configs ?? {},
   );
@@ -235,7 +236,7 @@ test("AX adds GPT-6.3 Astra and only overrides the built-in GPT route models' co
   assert.deepEqual(codex.models[0], seed.providers["openai-codex"].models[0]);
   const model = codex.models[1];
   assert.equal(model.api, "openai-codex-responses");
-  assert.equal(model.contextWindow, 1000000);
+  assert.equal(model.contextWindow, 840000);
   assert.equal(model.maxTokens, 128000);
   assert.equal(model.reasoning, true);
   assert.deepEqual(model.input, ["text", "image"]);
