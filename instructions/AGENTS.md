@@ -14,7 +14,8 @@ user’s current constraints without asking them to repeat an agreement.
   back. Confirmation covers only that exact action; the rule still applies later.
 - The only exception is force-push. Never force-push, even after confirmation.
   Say so plainly and offer a way forward without rewriting history.
-- If a hook or tool blocks the action, say so and offer the smallest fix.
+- Name hook or tool blocks. Never bypass them (e.g. `--no-verify`). Offer a
+  minimal fix that keeps the guard.
 
 ## Scope only shrinks
 
