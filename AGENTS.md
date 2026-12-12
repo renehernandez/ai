@@ -7,7 +7,9 @@ See [project commands](rules/project-local.md).
 Ship one coherent MR/PR to `main`. The `work` profile publishes to Fullscript
 GitLab `origin` and uses Nitro; the `personal` profile publishes to GitHub
 `origin` and requires neither hosted CI nor an automated reviewer. Confirm the
-actual push URL and active project policy. Do not push directly to `main`.
+actual push URL and active project policy. Push directly to `main` only when the
+user directly asks and confirms under the global instructions (for example, a
+fast-forward mirror sync). Never force-push.
 
 Prove runtime changes before merge with isolated HOME and runtime roots. After
 merge, locate the clean worktree on `main`, run `git pull --ff-only origin main`,
