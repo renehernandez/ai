@@ -111,14 +111,29 @@ Then run hook validation against isolated runtime roots before publication.
 
 ## Managed Pi roles
 
-Open a Pi chat in Orca. The coordinator reads the installed
-[coordinator prompt](pi/prompts/coordinator.md), explores, and asks once,
-"Fast or Standard?" The choice stays fixed for the delivery. Standard starts
-one implementer and a plan reviewer; Fast gives the same implementer a brief
-without a plan or plan review. The implementer publishes and requests hosted
-review in both modes. The coordinator follows hosted results, handles repairs,
-and starts local code reviews at each pushed head and base, including after
-repairs: two for Standard or one on `opus:medium` for Fast. Role limits are instructions, not locks.
+Open a regular Pi chat in Orca to work with [Commander](pi/prompts/commander-interactive.md).
+Commander keeps shared design and delivery references in the original workspace
+and asks "Fast or Standard?" once for the initiative. Each authorized PR or MR
+gets a fresh supervised coordinator and a dedicated worktree, even in the same
+repository. A throwaway POC uses its own worktree and stays local. Bot and
+scheduled turns do not enter this flow. The [legacy entry](pi/prompts/commander.md)
+that `SOUL.md` used stops without loading the interactive prompt.
+
+Explicit worker assignments take precedence. In a Commander delivery, the
+[coordinator](pi/prompts/coordinator.md) inherits the approved scope and mode
+from Commander. Standard starts one implementer and a plan reviewer; Fast gives
+the implementer a brief without a
+plan or plan review. In both modes, the implementer publishes and requests
+hosted review. The coordinator follows hosted results, handles local repairs,
+and starts local code reviews at each pushed head and base: two in Standard or
+one on `opus:medium` in Fast. The coordinator asks the verified assigning
+supervisor about decisions and reports Ready or blocked. To merge a Ready
+request on a Commander assignment, the coordinator needs the user's exact
+authorization relayed by Commander. It reports the merge and post-merge outcome
+back. If the user merges outside this flow, resume Commander so it can check the
+merge live. A fresh Commander verifies the recorded Run and its ownership, then
+binds it with `orca orchestration run-use --id <run_id>` before handling mail or
+starting workers. Role limits are instructions, not locks.
 
 The [role table](pi/routes/roles.json) selects model families and effort. The
 synced `~/.agents/hooks/pi/routes.json` maps those choices to the selected
@@ -126,15 +141,17 @@ profile’s provider/model IDs. The coordinator routes are `opus:medium` and
 `astra:medium`. For the implementer, use `sol:high` first, or `astra:high` if
 requested. The reviewer routes are `sol:medium`, `opus:medium`, `terra:high`,
 and `astra:medium`. Astra resolves to GPT-6.3 Astra in both profiles. A
-read-only second opinion defaults to `fable:medium`; ask for Astra by name
-to use it instead.
+read-only second opinion defaults to `fable:medium`. Commander passes user
+model and effort choices to the coordinator in its assignment.
 
-Start with
-`orca orchestration worker-start --environment local --worktree current --agent pi`,
-passing the resolved `--model <provider/id>` and `--effort <level>`. Use
-the file tool to read the role prompt, then write its content plus the brief
-to a temporary spec file outside the repo and pass `--spec-file <path>`. End the turn after starting workers. Orca wakes
-the coordinator with `worker_done`. Send repairs to the implementer’s original
+Use `orca orchestration worker-start --environment local --agent pi` with the
+resolved `--model <provider/id>` and `--effort <level>`. For a new delivery,
+Commander matches one `orca repo list` entry by ID or path and uses
+`--worktree new-top-level --repo <selector> --base-branch <ref> --name <slice>`.
+The coordinator uses `--worktree current` for delivery workers.
+Read the role prompt, then write it and the brief to a temporary spec file
+outside the repo and pass `--spec-file <path>`. End the turn after starting
+workers. Orca wakes the dispatcher with `worker_done`. Send repairs to the implementer’s original
 `dispatch:<id>` using `orca orchestration send --type dispatch`. Check the
 writer is idle or exited first; unknown liveness blocks delivery. For a lost
 result, use only the exact replay command and request ID Orca prints.

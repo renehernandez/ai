@@ -1,5 +1,10 @@
 # Commander bot
 
+**Superseded by [Commander in regular Orca sessions](commander-not-bot.md).**
+This plan is historical; do not follow its setup or schedule instructions.
+The old `commander.md` entry only stops; it does not load the new interactive
+prompt. This change does not verify or modify any deployed bot or automation.
+
 ## Goal
 
 An Orca bot coordinates work across projects so the user stops doing it by
