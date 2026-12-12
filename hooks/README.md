@@ -115,8 +115,9 @@ Open a regular Pi chat in Orca to work with [Commander](pi/prompts/commander.md)
 Commander keeps shared design and delivery references in the original workspace
 and asks "Fast or Standard?" once for the initiative. Each authorized PR or MR
 gets a fresh supervised coordinator and a dedicated worktree, even in the same
-repository. A throwaway POC uses its own worktree and stays local unless the
-user authorizes the OpenSpec Draft review checkpoint.
+repository. A throwaway POC uses its own worktree and stays local. Commander
+does not run from a bot, schedule, or other noninteractive session, even when
+`SOUL.md` points to its prompt.
 
 Explicit worker assignments take precedence. A [coordinator](pi/prompts/coordinator.md)
 inherits the approved scope and mode from Commander. Standard starts one
@@ -124,8 +125,12 @@ implementer and a plan reviewer; Fast gives the implementer a brief without a
 plan or plan review. In both modes, the implementer publishes and requests
 hosted review. The coordinator follows hosted results, handles local repairs,
 and starts local code reviews at each pushed head and base: two in Standard or
-one on `opus:medium` in Fast. The coordinator escalates shared changes and
-reports Ready or blocked. Role limits are instructions, not locks.
+one on `opus:medium` in Fast. The coordinator asks Commander about decisions
+and reports Ready or blocked. To merge a Ready request, the coordinator needs
+the user's exact authorization, relayed by Commander for that request. The
+coordinator reports the merge and post-merge outcome back. If the user merges
+outside this flow, resume Commander so it can check the merge live. Role limits
+are instructions, not locks.
 
 The [role table](pi/routes/roles.json) selects model families and effort. The
 synced `~/.agents/hooks/pi/routes.json` maps those choices to the selected
@@ -137,9 +142,10 @@ read-only second opinion defaults to `fable:medium`; ask for Astra by name
 to use it instead.
 
 Use `orca orchestration worker-start --environment local --agent pi` with the
-resolved `--model <provider/id>` and `--effort <level>`. Commander uses
-`--worktree new-top-level --repo <exact selector> --name <slice>` for a new
-delivery. The coordinator uses `--worktree current` for delivery workers.
+resolved `--model <provider/id>` and `--effort <level>`. For a new delivery,
+Commander matches one `orca repo list` entry by ID or path and uses
+`--worktree new-top-level --repo <selector> --base-branch <ref> --name <slice>`.
+The coordinator uses `--worktree current` for delivery workers.
 Read the role prompt, then write it and the brief to a temporary spec file
 outside the repo and pass `--spec-file <path>`. End the turn after starting
 workers. Orca wakes the dispatcher with `worker_done`. Send repairs to the implementer’s original

@@ -1,5 +1,10 @@
 # Commander bot
 
+**Superseded by [Commander in regular Orca sessions](commander-not-bot.md).**
+This plan is historical; do not follow its setup or schedule instructions.
+The installed Commander prompt declines bot and scheduled invocations. This
+change does not check or modify any deployed bot or automation.
+
 ## Goal
 
 An Orca bot coordinates work across projects so the user stops doing it by

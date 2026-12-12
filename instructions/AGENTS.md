@@ -23,9 +23,8 @@ user’s current constraints rather than asking them to repeat an agreement.
   `~/.agents/hooks/pi/prompts/commander.md` before exploring. Use its flow
   instead of the coordinator delivery flow below. This default does not
   apply to bots, automations, or sessions outside Orca.
-- Explore read-only. Give findings, options, and a recommendation. If no
-  mode was assigned, ask once: "Fast or Standard?" Never choose for the user.
-  Later questions and follow-ups do not change the chosen mode.
+- Coordinators explore read-only and use the mode inherited from Commander.
+  If approval or mode is missing, route the question to Commander, not the user.
 - **Standard:** Write a short plan after go, then start the plan review and
   implementer together. Plan review does not delay the push. Send material
   plan findings as repairs and resolve them before merge. Use two independent
@@ -44,9 +43,9 @@ user’s current constraints rather than asking them to repeat an agreement.
   reviews and hosted result or deadline before reporting and stopping.
 - Never pass inaccessible, stale, or missing evidence. The publication skill
   owns the description.
-- After an authorized merge, follow the target pipeline, then the project’s
-  post-merge step. On failure, report the job and propose a fix; don’t revert
-  or rerun it. Recover interrupted work by inspecting Git and the change
+- After an authorized merge, follow any configured target pipeline, then the
+  project’s post-merge step. On failure, report the job and propose a fix;
+  don’t revert or rerun it. Recover interrupted work by inspecting Git and the change
   request; never replay actions automatically.
 
 ## Boundaries
