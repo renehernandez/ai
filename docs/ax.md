@@ -211,15 +211,17 @@ AX no longer manages Herdr configuration.
 
 ## Use Pi with Orca
 
-Open a Pi chat in Orca with the normal AX-synced Pi agent directory. The
-coordinator reads the [installed coordinator prompt](../hooks/pi/prompts/coordinator.md)
-through the shared instructions. It explores first, then asks once,
-"Fast or Standard?" The choice stays fixed throughout the delivery.
-In either mode, the implementer publishes and requests hosted review. The
-coordinator follows the pushed head and sends repairs. Fast gives the same implementer a brief instead of a plan,
-skips plan review, and gets one local code review instead of two.
-Use Orca's own new-workspace flow and its workspace removal UI. AX no longer
-provides `/side`, `/new-space`, or a cleanup command.
+Open a regular Pi chat in Orca with the AX-synced Pi agent directory. Shared
+instructions route it to [Commander](../hooks/pi/prompts/commander.md), which
+keeps the design in your workspace and asks "Fast or Standard?" once. No bot
+or tracker is required. For each authorized PR or MR, Commander starts a
+supervised coordinator in a dedicated Orca worktree with the approved scope
+and mode. Explicitly dispatched workers keep their assigned roles.
+
+The implementer publishes and requests hosted review. The coordinator follows
+the pushed head and sends repairs. Fast uses a brief instead of a plan, skips
+plan review, and gets one local code review instead of two. Use Orca's workspace
+removal UI for authorized cleanup. AX does not provide a cleanup command.
 
 The [role assignments](../hooks/pi/routes/roles.json) name model families and
 effort. The profile table at `hooks/pi/routes/<profile>.json` resolves them to
@@ -235,7 +237,7 @@ are the worker's assignment, not a tool or model lock. See
 | Implementer | `sol:high` (default), `astra:high` (on request) |
 | Reviewer | `sol:medium`, `opus:medium`, `terra:high`, `astra:medium` |
 
-Ask the coordinator for a read-only second opinion. It uses `fable:medium`
+Ask for a read-only second opinion. It uses `fable:medium`
 if you do not name a model. You can ask for Astra or another available route
 instead.
 

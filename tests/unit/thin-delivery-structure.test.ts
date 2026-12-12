@@ -43,6 +43,10 @@ test("structural validation accepts installed-relative links and checks metadata
     /6001 characters exceeds 6000/,
   );
   assert.match(
+    validate({ "hooks/pi/prompts/commander.md": "x".repeat(3001) }).join("\n"),
+    /3001 characters exceeds 3000/,
+  );
+  assert.match(
     validate({ "hooks/pi/prompts/implementer.md": "x".repeat(4001) }).join(
       "\n",
     ),

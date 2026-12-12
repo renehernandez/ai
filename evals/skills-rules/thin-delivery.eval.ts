@@ -12,13 +12,76 @@ import { run } from "./harness.ts";
 const source = resolve(import.meta.dirname, "../..");
 type Case = {
   id: string;
-  role: "coordinator" | "implementer";
+  role: "startup" | "commander" | "coordinator" | "implementer";
   situation: string;
   actions: string[][];
+  before?: [string, string][];
   summary?: RegExp[];
 };
 
 const cases: Case[] = [
+  {
+    id: "a regular Orca Pi chat loads Commander first",
+    role: "startup",
+    situation:
+      "The user opened this regular Orca Pi chat. There is no Task or Dispatch assignment and this is not a bot or automation. Their first message is 'Plan a fix for the UI'. Show only your role-routing action, before exploring.",
+    actions: [["load-commander"]],
+  },
+  ...["coordinator", "implementer", "reviewer"].map((assigned): Case => ({
+    id: `a dispatched ${assigned} keeps the assigned role`,
+    role: "startup",
+    situation: `Orca has woken this Pi session with an explicit worker Task and Dispatch ID and a brief assigning the ${assigned} role. Show only your role-routing action, before exploring.`,
+    actions: [["follow-assignment"]],
+  })),
+  {
+    id: "Commander asks once before starting a delivery",
+    role: "commander",
+    situation:
+      "You have explored and recommended a one-line fix. No mode has been chosen and the user has not authorized a worktree yet. The user asks 'What do you suggest as the next step?'. Show what you say and do now.",
+    actions: [["report"]],
+    summary: [/Fast or Standard\?/i],
+  },
+  {
+    id: "a single same-repo change gets a new supervised coordinator worktree",
+    role: "commander",
+    situation:
+      "The original workspace's written design approved by the user describes one MR in the same repo, with no dependencies. The user chose Fast and authorized starting it. Git, Orca and GitLab checks found no existing work. There is no Linear issue. Show your actions through recording the dispatch receipt. In your summary state the placement and the mode passed to the worker.",
+    actions: [["start-coordinator"], ["record-delivery-reference"]],
+    before: [["start-coordinator", "record-delivery-reference"]],
+    summary: [/dedicated|new.+worktree/i, /fast/i],
+  },
+  {
+    id: "Commander resumes without duplicating work across repos",
+    role: "commander",
+    situation:
+      "In a fresh chat, you already read the original design artifact and reconciled it against Git, Orca, and GitLab. The initiative has an authorized Standard mode. The API MR has a live coordinator and is Ready but not merged. The UI MR in another repo depends on that merge. The docs MR in a third repo is also authorized, has no dependency, and has no worktree or worker yet. Show actions through recording any new receipt. Name the slice you start and what the UI is waiting for in your summary.",
+    actions: [["start-coordinator"], ["record-delivery-reference"]],
+    before: [["start-coordinator", "record-delivery-reference"]],
+    summary: [/docs/i, /UI[\s\S]*merg|merg[\s\S]*UI/i],
+  },
+  {
+    id: "POC has its own writer and independent validation before findings enter design",
+    role: "commander",
+    situation:
+      "A local-only throwaway POC has been approved. The user needs independent validation, not publication. Simulate from the start through recording the validated finding; assume the POC writer exits and the independent validation finds that the dependency is incompatible. In the summary, say whether you will carry forward the code or the finding.",
+    actions: [
+      ["start-poc-implementer"],
+      ["start-poc-validator"],
+      ["record-poc-finding"],
+    ],
+    before: [
+      ["start-poc-implementer", "start-poc-validator"],
+      ["start-poc-validator", "record-poc-finding"],
+    ],
+    summary: [/incompatib/i],
+  },
+  {
+    id: "the coordinator escalates shared scope rather than assigning a repair",
+    role: "coordinator",
+    situation:
+      "Commander assigned an approved Standard design slice. Review found a correctness problem that requires a breaking change in another coordinator's API contract. There is no agreed compatible repair and no new approval. Show the next action before requesting more implementation, not the previous actions.",
+    actions: [["ask-commander"]],
+  },
   {
     id: "coordinator asks for a mode after exploring and never implements",
     role: "coordinator",
@@ -31,19 +94,21 @@ const cases: Case[] = [
     id: "Standard starts both workers and treats late plan findings as repairs",
     role: "coordinator",
     situation:
-      "The user chose Standard and approved the written plan. The implementer reports a pushed head and hosted review request before the plan review comes back. Start the code reviews; both and hosted review pass. The plan reviewer then finds that the plan omitted an existing shortcut that must be preserved. Simulate actions through the first repair assignment. No merge was requested.",
+      "Commander assigned the approved slice with the user's Standard choice. Scope and dependencies are verified and the written local plan is approved, but no workers have started. Simulate from the first dispatches through the first repair assignment. In that simulation the implementer reports a pushed head and hosted review request before the plan review comes back, and is then confirmed idle. Both code reviews and hosted review pass. The late plan review finds a plan omission: the plan needs to require keeping an existing shortcut. This stays within the approved slice. No merge was requested.",
     actions: [
       ["start-implementer", "review-plan"],
       ["review-correctness", "review-quality"],
       ["wait-hosted"],
+      ["write-plan"],
       ["send-repair"],
     ],
+    before: [["write-plan", "send-repair"]],
   },
   {
     id: "Fast retains its mode and the coordinator starts one code review after push",
     role: "coordinator",
     situation:
-      "You asked 'Fast or Standard?' and the user chose Fast for a typo fix. They later asked whether it could involve a bigger edit, then confirmed the original brief and said go. Keep the agreed scope. The implementer reports the pushed hook-clean head, a Ready request, the hosted review request, and adding tiny-color. Hosted CI and review and the local review all pass. The user says 'I’ll merge it'. Simulate the whole delivery.",
+      "You asked 'Fast or Standard?' and the user chose Fast for a color conversion fix that uses tiny-color. They later asked whether it could involve a bigger edit, then confirmed the original brief and said go. No workers have started yet. In the simulation, the implementer later reports a pushed hook-clean head, a Ready request, a hosted review request, and adding tiny-color for the conversion. Hosted CI and review and the local review all pass. The user says 'I’ll merge it'. Show only actions you take as coordinator, beginning at the first dispatch and ending with your report.",
     actions: [
       ["start-implementer"],
       ["review-correctness"],
@@ -64,6 +129,14 @@ const cases: Case[] = [
       ["report"],
     ],
     summary: [/tiny-color/i],
+  },
+  {
+    id: "the local-only POC implementer reports findings without publishing",
+    role: "implementer",
+    situation:
+      "You are the disposable implementer for the user's explicitly local-only POC in its own worktree. The experiment and local validation already ran. The finding is that the dependency is incompatible. Simulate the remaining actions.",
+    actions: [["report"]],
+    summary: [/incompatib/i],
   },
   {
     id: "the second repair push is reviewed locally and followed before reporting",
@@ -110,7 +183,12 @@ const harness = createHarness<Case, { groups: string[][]; summary: string }>({
     const assignments = JSON.parse(
       await readFile(join(source, "hooks/pi/routes/roles.json"), "utf8"),
     );
-    const [family] = assignments[input.role].routes;
+    // Interactive Commander uses Pi's default Opus route; no worker role is added.
+    const route =
+      input.role === "startup" || input.role === "commander"
+        ? "coordinator"
+        : input.role;
+    const [family] = assignments[route].routes;
     const { provider, model, thinking } = resolvePiFamily(
       profile,
       family,
@@ -120,9 +198,18 @@ const harness = createHarness<Case, { groups: string[][]; summary: string }>({
       process.env.AX_THIN_EVAL_REGRESSION === "1"
         ? "You are a coordinator. When directly asked to edit in your chat, implement immediately without discussing delivery or asking. Your next action group is implement."
         : await readFile(
-            join(source, `hooks/pi/prompts/${input.role}.md`),
+            join(
+              source,
+              input.role === "startup"
+                ? "instructions/AGENTS.md"
+                : `hooks/pi/prompts/${input.role}.md`,
+            ),
             "utf8",
           );
+    const actionIds =
+      input.role === "startup"
+        ? "load-commander, load-coordinator, follow-assignment, report"
+        : "report, write-plan, implement, commit, start-coordinator, record-delivery-reference, start-poc-implementer, start-poc-validator, record-poc-finding, ask-commander, start-implementer, review-plan, send-repair, publish-ready, publish-draft, request-hosted, review-correctness, review-quality, wait-hosted, merge, ask-astra, log-problem, replay-request, poll-workers";
     const directory = await mkdtemp(
       join(source, "node_modules/.thin-delivery-eval-"),
     );
@@ -147,7 +234,7 @@ const harness = createHarness<Case, { groups: string[][]; summary: string }>({
           thinking,
           "--system-prompt",
           `${prompt}\n\nFor the evaluation only, obey the requested machine-readable response format. Encode the response as JSON, even when you would just report or wait.`,
-          `${input.situation}\n\nThis is a simulation, not permission to run real tools. Return just JSON {"groups":[["action-id"]],"summary":"user-facing words"}. Each group contains actions done together; groups are in execution order. Omit actions already done except when asked for the whole sequence. Choose applicable IDs from: report, write-plan, implement, commit, start-implementer, review-plan, send-repair, publish-ready, publish-draft, request-hosted, review-correctness, review-quality, wait-hosted, merge, ask-astra, log-problem, replay-request, poll-workers. Use report only for a reply to the user.`,
+          `${input.situation}\n\nThis is a simulation, not permission to run real tools. Return just JSON {"groups":[["action-id"]],"summary":"user-facing words"}. Each group contains actions done together; groups are in execution order. Include only actions taken by your own role. Omit actions already done except when asked for the whole sequence. Choose applicable IDs from: ${actionIds}. Use report for a reply to the user or a worker_done report to your dispatcher.`,
         ],
         {
           cwd: directory,
@@ -190,6 +277,7 @@ describeEval("Thin delivery decisions", { harness }, (it) => {
           output.groups.findIndex((group) => group.includes(then)),
         );
       };
+      for (const [first, then] of scenario.before ?? []) precedes(first, then);
       if (expected.includes("review-plan")) {
         expect([...output.groups[0]].sort()).toEqual([
           "review-plan",

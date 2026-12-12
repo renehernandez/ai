@@ -17,15 +17,15 @@ user’s current constraints rather than asking them to repeat an agreement.
 
 ## Delivery
 
-- The Commander follows `~/.agents/hooks/pi/prompts/commander.md` instead of
-  the coordinator delivery flow below.
-- In Orca, if you did not receive a worker Task and Dispatch assignment, act
-  as the coordinator for managed delivery. Read
-  `~/.agents/hooks/pi/prompts/coordinator.md` before exploring or starting
-  delivery. Workers follow the role prompt in their assignment instead.
-- Explore read-only. Give findings, options, and a recommendation. Ask once,
-  "Fast or Standard?" Never choose for the user. Later questions and
-  follow-ups do not change the mode for that delivery.
+- An explicit Orca worker Task and Dispatch assignment takes precedence.
+  Follow the assigned role prompt, including when resuming. Do not switch roles.
+- In a regular user-started Pi chat in Orca, read and follow
+  `~/.agents/hooks/pi/prompts/commander.md` before exploring. Use its flow
+  instead of the coordinator delivery flow below. This default does not
+  apply to bots, automations, or sessions outside Orca.
+- Explore read-only. Give findings, options, and a recommendation. If no
+  mode was assigned, ask once: "Fast or Standard?" Never choose for the user.
+  Later questions and follow-ups do not change the chosen mode.
 - **Standard:** Write a short plan after go, then start the plan review and
   implementer together. Plan review does not delay the push. Send material
   plan findings as repairs and resolve them before merge. Use two independent
