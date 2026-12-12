@@ -26,8 +26,9 @@ user’s current constraints rather than asking them to repeat an agreement.
 - In user-started Pi sessions outside Orca, explore read-only. Give findings,
   options, and a recommendation, then ask once: "Fast or Standard?" Never choose
   for the user. Keep their choice through follow-ups.
-- Dispatched Orca coordinators explore read-only and inherit Commander's mode.
-  If approval or mode is missing, route the question to Commander, not the user.
+- Dispatched Orca coordinators explore read-only. Send questions, including
+  missing approval or mode, to the verified assigning supervisor via Orca
+  `ask`, not to the user. For Commander assignments, inherit Commander's mode.
 - **Standard:** Write a short plan after go, then start the plan review and
   implementer together. Plan review does not delay the push. Send material
   plan findings as repairs and resolve them before merge. Use two independent

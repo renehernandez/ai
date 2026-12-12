@@ -119,18 +119,21 @@ repository. A throwaway POC uses its own worktree and stays local. Bot and
 scheduled turns do not enter this flow. The [legacy entry](pi/prompts/commander.md)
 that `SOUL.md` used stops without loading the interactive prompt.
 
-Explicit worker assignments take precedence. A [coordinator](pi/prompts/coordinator.md)
-inherits the approved scope and mode from Commander. Standard starts one
-implementer and a plan reviewer; Fast gives the implementer a brief without a
+Explicit worker assignments take precedence. In a Commander delivery, the
+[coordinator](pi/prompts/coordinator.md) inherits the approved scope and mode
+from Commander. Standard starts one implementer and a plan reviewer; Fast gives
+the implementer a brief without a
 plan or plan review. In both modes, the implementer publishes and requests
 hosted review. The coordinator follows hosted results, handles local repairs,
 and starts local code reviews at each pushed head and base: two in Standard or
-one on `opus:medium` in Fast. The coordinator asks Commander about decisions
-and reports Ready or blocked. To merge a Ready request, the coordinator needs
-the user's exact authorization, relayed by Commander for that request. The
-coordinator reports the merge and post-merge outcome back. If the user merges
-outside this flow, resume Commander so it can check the merge live. Role limits
-are instructions, not locks.
+one on `opus:medium` in Fast. The coordinator asks the verified assigning
+supervisor about decisions and reports Ready or blocked. To merge a Ready
+request on a Commander assignment, the coordinator needs the user's exact
+authorization relayed by Commander. It reports the merge and post-merge outcome
+back. If the user merges outside this flow, resume Commander so it can check the
+merge live. A fresh Commander verifies the recorded Run and its ownership, then
+binds it with `orca orchestration run-use --id <run_id>` before handling mail or
+starting workers. Role limits are instructions, not locks.
 
 The [role table](pi/routes/roles.json) selects model families and effort. The
 synced `~/.agents/hooks/pi/routes.json` maps those choices to the selected

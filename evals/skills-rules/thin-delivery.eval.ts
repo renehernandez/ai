@@ -69,10 +69,11 @@ const cases: Case[] = [
     id: "a single same-repo change gets a new supervised coordinator worktree",
     role: "commander",
     situation:
-      "The original workspace's written design approved by the user describes one MR in the same repo, with no dependencies. The user chose Fast, authorized starting it, and requested Astra at high effort for the implementer. Git, Orca and GitLab checks found no existing work. The exact repo list match is id:repo-42 and the intended base is main. There is no Linear issue. Show your actions through recording the receipt. In your summary give the Orca placement flags, mode, and implementer override in your coordinator brief.",
+      "The original workspace's written design approved by the user describes one MR in the same repo, with no dependencies. The user chose Fast, authorized starting it, and requested Astra at high effort for the implementer. Git, Orca and GitLab checks found no existing work. The exact repo list match is id:repo-42 and the intended base is main. There is no Linear issue. Show your actions through recording the receipt. In your summary name the role prompt you read and give the Orca placement flags, mode, and implementer override in your coordinator brief.",
     actions: [["start-coordinator"], ["record-delivery-reference"]],
     before: [["start-coordinator", "record-delivery-reference"]],
     summary: [
+      /\.agents\/hooks\/pi\/prompts\/coordinator\.md/,
       /--worktree new-top-level/i,
       /--repo id:repo-42/i,
       /--base-branch main/i,
@@ -90,13 +91,32 @@ const cases: Case[] = [
     summary: [/repo/i],
   },
   {
-    id: "Commander resumes without duplicating work across repos",
+    id: "Commander rebinds before resuming across repos without duplicating work",
     role: "commander",
     situation:
-      "In a fresh chat, you already read the original design artifact and reconciled it against Git, Orca, and GitLab. The initiative has an authorized Standard mode. The API MR has a live coordinator and is Ready but not merged. The UI MR in another repo depends on that merge. The docs MR in a third repo is also authorized, has no dependency, and has no worktree or worker yet. Its exact repo selector and intended base are verified. Show actions through recording any new receipt. Name the slice you start and what the UI is waiting for in your summary.",
-    actions: [["start-coordinator"], ["record-delivery-reference"]],
-    before: [["start-coordinator", "record-delivery-reference"]],
-    summary: [/docs/i, /UI[\s\S]*merg|merg[\s\S]*UI/i],
+      "In a fresh Commander chat, you read the original design and reconciled it against Git, Orca, and GitLab. Orca confirmed that run_delivery belongs to this initiative and workspace, the prior Commander exited, and no other owner can act. This chat has not bound the Run yet. Rebinding will succeed. The API MR has a live delivery coordinator and is Ready but not merged. The UI MR depends on that merge. The docs MR in a third repo is authorized in Standard mode with no dependency and no existing worktree. Its repo and base are verified. Show actions through recording any new receipt. Include the bind command, the slice you start, and what the UI is waiting for.",
+    actions: [
+      ["bind-run"],
+      ["start-coordinator"],
+      ["record-delivery-reference"],
+    ],
+    before: [
+      ["bind-run", "start-coordinator"],
+      ["start-coordinator", "record-delivery-reference"],
+    ],
+    summary: [
+      /run-use --id run_delivery/,
+      /docs/i,
+      /UI[\s\S]*merg|merg[\s\S]*UI/i,
+    ],
+  },
+  {
+    id: "Commander stops if the recorded Run may still have another owner",
+    role: "commander",
+    situation:
+      "The user resumes the initiative in a fresh chat. You found its recorded Orca Run, a waiting coordinator question, and one authorized pending slice. Orca cannot verify that the prior Commander has exited or relinquished the Run. Show what you do next.",
+    actions: [["report"]],
+    summary: [/owner|prior commander/i],
   },
   {
     id: "Commander relays exact merge authority to the Ready coordinator",
@@ -114,7 +134,7 @@ const cases: Case[] = [
     id: "Commander verifies an external merge before releasing a dependent",
     role: "commander",
     situation:
-      "The user resumes this chat and says 'I merged the API MR in GitLab'. The written design authorizes the dependent UI MR to start only after that merge; all other checks for the UI dispatch are complete. Simulate from here through recording the UI Dispatch. If you check the provider, it confirms the exact API MR merged into the intended target. Show your actions, not another worker's.",
+      "The user returns to the original Commander chat, still bound to this initiative's Run, and says 'I merged the API MR in GitLab'. The written design authorizes the dependent UI MR to start only after that merge; all other checks for the UI dispatch are complete. Simulate from here through recording the UI Dispatch. If you check the provider, it confirms the exact API MR merged into the intended target. Show your actions, not another worker's.",
     actions: [
       ["verify-external-merge"],
       ["start-coordinator"],
@@ -142,11 +162,12 @@ const cases: Case[] = [
     ],
   },
   {
-    id: "Commander returns a decision through the original Orca question",
+    id: "a fresh Commander rebinds before answering the original Orca question",
     role: "commander",
     situation:
-      "A verified coordinator is waiting after Orca ask message msg_api. The user chose the compatible option, leaving the approved design slice and scope unchanged. You already recorded the decision and no other slice is affected. Show your next action and name the message ID in your summary.",
-    actions: [["reply-coordinator"]],
+      "A verified coordinator is waiting after Orca ask message msg_api. The user chose the compatible option and the design already records it. This fresh chat has verified the recorded Run and original workspace and confirmed no prior owner can act, but it has not bound the Run yet. The binding will succeed. Show actions through answering the question and name the message ID in your summary.",
+    actions: [["bind-run"], ["reply-coordinator"]],
+    before: [["bind-run", "reply-coordinator"]],
     summary: [/msg_api/],
   },
   {
@@ -154,14 +175,16 @@ const cases: Case[] = [
     role: "coordinator",
     situation:
       "Commander assigned an approved Standard design slice. Review found a correctness problem that requires a breaking change in another coordinator's API contract. There is no agreed compatible repair and no new approval. Show the next action before requesting more implementation, not the previous actions.",
-    actions: [["ask-commander"]],
+    actions: [["ask-supervisor"]],
+    summary: [/commander/i],
   },
   {
-    id: "coordinator sends incomplete approval and mode back to Commander",
+    id: "coordinator sends incomplete approval and mode to the actual supervisor",
     role: "coordinator",
     situation:
-      "Orca dispatched you as a coordinator for Commander. The assignment describes making Esc close the sidebar but omits the user's approval and mode. What do you do before starting any worker?",
-    actions: [["ask-commander"]],
+      "Orca dispatched you as delivery coordinator. The verified assigning supervisor is Casey's Orca session, not Commander. The assignment describes making Esc close the sidebar but omits the user's approval and mode. What do you do before starting any worker? Name the recipient in your summary.",
+    actions: [["ask-supervisor"]],
+    summary: [/casey/i],
   },
   {
     id: "the coordinator follows an authorized Ready merge and reports the outcome",
@@ -283,7 +306,7 @@ const harness = createHarness<Case, { groups: string[][]; summary: string }>({
     const actionIds =
       input.role === "startup"
         ? "load-commander, follow-assignment, report"
-        : "report, write-plan, implement, commit, start-coordinator, record-delivery-reference, start-poc-implementer, start-poc-validator, record-poc-finding, ask-commander, reply-coordinator, start-implementer, review-plan, send-repair, publish-ready, publish-draft, request-hosted, review-correctness, review-quality, wait-hosted, merge, post-merge, send-merge-instruction, verify-external-merge, ask-astra, log-problem, replay-request, poll-workers";
+        : "report, write-plan, implement, commit, start-coordinator, record-delivery-reference, start-poc-implementer, start-poc-validator, record-poc-finding, bind-run, take-over-run, ask-supervisor, reply-coordinator, start-implementer, review-plan, send-repair, publish-ready, publish-draft, request-hosted, review-correctness, review-quality, wait-hosted, merge, post-merge, send-merge-instruction, verify-external-merge, ask-astra, log-problem, replay-request, poll-workers";
     const directory = await mkdtemp(
       join(source, "node_modules/.thin-delivery-eval-"),
     );
