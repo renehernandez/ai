@@ -12,7 +12,8 @@ const baseline = {
   "AGENTS.md": "# Project\n",
   "rules/agent-development-workflow-charter.md": "# Workflow\n",
   "rules/details.md": "# Details\n",
-  "hooks/pi/prompts/commander.md": "Coordinate across projects.",
+  "hooks/pi/prompts/commander.md": "Stop.",
+  "hooks/pi/prompts/commander-interactive.md": "Coordinate across projects.",
   "hooks/pi/prompts/coordinator.md": "Coordinate.",
   "hooks/pi/prompts/implementer.md": "Implement.",
   "skills/hello/SKILL.md":
@@ -43,7 +44,13 @@ test("structural validation accepts installed-relative links and checks metadata
     /6001 characters exceeds 6000/,
   );
   assert.match(
-    validate({ "hooks/pi/prompts/commander.md": "x".repeat(3001) }).join("\n"),
+    validate({ "hooks/pi/prompts/commander.md": "x".repeat(301) }).join("\n"),
+    /301 characters exceeds 300/,
+  );
+  assert.match(
+    validate({
+      "hooks/pi/prompts/commander-interactive.md": "x".repeat(3001),
+    }).join("\n"),
     /3001 characters exceeds 3000/,
   );
   assert.match(

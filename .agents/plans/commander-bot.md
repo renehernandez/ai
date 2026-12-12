@@ -2,8 +2,8 @@
 
 **Superseded by [Commander in regular Orca sessions](commander-not-bot.md).**
 This plan is historical; do not follow its setup or schedule instructions.
-The installed Commander prompt declines bot and scheduled invocations. This
-change does not check or modify any deployed bot or automation.
+The old `commander.md` entry only stops; it does not load the new interactive
+prompt. This change does not verify or modify any deployed bot or automation.
 
 ## Goal
 

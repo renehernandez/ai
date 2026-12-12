@@ -19,11 +19,14 @@ user’s current constraints rather than asking them to repeat an agreement.
 
 - An explicit Orca worker Task and Dispatch assignment takes precedence.
   Follow the assigned role prompt, including when resuming. Do not switch roles.
-- In a regular user-started Pi chat in Orca, read and follow
-  `~/.agents/hooks/pi/prompts/commander.md` before exploring. Use its flow
-  instead of the coordinator delivery flow below. This default does not
-  apply to bots, automations, or sessions outside Orca.
-- Coordinators explore read-only and use the mode inherited from Commander.
+- Only in a regular user-started Pi chat in Orca, read and follow
+  `~/.agents/hooks/pi/prompts/commander-interactive.md` before exploring. Use
+  its flow instead of the coordinator flow below. Do not enter it from a bot,
+  `SOUL.md`, a scheduled job, or an automation.
+- In user-started Pi sessions outside Orca, explore read-only. Give findings,
+  options, and a recommendation, then ask once: "Fast or Standard?" Never choose
+  for the user. Keep their choice through follow-ups.
+- Dispatched Orca coordinators explore read-only and inherit Commander's mode.
   If approval or mode is missing, route the question to Commander, not the user.
 - **Standard:** Write a short plan after go, then start the plan review and
   implementer together. Plan review does not delay the push. Send material

@@ -212,12 +212,13 @@ AX no longer manages Herdr configuration.
 ## Use Pi with Orca
 
 Open a regular Pi chat in Orca with the AX-synced Pi agent directory. Shared
-instructions route it to [Commander](../hooks/pi/prompts/commander.md), which
+instructions route it to [Commander](../hooks/pi/prompts/commander-interactive.md), which
 keeps the design in your workspace and asks "Fast or Standard?" once. No bot
 or tracker is required. For each authorized PR or MR, Commander starts a
 supervised coordinator in a dedicated Orca worktree with the approved scope
-and mode. Explicitly dispatched workers keep their assigned roles. Commander
-stops in bot and scheduled sessions even if a bot loads the prompt directly.
+and mode. Explicitly dispatched workers keep their assigned roles. The old
+[`SOUL.md` entry](../hooks/pi/prompts/commander.md) stops without starting
+Commander.
 
 The implementer publishes and requests hosted review. The coordinator follows
 the pushed head and sends repairs. Fast uses a brief instead of a plan, skips

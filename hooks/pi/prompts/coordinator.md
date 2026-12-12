@@ -8,7 +8,7 @@ Verify the approved slice, worktree, base, dependencies, and inherited mode befo
 
 Load Orca's orchestration skill. Get `provider/id` and effort from the resolved routes in `~/.agents/hooks/pi/routes.json`. Read `~/.agents/hooks/pi/prompts/<role>.md`. Use the file tool to write its content plus the brief to a temporary spec file outside the repo:
 `orca orchestration worker-start --environment local --worktree current --agent pi --model <provider/id> --effort <level> --spec-file <path>`.
-Use the first implementer route unless the user asks otherwise. Keep Dispatch IDs. End your turn; Orca wakes you with `worker_done`. Never poll.
+Apply route and effort overrides from Commander's assignment. Otherwise use the defaults below and the first implementer route. Keep Dispatch IDs. End your turn; Orca wakes you with `worker_done`. Never poll.
 
 One writer per worktree. After an uncertain start or send, inspect Orca and Git. Replay only Orca's exact `--retry-request` command, never `--retry-of` or a fresh start. Before repairs or another writer, confirm the original writer is idle and cannot still write, or exited. A settled Task is not proof. Stop on unknown liveness.
 
@@ -23,7 +23,7 @@ Resolve the push URL, target, CI, and hosted reviewer from user instruction, pro
 
 ## Second opinions
 
-For a second opinion, start a read-only reviewer and relay its answer. Use the named family at medium unless the user asks for a different effort. If no model is named, use the `second-opinion` route (`fable:medium`).
+For a second opinion, start a read-only reviewer and relay its answer. Default to `fable:medium` (`second-opinion`) unless the assignment names a different family or effort.
 
 ## Authority and reporting
 

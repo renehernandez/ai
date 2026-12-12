@@ -111,13 +111,13 @@ Then run hook validation against isolated runtime roots before publication.
 
 ## Managed Pi roles
 
-Open a regular Pi chat in Orca to work with [Commander](pi/prompts/commander.md).
+Open a regular Pi chat in Orca to work with [Commander](pi/prompts/commander-interactive.md).
 Commander keeps shared design and delivery references in the original workspace
 and asks "Fast or Standard?" once for the initiative. Each authorized PR or MR
 gets a fresh supervised coordinator and a dedicated worktree, even in the same
-repository. A throwaway POC uses its own worktree and stays local. Commander
-does not run from a bot, schedule, or other noninteractive session, even when
-`SOUL.md` points to its prompt.
+repository. A throwaway POC uses its own worktree and stays local. Bot and
+scheduled turns do not enter this flow. The [legacy entry](pi/prompts/commander.md)
+that `SOUL.md` used stops without loading the interactive prompt.
 
 Explicit worker assignments take precedence. A [coordinator](pi/prompts/coordinator.md)
 inherits the approved scope and mode from Commander. Standard starts one
@@ -138,8 +138,8 @@ profile’s provider/model IDs. The coordinator routes are `opus:medium` and
 `astra:medium`. For the implementer, use `sol:high` first, or `astra:high` if
 requested. The reviewer routes are `sol:medium`, `opus:medium`, `terra:high`,
 and `astra:medium`. Astra resolves to GPT-6.3 Astra in both profiles. A
-read-only second opinion defaults to `fable:medium`; ask for Astra by name
-to use it instead.
+read-only second opinion defaults to `fable:medium`. Commander passes user
+model and effort choices to the coordinator in its assignment.
 
 Use `orca orchestration worker-start --environment local --agent pi` with the
 resolved `--model <provider/id>` and `--effort <level>`. For a new delivery,

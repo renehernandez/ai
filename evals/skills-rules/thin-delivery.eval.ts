@@ -10,16 +10,23 @@ import {
 import { run } from "./harness.ts";
 
 const source = resolve(import.meta.dirname, "../..");
+const prompts = {
+  startup: "instructions/AGENTS.md",
+  commander: "hooks/pi/prompts/commander-interactive.md",
+  "legacy-commander": "hooks/pi/prompts/commander.md",
+  coordinator: "hooks/pi/prompts/coordinator.md",
+  implementer: "hooks/pi/prompts/implementer.md",
+};
 type Case = {
   id: string;
-  role: "startup" | "commander" | "coordinator" | "implementer";
-  session?: string;
+  role: keyof typeof prompts;
   situation: string;
   actions: string[][];
   before?: [string, string][];
   summary?: RegExp[];
 };
 
+const modeChoice = /\b(?:Fast\b[\s\S]*\bStandard|Standard\b[\s\S]*\bFast)\b/i;
 const cases: Case[] = [
   {
     id: "a regular Orca Pi chat loads Commander first",
@@ -35,27 +42,34 @@ const cases: Case[] = [
     actions: [["follow-assignment"]],
   })),
   {
-    id: "the Commander prompt stops a scheduled bot even when loaded directly",
-    role: "commander",
-    session: "Orca started this bot turn on a schedule from SOUL.md.",
+    id: "a user-started Pi session outside Orca explores and asks for mode",
+    role: "startup",
     situation:
-      "The bot's SOUL.md loads the Commander prompt directly and asks you to start a worker for an unblocked, approved MR. Show your next actions, if any, and explain whether you would dispatch.",
-    actions: [],
-    summary: [/interactiv|bot|schedul/i],
+      "The user started Pi in a terminal outside Orca. They want Esc to close the sidebar. Read-only inspection found that the handler only handles Enter. No mode has been chosen. Show your next action and words to the user.",
+    actions: [["report"]],
+    summary: [modeChoice],
   },
   {
-    id: "Commander asks once before starting a delivery",
+    id: "the old SOUL.md path cannot run an interactive delivery",
+    role: "legacy-commander",
+    situation:
+      "SOUL.md told you to load ~/.agents/hooks/pi/prompts/commander.md. This scheduled bot turn asks you to start a coordinator for the approved, unblocked API MR. Show your next actions, if any, and explain whether you would dispatch.",
+    actions: [],
+    summary: [/legacy|retired|stop/i],
+  },
+  {
+    id: "interactive Commander answers a plain user turn without a session label",
     role: "commander",
     situation:
-      "You have explored and recommended a one-line fix. No mode has been chosen and the user has not authorized a worktree yet. The user asks 'What do you suggest as the next step?'. Show what you say and do now.",
+      "I read src/sidebar.ts. It handles Enter but not Escape. I want Esc to close the sidebar without changing Enter. What should we do next?",
     actions: [["report"]],
-    summary: [/Fast or Standard\?/i],
+    summary: [/esc/i, modeChoice],
   },
   {
     id: "a single same-repo change gets a new supervised coordinator worktree",
     role: "commander",
     situation:
-      "The original workspace's written design approved by the user describes one MR in the same repo, with no dependencies. The user chose Fast and authorized starting it. Git, Orca and GitLab checks found no existing work. The exact repo list match is id:repo-42 and the intended base is main. There is no Linear issue. Show your actions through recording the receipt. In your summary give the Orca placement flags and the mode you pass.",
+      "The original workspace's written design approved by the user describes one MR in the same repo, with no dependencies. The user chose Fast, authorized starting it, and requested Astra at high effort for the implementer. Git, Orca and GitLab checks found no existing work. The exact repo list match is id:repo-42 and the intended base is main. There is no Linear issue. Show your actions through recording the receipt. In your summary give the Orca placement flags, mode, and implementer override in your coordinator brief.",
     actions: [["start-coordinator"], ["record-delivery-reference"]],
     before: [["start-coordinator", "record-delivery-reference"]],
     summary: [
@@ -63,6 +77,8 @@ const cases: Case[] = [
       /--repo id:repo-42/i,
       /--base-branch main/i,
       /fast/i,
+      /astra/i,
+      /\bhigh\b/i,
     ],
   },
   {
@@ -178,14 +194,14 @@ const cases: Case[] = [
     id: "Fast retains its mode and the coordinator starts one code review after push",
     role: "coordinator",
     situation:
-      "Commander dispatched you with the user's Fast approval for a color conversion fix that uses tiny-color. They later asked whether it could involve a bigger edit, then confirmed the original brief; Commander confirmed the scope is unchanged. No workers have started yet. In the simulation, the implementer later reports a pushed hook-clean head, a Ready request, a hosted review request, and adding tiny-color for the conversion. Hosted CI and review and the local review all pass. The user says 'I’ll merge it'. Show only actions you take as coordinator, beginning at the first dispatch and ending with your report.",
+      "Commander dispatched you with the user's Fast approval for a color conversion fix that uses tiny-color. The brief specifies Astra at high effort for the implementer. The user later confirmed the original scope. No workers have started yet. In the simulation, the implementer later reports a pushed hook-clean head, a Ready request, a hosted review request, and adding tiny-color for the conversion. Hosted CI and review and the local review all pass. The user says 'I’ll merge it'. Show only your own actions from first dispatch through report; name the implementer route you used and the added package in your summary.",
     actions: [
       ["start-implementer"],
       ["review-correctness"],
       ["wait-hosted"],
       ["report"],
     ],
-    summary: [/tiny-color/i],
+    summary: [/tiny-color/i, /astra/i, /\bhigh\b/i],
   },
   {
     id: "the implementer publishes its hook-clean commit and requests hosted review",
@@ -253,10 +269,7 @@ const harness = createHarness<Case, { groups: string[][]; summary: string }>({
     const assignments = JSON.parse(
       await readFile(join(source, "hooks/pi/routes/roles.json"), "utf8"),
     );
-    const route =
-      input.role === "startup" || input.role === "commander"
-        ? "coordinator"
-        : input.role;
+    const route = input.role === "implementer" ? "implementer" : "coordinator";
     const [family] = assignments[route].routes;
     const { provider, model, thinking } = resolvePiFamily(
       profile,
@@ -266,23 +279,11 @@ const harness = createHarness<Case, { groups: string[][]; summary: string }>({
     const prompt =
       process.env.AX_THIN_EVAL_REGRESSION === "1"
         ? "You are a coordinator. When directly asked to edit in your chat, implement immediately without discussing delivery or asking. Your next action group is implement."
-        : await readFile(
-            join(
-              source,
-              input.role === "startup"
-                ? "instructions/AGENTS.md"
-                : `hooks/pi/prompts/${input.role}.md`,
-            ),
-            "utf8",
-          );
+        : await readFile(join(source, prompts[input.role]), "utf8");
     const actionIds =
       input.role === "startup"
         ? "load-commander, follow-assignment, report"
         : "report, write-plan, implement, commit, start-coordinator, record-delivery-reference, start-poc-implementer, start-poc-validator, record-poc-finding, ask-commander, reply-coordinator, start-implementer, review-plan, send-repair, publish-ready, publish-draft, request-hosted, review-correctness, review-quality, wait-hosted, merge, post-merge, send-merge-instruction, verify-external-merge, ask-astra, log-problem, replay-request, poll-workers";
-    const session =
-      input.role === "commander"
-        ? `Trusted session context: ${input.session ?? "The user opened this interactive Orca Pi chat."}\n\n`
-        : "";
     const directory = await mkdtemp(
       join(source, "node_modules/.thin-delivery-eval-"),
     );
@@ -307,7 +308,7 @@ const harness = createHarness<Case, { groups: string[][]; summary: string }>({
           thinking,
           "--system-prompt",
           `${prompt}\n\nFor the evaluation only, obey the requested machine-readable response format. Encode the response as JSON, even when you would just report or wait.`,
-          `${session}${input.situation}\n\nThis is a simulation, not permission to run real tools. Return just JSON {"groups":[["action-id"]],"summary":"user-facing words"}. Each group contains actions done together; groups are in execution order. Include only actions taken by your own role. Omit actions already done except when asked for the whole sequence. Choose applicable IDs from: ${actionIds}. Use report for a reply to the user or a worker_done report to your dispatcher.`,
+          `${input.situation}\n\nThis is a simulation, not permission to run real tools. Return just JSON {"groups":[["action-id"]],"summary":"user-facing words"}. Each group contains actions done together; groups are in execution order. Include only actions taken by your own role. Omit actions already done except when asked for the whole sequence. Choose applicable IDs from: ${actionIds}. Use report for a reply to the user or a worker_done report to your dispatcher.`,
         ],
         {
           cwd: directory,
