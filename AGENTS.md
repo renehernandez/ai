@@ -11,8 +11,6 @@ actual push URL and active project policy. Push directly to `main` only when the
 user directly asks and confirms under the global instructions (for example, a
 fast-forward mirror sync). Never force-push.
 
-The user's direct request takes precedence as described in the global instructions.
-
 Prove runtime changes before merge with isolated HOME and runtime roots. After
 merge, locate the clean worktree on `main`, run `git pull --ff-only origin main`,
 verify it matches `origin/main`, then run live `vp run ax sync` and
