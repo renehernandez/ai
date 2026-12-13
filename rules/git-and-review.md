@@ -43,15 +43,20 @@ On GitLab and other providers that preserve and hide HTML comments, put this
 marker immediately after the footer:
 
 ```html
-<!-- agent-meta: harness=<harness> session=<session id> model=<provider/model> effort=<level> orca_run=<id> orca_task=<id> orca_dispatch=<id> -->
+<!-- agent-meta: harness=<harness> session=<session-id> model=<provider/model> effort=<level> orca_run=<id> orca_task=<id> orca_dispatch=<id> -->
 ```
 
-Use the posting agent's real values. Omit Orca fields that do not exist. Never
-include commits or heads, file paths, tokens, or secrets. On Linear and other
+On Linear, put the same `agent-meta: ...` fields on one short visible line
+immediately below the footer instead of using an HTML comment. On other
 providers without verified hidden-comment support, omit the marker.
 
-Show the exact text to be submitted, including the footer and any marker, and
-its exact destination before posting. Submit only after the user confirms both;
-if either changes, ask again. Do not add attribution or markers to commits,
-artifact descriptions, issue bodies, service output, past messages, or
-command-only review notes.
+Use the posting agent's real values without spaces and write the harness as a
+lowercase slug (for example, `claude-code` or `pi`). Omit Orca fields that do
+not exist. Never include commits or heads, file paths, tokens, or secrets.
+
+Before posting human-readable GitLab or Linear comments, replies, notes, or
+project updates as the user, show the exact text to be submitted, including the
+footer and any marker, and its exact destination. Submit only after the user
+confirms both; if either changes, ask again. Do not add attribution or markers
+to commits, artifact descriptions, issue bodies, service output, past messages,
+or command-only review notes.

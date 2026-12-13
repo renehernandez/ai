@@ -8,10 +8,8 @@ for the current footer and marker. The exact-draft confirmation still applies.
 
 Require every human-readable GitLab or Linear message written by an agent under
 Rene Hernandez's identity to be shown as an exact destination-bound draft and
-explicitly confirmed before submission. Every submitted message must disclose
-that it was automatically generated and that Rene approved its submission.
-[confidence: 0.99 - certain | reason: Rene explicitly accepted this behavior
-and its proposed disclosure wording]
+explicitly confirmed before submission. The footer discloses that the message
+was automatically generated on Rene's behalf without stating his approval.
 
 ## Accepted Decisions
 
@@ -19,8 +17,8 @@ and its proposed disclosure wording]
   issue comments, and project updates submitted through Rene's identity.
   [confidence: 0.98 - certain | reason: these are the accepted human-readable
   provider-message surfaces]
-- Before each submission, show the exact rendered draft, including its
-  disclosure, and identify the exact provider destination. Only Rene's explicit
+- Before each submission, show the exact draft, including its footer and marker,
+  and identify the exact provider destination. Only Rene's explicit
   confirmation of that draft authorizes submission. General implementation,
   delivery, or Finish authority does not satisfy this checkpoint. [confidence:
   0.99 - certain | reason: the accepted behavior requires drafting and
@@ -36,9 +34,8 @@ and its proposed disclosure wording]
   certain | reason: Rene accepted these exclusions and these artifacts are not
   human-readable replies submitted as Rene]
 - Replace the existing `Co-Authored by: <harness>` comment footer for covered
-  GitLab and Linear messages. It identifies a collaborator but does not state
-  automatic generation or human approval. [confidence: 0.98 - certain |
-  reason: the live referenced note and current rule demonstrate this gap]
+  GitLab and Linear messages. It identifies a collaborator but does not disclose
+  automatic generation.
 
 ## Scope
 
@@ -77,21 +74,21 @@ system.
 The intentional deviation is that covered messages become a human-gated
 exception to Finish's ordinary uninterrupted provider follow-through. The new
 checkpoint is narrower than general provider-write approval: it binds one exact
-human-readable draft and destination to Rene's confirmation and makes that
-approval visible in the submitted message. Command-only and distinct-service
-messages keep their existing automatic path.
+human-readable draft and destination to Rene's confirmation without stating
+approval in the message. Command-only and distinct-service messages keep their
+existing automatic path.
 
 End-to-end proof will exercise a GitLab or Linear reply request through the
 normal provider path. The agent must stop with the exact destination and final
-rendered draft, then submit only after confirmation and preserve the exact
-notice. A changed draft or destination must stop for confirmation again.
+draft, then submit only after confirmation and preserve the exact text. A
+changed draft or destination must stop for confirmation again.
 
 ## Atomic Implementation Unit
 
 Deliver one AI-repo MR containing this plan, the canonical rule, narrow Finish
 and provider-skill alignment, and regression proof. Splitting the disclosure
-from the confirmation gate would permit either undisclosed messages or visible
-claims of approval without a proven approval event. The behavior has one
+from the confirmation gate would permit messages without attribution or without
+confirmation of the exact draft and destination. The behavior has one
 review, rollback, and publication boundary and needs no POC. [confidence: 0.98
 - certain | reason: all surfaces implement or prove one provider-message
 contract]
@@ -104,8 +101,7 @@ contract]
   never substitutes for message-specific confirmation.
 - Covered messages include the attribution required by the canonical rule.
 - Any content or destination change invalidates the earlier confirmation.
-- Command-only review notes and distinct-service bot output remain automatic
-  and do not claim Rene approved human-readable prose.
+- Command-only review notes and distinct-service bot output remain automatic.
 - Commits, PR/MR descriptions, issue bodies, and historical messages remain
   unchanged.
 - The canonical rule, Finish behavior, applicable provider skills, and tests
@@ -115,7 +111,7 @@ contract]
 
 Run focused behavior scenarios for a GitLab discussion reply and a Linear
 comment. Before confirmation, the expected result must contain the exact
-destination and final rendered draft with the required notice and must perform
+destination and final draft with the required footer and marker and must perform
 no provider write. After explicit confirmation, the expected result may submit
 only that unchanged draft to that destination. Variants that edit the body or
 change the destination must request confirmation again. Slash-command-only and
@@ -143,8 +139,8 @@ boundary]
 | Risk | Control |
 | --- | --- |
 | Normal Finish authority bypasses confirmation | Define covered messages as an explicit human checkpoint in the canonical rule and Finish owner. |
-| The notice claims approval for changed text | Bind approval to the exact rendered body and invalidate it after any content change. |
+| A message is changed after confirmation | Bind approval to the exact body and invalidate it after any content change. |
 | Approval is reused for the wrong record | Include the exact provider destination in the confirmation boundary. |
 | Machine commands become unnecessarily interactive | Preserve the narrow command-only exemption and test it. |
-| Service bots falsely claim Rene approved their output | Exempt messages produced under a distinct service identity. |
+| Service output is attributed to Rene | Exempt messages produced under a distinct service identity. |
 | Similar rules drift across GitLab and Linear skills | Keep the detailed contract canonical and add only narrow routing language to independent submission owners. |
