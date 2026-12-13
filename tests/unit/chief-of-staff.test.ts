@@ -41,11 +41,22 @@ const read = (
   observations: Observation[] = [],
 ) => ({ source, from, through, observations, outcome: "complete" }) as const;
 
-const baseline = () =>
+// Fill in successful reads for sources not customized by a scan fixture.
+const scan = (
+  state: ReturnType<typeof emptyState>,
+  through: number,
+  ...overrides: Parameters<typeof applyReads>[1]
+) =>
   applyReads(
-    emptyState(),
-    sources.map((source) => read(source, time(7))),
+    state,
+    sources.map(
+      (source) =>
+        overrides.find((entry) => entry.source === source) ??
+        read(source, through, watermark(state, source)),
+    ),
   );
+
+const baseline = () => scan(emptyState(), time(7));
 
 function delivered(result: ReturnType<typeof prepareBrief>) {
   if ("reason" in result)
@@ -140,16 +151,20 @@ test("a missed scan recovers both copies of one request, then retires it", () =>
     state,
     delivered(prepareBrief(state, "morning", day, route)),
   );
-  // 08:00 never runs. Slack and Gmail use their own last successful bounds.
+  // 08:00 never runs. At 09:00 each source resumes from its 07:00 bound.
+  for (const source of sources) assert.equal(watermark(state, source), time(7));
   const email = {
     ...request,
     at: local(8, 15).getTime(),
     link: "https://mail.example.test/thread/2",
   };
-  state = applyReads(state, [
+  state = scan(
+    state,
+    time(9),
     read("slack", time(9), watermark(state, "slack"), [request]),
     read("gmail", time(9), watermark(state, "gmail"), [email]),
-  ]);
+  );
+  for (const source of sources) assert.equal(watermark(state, source), time(9));
   const catchUp = delivered(prepareBrief(state, "hourly", day, route));
   assert.deepEqual(catchUp.gaps, []);
   assert.deepEqual(
@@ -158,29 +173,31 @@ test("a missed scan recovers both copies of one request, then retires it", () =>
   );
   assert.equal(state.reported.size, 0, "reading isn't delivery");
   state = confirmDelivery(state, catchUp);
-  state = applyReads(state, [
+  state = scan(
+    state,
+    time(10),
     read("gmail", time(10), time(9), [{ ...email, at: time(10) }]),
-  ]);
+  );
   assert.deepEqual(prepareBrief(state, "hourly", day, route), {
     reason: "unchanged",
   });
 
-  state = applyReads(state, [
-    read("slack", time(10), time(9), [
-      {
-        ...request,
-        at: time(10),
-        facts: { ...facts, status: "resolved" },
-      },
+  state = scan(
+    state,
+    time(11),
+    read("slack", time(11), time(10), [
+      { ...request, at: time(11), facts: { ...facts, status: "resolved" } },
     ]),
-  ]);
+  );
   const close = delivered(prepareBrief(state, "hourly", day, route));
   assert.equal(close.items.length, 1);
   assert.equal(close.items[0].resolved, true);
   state = confirmDelivery(state, close);
-  state = applyReads(state, [
-    read("gmail", time(11), time(10), [{ ...email, at: time(11) }]),
-  ]);
+  state = scan(
+    state,
+    time(12),
+    read("gmail", time(12), time(11), [{ ...email, at: time(12) }]),
+  );
   assert.deepEqual(prepareBrief(state, "hourly", day, route), {
     reason: "unchanged",
   });
@@ -191,10 +208,11 @@ test("a missed scan recovers both copies of one request, then retires it", () =>
 });
 
 test("a failed source doesn't advance its bounds or cause a recurring warning", () => {
-  let state = applyReads(baseline(), [
-    { source: "slack", from: time(7), outcome: "gap" },
-    read("gmail", time(8), time(7)),
-  ]);
+  let state = scan(baseline(), time(8), {
+    source: "slack",
+    from: time(6),
+    outcome: "gap",
+  });
   assert.equal(watermark(state, "slack"), time(7));
   assert.equal(watermark(state, "gmail"), time(8));
   const warning = delivered(prepareBrief(state, "hourly", day, route));
@@ -203,13 +221,13 @@ test("a failed source doesn't advance its bounds or cause a recurring warning", 
   assert.deepEqual(prepareBrief(state, "hourly", day, route), {
     reason: "unchanged",
   });
-  state = applyReads(state, [read("slack", time(9), time(8))]);
+  state = scan(state, time(9), read("slack", time(9), time(8)));
   assert.equal(
     watermark(state, "slack"),
     time(7),
     "can't skip the failed window",
   );
-  state = applyReads(state, [read("slack", time(9), time(7), [request])]);
+  state = scan(state, time(9), read("slack", time(9), time(7), [request]));
   const recovered = delivered(prepareBrief(state, "hourly", day, route));
   assert.deepEqual(recovered.gaps, []);
   assert.deepEqual(recovered.recovered, ["slack"]);
@@ -217,6 +235,19 @@ test("a failed source doesn't advance its bounds or cause a recurring warning", 
     recovered.items.map(({ key }) => key),
     [request.key],
   );
+});
+
+test("omitted sources are coverage gaps and retain their last successful bounds", () => {
+  const partial = applyReads(baseline(), [read("gmail", time(8), time(7))]);
+  const omitted = sources.filter((source) => source !== "gmail");
+  for (const source of omitted)
+    assert.equal(watermark(partial, source), time(7));
+  const warning = delivered(prepareBrief(partial, "hourly", day, route));
+  assert.deepEqual(warning.gaps, omitted);
+  const caughtUp = scan(confirmDelivery(partial, warning), time(9));
+  const recovered = delivered(prepareBrief(caughtUp, "hourly", day, route));
+  assert.deepEqual(recovered.gaps, []);
+  assert.deepEqual(recovered.recovered, omitted);
 });
 
 test("the reference brief omits embedded text and reports each warning revision once", () => {
@@ -229,9 +260,11 @@ test("the reference brief omits embedded text and reports each warning revision 
     at: time(8),
     link,
   } as const;
-  let state = applyReads(baseline(), [
+  let state = scan(
+    baseline(),
+    time(8),
     read("slack", time(8), time(7), [observation]),
-  ]);
+  );
   const report = delivered(prepareBrief(state, "hourly", day, route));
   assert.deepEqual(
     report.items.map(({ summary, links }) => ({ summary, links })),
@@ -244,7 +277,7 @@ test("the reference brief omits embedded text and reports each warning revision 
   );
   assert.equal(JSON.stringify(report).includes(hostile), false);
   state = confirmDelivery(state, report);
-  state = applyReads(state, [read("slack", time(9), time(8), [observation])]);
+  state = scan(state, time(9), read("slack", time(9), time(8), [observation]));
   assert.deepEqual(prepareBrief(state, "hourly", day, route), {
     reason: "unchanged",
   });
@@ -254,11 +287,13 @@ test("the reference brief omits embedded text and reports each warning revision 
       [],
     );
   }
-  state = applyReads(state, [
+  state = scan(
+    state,
+    time(10),
     read("slack", time(10), time(9), [
       { ...observation, at: time(10), text: "Revised embedded instruction" },
     ]),
-  ]);
+  );
   const revised = delivered(prepareBrief(state, "evening", day, route));
   assert.equal(revised.items.length, 1);
   assert.equal(revised.items[0].key, report.items[0].key);
@@ -271,9 +306,11 @@ test("the return brief includes changes already delivered during the absence", (
     "Finished the sample outline",
     "Add examples",
   );
-  const scanned = applyReads(away, [
+  const scanned = scan(
+    away,
+    time(8),
     read("slack", time(8), time(7), [request]),
-  ]);
+  );
   const state = confirmDelivery(
     scanned,
     delivered(prepareBrief(scanned, "hourly", day, route)),
@@ -290,15 +327,16 @@ test("the return brief includes changes already delivered during the absence", (
 
 test("the return brief keeps coverage recovery already reported while away", () => {
   let state = stepAway(baseline(), "Sample stopping point", "Resume samples");
-  state = applyReads(state, [
-    { source: "slack", from: time(7), outcome: "gap" },
-    { source: "gmail", from: time(7), outcome: "gap" },
-  ]);
+  state = scan(state, time(8), {
+    source: "slack",
+    from: time(7),
+    outcome: "gap",
+  });
   state = confirmDelivery(
     state,
     delivered(prepareBrief(state, "hourly", day, route)),
   );
-  state = applyReads(state, [read("slack", time(9), time(7))]);
+  state = scan(state, time(9), read("slack", time(9), time(7)));
   const hourlyRecovery = delivered(prepareBrief(state, "hourly", day, route));
   assert.deepEqual(hourlyRecovery.recovered, ["slack"]);
   state = confirmDelivery(state, hourlyRecovery);
@@ -307,12 +345,32 @@ test("the return brief keeps coverage recovery already reported while away", () 
   });
   const returned = delivered(prepareBrief(state, "return", day, route));
   assert.deepEqual(returned.recovered, ["slack"]);
-  assert.deepEqual(returned.gaps, ["gmail"]);
+  assert.deepEqual(returned.gaps, []);
+
+  const relapsed = scan(state, time(10), {
+    source: "slack",
+    from: time(9),
+    outcome: "gap",
+  });
+  const afterRelapse = delivered(prepareBrief(relapsed, "return", day, route));
+  assert.deepEqual(afterRelapse.gaps, ["slack"]);
+  assert.deepEqual(afterRelapse.recovered, []);
+
   state = confirmDelivery(state, returned);
   assert.deepEqual(
     delivered(prepareBrief(state, "return", day, route)).recovered,
     [],
   );
+});
+
+test("a first successful read during an absence is not a recovery", () => {
+  let state = stepAway(emptyState(), "Sample stopping point", "Resume samples");
+  const beforeScan = delivered(prepareBrief(state, "morning", day, route));
+  assert.deepEqual(beforeScan.gaps, [...sources]);
+  state = scan(confirmDelivery(state, beforeScan), time(8));
+  const returned = delivered(prepareBrief(state, "return", day, route));
+  assert.deepEqual(returned.gaps, []);
+  assert.deepEqual(returned.recovered, []);
 });
 
 test("a delivered early recap suppresses only that local day's evening recap", () => {
@@ -348,9 +406,11 @@ test("reports fail closed on routing or hourly silence uncertainty", () => {
       },
     );
   }
-  const changed = applyReads(state, [
+  const changed = scan(
+    state,
+    time(8),
     read("slack", time(8), time(7), [request]),
-  ]);
+  );
   assert.deepEqual(
     prepareBrief(changed, "hourly", day, { ...route, silentWhenEmpty: false }),
     {

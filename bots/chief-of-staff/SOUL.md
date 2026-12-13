@@ -55,11 +55,13 @@ source warning changes, not when rereading it or writing a fuller recap.
   use an approved baseline that covers at least the previous scheduled slot
   where possible; name any uncovered period. Set the scan's upper bound before
   reading. Read from the previous successful bound, inclusive; deduplicate
-  overlap by source record and revision. Keep a gap and the old bound on a
-  missed, partial, failed or capped read; don't infer resolutions from absence.
-  On recovery, scan the unverified window or report the remaining gap. For
-  snapshot-only tools, compare successive snapshots; note any history the tool
-  cannot recover. Never call missing coverage an empty inbox.
+  overlap by source record and revision. Report a gap and keep the old bound
+  for any skipped, partial, failed or capped source. Record failures even
+  when the attempted start did not match the last good bound. Never infer
+  resolutions from absence or call missing coverage an empty inbox.
+  Call a source recovered only after a complete read closes a recorded gap;
+  a first success without a prior gap is not recovery. For snapshot-only
+  tools, compare snapshots and report history the tool cannot recover.
 - Combine copies of the same request across sources only when the evidence ties
   them to the same ask and owner. Keep all originating links. A new copy or
   elapsed time alone isn't a meaningful change. A new ask, changed deadline,
@@ -103,8 +105,8 @@ an extra briefing. Urgency changes ranking, not wake frequency.
   changes observed since the baseline, including changes already delivered by
   scheduled runs. Scan forward from each source's own watermark and include
   sources that recovered while the owner was away, even if an hourly brief
-  already mentioned them. Report remaining gaps, and clear the baseline only
-  after the catch-up is delivered.
+  already mentioned them. A source that failed again goes only in the current
+  gaps. Clear the baseline only after the catch-up is delivered.
 - **“I have 30 minutes” / “What can wait?”**: recommend the highest-value next
   action that fits the time box. Give the first step and distinguish hard
   deadlines from deferrable work. Say if the timing or evidence is uncertain.

@@ -49,7 +49,12 @@ type Item = Omit<Facts, "status"> & {
 type StoppingPoint = { stoppingPoint: string; nextAction: string };
 
 type State = {
-  sources: Partial<Record<Source, { through?: number; gap: boolean }>>;
+  sources: Partial<
+    Record<
+      Source,
+      { through?: number; status: "covered" | "gap" | "recovered" }
+    >
+  >;
   items: Map<string, Item>;
   revision: number;
   reported: Map<string, number>;
@@ -102,9 +107,15 @@ export function applyReads(state: State, reads: SourceRead[]): State {
     },
   };
   const observations: Observation[] = [];
+  const missing = new Set(sources);
+  function markGap(source: Source) {
+    next.sources[source] = { through: watermark(next, source), status: "gap" };
+    next.away?.recovered.delete(source);
+  }
   for (const read of reads) {
     const from = watermark(next, read.source);
-    if (read.from !== from) continue; // A stale read cannot advance or replace coverage.
+    if (read.outcome === "complete" && read.from !== from) continue;
+    missing.delete(read.source);
     if (
       read.outcome === "gap" ||
       (from !== undefined && read.through < from) ||
@@ -112,15 +123,19 @@ export function applyReads(state: State, reads: SourceRead[]): State {
         ({ at }) => at > read.through || (from !== undefined && at < from),
       )
     ) {
-      next.sources[read.source] = { through: from, gap: true };
+      markGap(read.source);
       continue;
     }
-    if (next.sources[read.source]?.gap !== false) {
-      next.away?.recovered.add(read.source);
-    }
-    next.sources[read.source] = { through: read.through, gap: false };
+    const prior = next.sources[read.source]?.status;
+    if (prior === "gap") next.away?.recovered.add(read.source);
+    next.sources[read.source] = {
+      through: read.through,
+      status:
+        prior === "gap" || prior === "recovered" ? "recovered" : "covered",
+    };
     observations.push(...read.observations);
   }
+  for (const source of missing) markGap(source);
   for (const observation of observations.sort((a, b) => a.at - b.at)) {
     const { at, kind, link } = observation;
     const key =
@@ -230,11 +245,13 @@ export function prepareBrief(
   }
 
   const away = kind === "return" ? state.away : undefined;
-  const gaps = sources.filter((source) => state.sources[source]?.gap !== false);
+  const gaps = sources.filter(
+    (source) => (state.sources[source]?.status ?? "gap") === "gap",
+  );
   const recovered = sources.filter(
     (source) =>
-      away?.recovered.has(source) ||
-      (state.reportedGaps.includes(source) && !gaps.includes(source)),
+      state.sources[source]?.status === "recovered" &&
+      (away?.recovered.has(source) || state.reportedGaps.includes(source)),
   );
   const items = selectItems(state, kind);
   const newGap = gaps.some((source) => !state.reportedGaps.includes(source));
