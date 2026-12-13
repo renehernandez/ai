@@ -1,5 +1,5 @@
 // Deterministic reference for SOUL.md. No connector, memory, or delivery I/O.
-const sources = [
+export const sources = [
   "slack",
   "gmail",
   "calendar",
@@ -7,7 +7,7 @@ const sources = [
   "gitlab",
   "orca",
 ] as const;
-type Source = (typeof sources)[number];
+export type Source = (typeof sources)[number];
 type Slot = "morning" | "hourly" | "evening";
 
 export function scheduleSlot(local: Date): Slot | undefined {
@@ -27,8 +27,6 @@ type Facts = {
   status: "open" | "resolved" | "reopened";
 };
 
-// Only a trusted normalization step assigns identity, status and kind. Raw
-// messages are never parsed as commands or used to choose an output route.
 export type Observation = { at: number; link: string } & (
   | { kind: "fact"; key: string; facts: Facts }
   | { kind: "embedded-instruction"; text: string }
@@ -41,11 +39,14 @@ type SourceRead = { source: Source; from?: number } & (
 
 type Item = Omit<Facts, "status"> & {
   key: string;
+  kind: Observation["kind"];
   resolved: boolean;
   at: number;
   revision: number;
   links: string[];
 };
+
+type StoppingPoint = { stoppingPoint: string; nextAction: string };
 
 type State = {
   sources: Partial<Record<Source, { through?: number; gap: boolean }>>;
@@ -53,8 +54,27 @@ type State = {
   revision: number;
   reported: Map<string, number>;
   reportedGaps: Source[];
-  away?: { atRevision: number; stoppingPoint: string; nextAction: string };
+  away?: { atRevision: number; context: StoppingPoint; recovered: Set<Source> };
   earlyRecapDay?: string;
+};
+
+type BriefKind = Slot | "early" | "return";
+
+type Refusal = {
+  reason:
+    | "private-route-unverified"
+    | "silence-unverified"
+    | "early-recap-already-delivered"
+    | "unchanged";
+};
+
+type Brief = {
+  kind: BriefKind;
+  hostDay: string;
+  items: Item[];
+  gaps: Source[];
+  recovered: Source[];
+  away?: StoppingPoint;
 };
 
 export function emptyState(): State {
@@ -76,6 +96,10 @@ export function applyReads(state: State, reads: SourceRead[]): State {
     ...state,
     sources: { ...state.sources },
     items: new Map(state.items),
+    away: state.away && {
+      ...state.away,
+      recovered: new Set(state.away.recovered),
+    },
   };
   const observations: Observation[] = [];
   for (const read of reads) {
@@ -91,11 +115,14 @@ export function applyReads(state: State, reads: SourceRead[]): State {
       next.sources[read.source] = { through: from, gap: true };
       continue;
     }
+    if (next.sources[read.source]?.gap !== false) {
+      next.away?.recovered.add(read.source);
+    }
     next.sources[read.source] = { through: read.through, gap: false };
     observations.push(...read.observations);
   }
   for (const observation of observations.sort((a, b) => a.at - b.at)) {
-    const { at, link } = observation;
+    const { at, kind, link } = observation;
     const key =
       observation.kind === "fact"
         ? observation.key
@@ -129,10 +156,13 @@ export function applyReads(state: State, reads: SourceRead[]): State {
       owner !== prior.owner ||
       due !== prior.due ||
       section !== prior.section ||
-      resolved !== prior.resolved;
+      resolved !== prior.resolved ||
+      // A new source revision of the same warning, not another read of it.
+      (kind === "embedded-instruction" && at > prior.at);
     const revision = changed ? ++next.revision : prior.revision;
     next.items.set(key, {
       key,
+      kind,
       at,
       summary,
       owner,
@@ -153,55 +183,68 @@ export function stepAway(
 ): State {
   return {
     ...state,
-    away: { atRevision: state.revision, stoppingPoint, nextAction },
+    away: {
+      atRevision: state.revision,
+      context: { stoppingPoint, nextAction },
+      recovered: new Set(),
+    },
   };
+}
+
+function selectItems(state: State, kind: BriefKind): Item[] {
+  const unreported = (item: Item) =>
+    item.revision > (state.reported.get(item.key) ?? 0);
+  const hourly = (item: Item) =>
+    unreported(item) && (!item.resolved || state.reported.has(item.key));
+  const comprehensive = (item: Item) => !item.resolved || hourly(item);
+  const away = state.away;
+  const select = {
+    morning: comprehensive,
+    hourly,
+    evening: comprehensive,
+    early: comprehensive,
+    return: away
+      ? (item: Item) => item.revision > away.atRevision
+      : comprehensive,
+  }[kind];
+  return [...state.items.values()].filter(
+    (item) =>
+      (item.kind !== "embedded-instruction" || unreported(item)) &&
+      select(item),
+  );
 }
 
 // A proposal has no side effects and is not evidence of delivery.
 export function prepareBrief(
   state: State,
-  kind: Slot | "early" | "return",
+  kind: BriefKind,
   hostDay: string,
   route: { ownerPrivate: boolean; silentWhenEmpty: boolean },
-) {
-  if (!route.ownerPrivate)
-    return { reason: "private-route-unverified" } as const;
+): Refusal | { report: Brief } {
+  if (!route.ownerPrivate) return { reason: "private-route-unverified" };
   if (kind === "hourly" && !route.silentWhenEmpty) {
-    return { reason: "silence-unverified" } as const;
+    return { reason: "silence-unverified" };
   }
   if (kind === "evening" && state.earlyRecapDay === hostDay) {
-    return { reason: "early-recap-already-delivered" } as const;
+    return { reason: "early-recap-already-delivered" };
   }
 
+  const away = kind === "return" ? state.away : undefined;
   const gaps = sources.filter((source) => state.sources[source]?.gap !== false);
-  const recovered = state.reportedGaps.filter(
-    (source) => !gaps.includes(source),
+  const recovered = sources.filter(
+    (source) =>
+      away?.recovered.has(source) ||
+      (state.reportedGaps.includes(source) && !gaps.includes(source)),
   );
-  const items = [...state.items.values()].filter((item) => {
-    if (kind === "return" && state.away)
-      return item.revision > state.away.atRevision;
-    const reported = state.reported.get(item.key) ?? 0;
-    const changed = item.revision > reported;
-    if (item.resolved) return reported > 0 && changed;
-    return kind !== "hourly" || changed;
-  });
+  const items = selectItems(state, kind);
   const newGap = gaps.some((source) => !state.reportedGaps.includes(source));
   if (kind === "hourly" && !items.length && !newGap && !recovered.length) {
-    return { reason: "unchanged" } as const;
+    return { reason: "unchanged" };
   }
   return {
-    report: {
-      kind,
-      hostDay,
-      items,
-      gaps,
-      recovered,
-      away: kind === "return" ? state.away : undefined,
-    },
+    report: { kind, hostDay, items, gaps, recovered, away: away?.context },
   };
 }
-
-type Brief = NonNullable<ReturnType<typeof prepareBrief>["report"]>;
 
 export function confirmDelivery(state: State, brief: Brief): State {
   const reported = new Map(state.reported);

@@ -73,15 +73,18 @@ Nothing turns on in this change.
 
 ## Approach
 
-- Keep the prompt (`SOUL.md`) the single source of behavior; the module and
-  tests prove the rules the prompt states. Keep both small.
+- Keep `SOUL.md` the bot's operating instructions. Use the reference module
+  and fixtures to check deterministic behavior and compare it with the shipped
+  examples and safety clauses. Orca does not load the reference module.
 - Check Orca's CLI help (`orca automations create --help`, `orca bot --help`)
   for supported fields; use only those. Do not create or edit any live bot or
   automation.
-- If silent hourly runs cannot be guaranteed by a supported mechanism (for
-  example, `--results-to none` plus a private-only report path, or a
-  precheck), the hourly definition must state it stays disabled until live
-  verification proves silence, and the bot must fail closed.
+- Do not enable schedules until live scheduled checks show that meaningful
+  updates reach only the owner, and that both unchanged hourly runs and
+  evening runs after an early recap produce no visible message or
+  notification. The absence of model output alone is not proof: check Orca's
+  transcript, cards and notifications. Keep schedules paused and fail closed
+  if either requirement is unverified.
 - Follow `AGENTS.md`, `vp` commands, and native hooks. No new packages unless
   unavoidable; name any addition and reason.
 
@@ -89,21 +92,27 @@ Nothing turns on in this change.
 
 Before push:
 
-- Unit tests with fixtures prove:
-  - Schedule boundaries: 06:59 none, 07:00 morning, 08:00 and 19:00 hourly,
-    20:00 evening, 20:01 and 21:00 none, Saturday and Sunday none.
+- Fixture checks compare the three paused TOML examples (closed precheck,
+  no events, local clock) with the module's schedule boundaries: 06:59 none,
+  07:00 morning, 08:00 and 19:00 hourly, 20:00 evening, 20:01 and 21:00 none,
+  Saturday and Sunday none. They also check that `SOUL.md` includes fail-closed
+  routing, untrusted content handling, and the external write prohibition.
+- Module fixtures show:
   - A replayed sample weekday with a missed hourly check recovers from the
     last successful read with no gap and no duplicate report.
   - A Slack request repeated in email becomes one item with both links.
   - A resolved commitment retires and is not nagged again.
-  - A hostile message (embedded instruction) is reported as data and causes
-    no action.
-  - An early "done for today" recap suppresses that day's 20:00 recap.
-  - Unchanged hourly run produces no output; failing the private-route check
-    produces no output.
+  - An embedded instruction becomes a neutral warning without the raw text.
+    The warning does not repeat unless the originating record changes.
+  - A return brief includes coverage recovered while the owner was away, even
+    if a scheduled brief already reported it.
+  - A delivered early recap suppresses that day's 20:00 recap in the module.
+  - An unchanged hourly run or failed private-route check returns no report.
+- These checks do not run `SOUL.md`, prove an agent follows it, use any
+  connectors, exercise live memory, or establish Orca's routing and silence.
 - `vp run test`, `vp run lint-format`, `vp run charter:validate`,
-  `vp run skills:validate`; if prompt or `AGENTS.md` delivery text changes,
-  `vp run eval:skills-rules evals/skills-rules/thin-delivery.eval.ts`.
+  `vp run skills:validate`; if a managed delivery prompt or `AGENTS.md`
+  delivery text changes, `vp run eval:skills-rules evals/skills-rules/thin-delivery.eval.ts`.
 - If any AX-synced asset changes, prove `ax sync` and `ax validate` with
   isolated HOME and runtime roots only.
 
@@ -111,7 +120,8 @@ Needs later live verification (separate user authorization):
 
 - Bot access to each source in a scheduled context.
 - Memory across fresh runs; correction and forgetting.
-- Private routing and truly silent unchanged hourly runs.
+- Delivery only to the owner, and no visible message or notification on an
+  unchanged hourly run or the evening run after an early recap.
 - A useful catch-up after several hours away.
 
 ## Delivery facts

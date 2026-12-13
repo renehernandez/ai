@@ -2,8 +2,11 @@
 
 [SOUL.md](SOUL.md) is the bot's operating instructions. The schedule examples
 are paused. Nothing in this checkout creates a bot, connects an account, or
-installs an automation. `briefing.ts` is a reference for the fixture tests in
-`vp run test`, not a live integration with Orca or its connectors.
+installs an automation. `vp run test` compares the paused examples with the
+reference module's schedule rules, checks that `SOUL.md` includes the safety
+rules, and exercises the module with synthetic data. It does not run the prompt
+or prove an agent follows it, a connector works, or Orca delivers privately
+and stays silent. `briefing.ts` is not loaded by the live bot.
 
 ## Later, with separate authorization
 
@@ -49,23 +52,24 @@ installs an automation. `briefing.ts` is a reference for the fixture tests in
 ## What to prove before enabling
 
 With separate authorization, use a private fixture-only trial without live
-accounts. Only the owner can open the precheck for that trial. Confirm the
-hourly refusal itself produces no visible output before considering an hourly
-trial with data. A successful interactive chat alone does not prove a scheduled
-run is private or silent. Verify the closed/mismatched route sends nothing;
-then verify that meaningful results reach only the pinned owner chat. For the
-hourly slot, confirm an unchanged scheduled run produces **no visible prompt,
-reply, card or notification**. If Orca can't do both, keep hourly paused with
-`--precheck false`. Do not replace silence with a heartbeat or an external
-post.
+accounts. Only the owner can open the precheck for that trial. Do not enable
+normal schedules until live scheduled checks prove both:
+
+- A meaningful update reaches only the pinned owner chat. A closed or
+  mismatched route sends nothing anywhere.
+- An unchanged hourly run and a 20:00 run after an early recap produce **no
+  visible prompt, message, card or notification**. A blank or absent model
+  reply alone does not prove silence; inspect Orca's transcript and alerts.
+
+If either check fails or is unverified, leave the schedules paused with
+`--precheck false`. Do not substitute a heartbeat or an external post.
 
 Also verify scheduled access and pagination for each approved read path;
 memory across fresh runs, including correction and forgetting; missing-source
-recovery; a useful return after multiple scheduled checks; and early recap
-suppression. Leave unverified slots disabled. Keep checks inside the allowed
-host-local minutes even after a missed run: when approving a verified slot,
-replace `false` with a host clock precheck that exits 0 only on weekdays at
-that slot's minute. For example, the morning precheck on a POSIX host is:
+recovery; and a useful return after multiple scheduled checks. Keep checks
+inside the allowed host-local minutes even after a missed run. When approving
+a verified slot, replace `false` with a host clock precheck that exits 0 only
+on weekdays at that slot's minute. The morning precheck on a POSIX host is:
 
 ```sh
 case "$(date '+%u:%H:%M')" in [1-5]:07:00) exit 0;; *) exit 1;; esac
