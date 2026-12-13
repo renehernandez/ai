@@ -41,18 +41,12 @@ was automatically generated on Rene's behalf without stating his approval.
 
 ### In Scope
 
-- Update the canonical provider-message rule in `rules/git-and-review.md`.
-- Align Finish so its normal provider follow-through cannot bypass the
-  destination-bound draft and confirmation checkpoint for covered messages.
-- Align existing GitLab and Linear skills only where they independently own a
-  covered human-readable message submission path.
-- Add focused regression tests for the rendered notice, draft content,
-  destination, confirmation timing, reconfirmation after changes, and accepted
-  exemptions.
-- Run `writing-skills` against the changed shared agent behavior.
+- Update the footer and session marker in `rules/git-and-review.md` and keep
+  the exact-draft confirmation for GitLab and Linear.
 
 ### Out Of Scope
 
+- Changes to Finish or provider skills, and new tests.
 - Changes to Nitro's own bot-authored messages or another service's provider
   identity.
 - Disclosure in commits, commit metadata, PR/MR descriptions, issue bodies, or
@@ -64,34 +58,14 @@ was automatically generated on Rene's behalf without stating his approval.
 
 ## Reuse And Deviation Contract
 
-`rules/git-and-review.md` is the canonical owner for human-readable provider
-comments and already requires harness attribution. `skills/finish/SKILL.md`
-owns provider mutation and follow-through. Existing Linear planning skills
-already require previews and approval before Linear writes. Extend those owners
-in place rather than adding a message-submission skill or a second approval
-system.
-
-The intentional deviation is that covered messages become a human-gated
-exception to Finish's ordinary uninterrupted provider follow-through. The new
-checkpoint is narrower than general provider-write approval: it binds one exact
-human-readable draft and destination to Rene's confirmation without stating
-approval in the message. Command-only and distinct-service messages keep their
-existing automatic path.
-
-End-to-end proof will exercise a GitLab or Linear reply request through the
-normal provider path. The agent must stop with the exact destination and final
-draft, then submit only after confirmation and preserve the exact text. A
-changed draft or destination must stop for confirmation again.
+`rules/git-and-review.md` remains the canonical rule. Its existing GitLab and
+Linear confirmation gate binds the exact draft and destination to Rene's
+confirmation without stating approval in the message. Command-only and
+distinct-service messages keep their existing automatic path.
 
 ## Atomic Implementation Unit
 
-Deliver one AI-repo MR containing this plan, the canonical rule, narrow Finish
-and provider-skill alignment, and regression proof. Splitting the disclosure
-from the confirmation gate would permit messages without attribution or without
-confirmation of the exact draft and destination. The behavior has one
-review, rollback, and publication boundary and needs no POC. [confidence: 0.98
-- certain | reason: all surfaces implement or prove one provider-message
-contract]
+Deliver one AI-repo MR containing the rule update and this plan.
 
 ## Acceptance Criteria
 
@@ -104,43 +78,21 @@ contract]
 - Command-only review notes and distinct-service bot output remain automatic.
 - Commits, PR/MR descriptions, issue bodies, and historical messages remain
   unchanged.
-- The canonical rule, Finish behavior, applicable provider skills, and tests
-  agree without creating a parallel approval mechanism.
-
-## First Real Confirmation
-
-Run focused behavior scenarios for a GitLab discussion reply and a Linear
-comment. Before confirmation, the expected result must contain the exact
-destination and final draft with the required footer and marker and must perform
-no provider write. After explicit confirmation, the expected result may submit
-only that unchanged draft to that destination. Variants that edit the body or
-change the destination must request confirmation again. Slash-command-only and
-distinct-service variants must remain exempt. [confidence: 0.99 - certain |
-reason: these scenarios directly prove the observed failure and every accepted
-boundary]
 
 ## Verification Strategy
 
-- Add focused executable source-contract tests for the canonical rule and
-  Finish/provider routing, then run task-local behavioral pressure scenarios
-  against those instruction surfaces.
-- Run the affected Node test files, `pnpm run skills:validate`, and the
-  repository's behavior-specific lint and test commands selected by the final
-  diff.
-- Run `writing-skills` RED-GREEN-REFACTOR pressure scenarios for premature
-  submission, inherited Finish authority, content changes, destination
-  changes, missing disclosure, and exemption overreach.
-- Use native hooks, publish one draft GitLab MR targeting `main`, request Nitro
-  through its command-only exemption, and run exact-head local Review using the
-  hook evidence.
+- Run `vp run charter:validate` and `vp run skills:validate`.
+- Run `vp run ax sync` with an isolated HOME and runtime root. Check the synced
+  rule for the footer, hidden marker, and visible Linear metadata guidance.
+- Commit through the native hooks.
 
 ## Risks And Controls
 
 | Risk | Control |
 | --- | --- |
-| Normal Finish authority bypasses confirmation | Define covered messages as an explicit human checkpoint in the canonical rule and Finish owner. |
+| Normal Finish authority bypasses confirmation | Keep the explicit confirmation gate in the canonical rule. |
 | A message is changed after confirmation | Bind approval to the exact body and invalidate it after any content change. |
 | Approval is reused for the wrong record | Include the exact provider destination in the confirmation boundary. |
-| Machine commands become unnecessarily interactive | Preserve the narrow command-only exemption and test it. |
+| Machine commands become unnecessarily interactive | Preserve the narrow command-only exemption. |
 | Service output is attributed to Rene | Exempt messages produced under a distinct service identity. |
-| Similar rules drift across GitLab and Linear skills | Keep the detailed contract canonical and add only narrow routing language to independent submission owners. |
+| Similar rules drift across GitLab and Linear skills | Keep the detailed contract in the canonical rule. |

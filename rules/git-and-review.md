@@ -51,8 +51,10 @@ immediately below the footer instead of using an HTML comment. On other
 providers without verified hidden-comment support, omit the marker.
 
 Use the posting agent's real values without spaces and write the harness as a
-lowercase slug (for example, `claude-code` or `pi`). Omit Orca fields that do
-not exist. Never include commits or heads, file paths, tokens, or secrets.
+lowercase slug (for example, `claude-code` or `pi`). Always include `harness=`;
+omit other fields you cannot read from your runtime rather than guessing or
+using placeholders. Never include commits or heads, file paths, tokens, or
+secrets.
 
 Before posting human-readable GitLab or Linear comments, replies, notes, or
 project updates as the user, show the exact text to be submitted, including the
