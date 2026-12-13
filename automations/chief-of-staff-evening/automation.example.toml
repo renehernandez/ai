@@ -1,0 +1,16 @@
+version = 1
+id = "example-chief-of-staff-evening"
+kind = "cron"
+name = "Chief of Staff — evening"
+status = "PAUSED"
+cron = "0 20 * * 1-5"
+prompt = "Run the Chief of Staff evening slot under SOUL.md. Enforce the private route and suppress a recap already delivered today."
+
+# Translate these inputs to Orca CLI flags; this is not a CLI import file.
+# No timezone override: use the execution host's local clock.
+[inputs]
+bot = "chief-of-staff"
+runs_in = "chat:<owner-home-chat-id>"
+results_to = "none"
+precheck = "false"
+missed_run_grace_minutes = 1
