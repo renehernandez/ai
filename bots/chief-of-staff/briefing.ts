@@ -49,12 +49,7 @@ type Item = Omit<Facts, "status"> & {
 type StoppingPoint = { stoppingPoint: string; nextAction: string };
 
 type State = {
-  sources: Partial<
-    Record<
-      Source,
-      { through?: number; status: "covered" | "gap" | "recovered" }
-    >
-  >;
+  sources: Partial<Record<Source, { through?: number; gap: boolean }>>;
   items: Map<string, Item>;
   revision: number;
   reported: Map<string, number>;
@@ -109,7 +104,7 @@ export function applyReads(state: State, reads: SourceRead[]): State {
   const observations: Observation[] = [];
   const missing = new Set(sources);
   function markGap(source: Source) {
-    next.sources[source] = { through: watermark(next, source), status: "gap" };
+    next.sources[source] = { through: watermark(next, source), gap: true };
     next.away?.recovered.delete(source);
   }
   for (const read of reads) {
@@ -126,13 +121,10 @@ export function applyReads(state: State, reads: SourceRead[]): State {
       markGap(read.source);
       continue;
     }
-    const prior = next.sources[read.source]?.status;
-    if (prior === "gap") next.away?.recovered.add(read.source);
-    next.sources[read.source] = {
-      through: read.through,
-      status:
-        prior === "gap" || prior === "recovered" ? "recovered" : "covered",
-    };
+    const priorGap =
+      next.sources[read.source]?.gap ?? next.reportedGaps.includes(read.source);
+    if (priorGap) next.away?.recovered.add(read.source);
+    next.sources[read.source] = { through: read.through, gap: false };
     observations.push(...read.observations);
   }
   for (const source of missing) markGap(source);
@@ -237,7 +229,9 @@ export function prepareBrief(
   route: { ownerPrivate: boolean; silentWhenEmpty: boolean },
 ): Refusal | { report: Brief } {
   if (!route.ownerPrivate) return { reason: "private-route-unverified" };
-  if (kind === "hourly" && !route.silentWhenEmpty) {
+  const scheduled =
+    kind === "morning" || kind === "hourly" || kind === "evening";
+  if (scheduled && !route.silentWhenEmpty) {
     return { reason: "silence-unverified" };
   }
   if (kind === "evening" && state.earlyRecapDay === hostDay) {
@@ -245,12 +239,10 @@ export function prepareBrief(
   }
 
   const away = kind === "return" ? state.away : undefined;
-  const gaps = sources.filter(
-    (source) => (state.sources[source]?.status ?? "gap") === "gap",
-  );
+  const gaps = sources.filter((source) => state.sources[source]?.gap !== false);
   const recovered = sources.filter(
     (source) =>
-      state.sources[source]?.status === "recovered" &&
+      !gaps.includes(source) &&
       (away?.recovered.has(source) || state.reportedGaps.includes(source)),
   );
   const items = selectItems(state, kind);

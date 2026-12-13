@@ -43,9 +43,9 @@ Nothing turns on in this change.
    commitments, people, initiatives, preferences, open questions, each with
    source reference, owner, due date if known, and last confirmation.
    Per-source watermarks (last successful read) kept separate from what was
-   reported. Cross-source dedup into one item with all links. No repeat nags
-   for unchanged items. Resolved items retire. Commands to inspect, correct,
-   remember, and forget.
+   reported. The bot matches copies of a request across sources and assigns
+   one shared key, keeping all links. No repeat nags for unchanged items.
+   Resolved items retire. Commands to inspect, correct, remember, and forget.
 3. **Interruptions, independent of scans.** "I'm stepping away" saves the
    stopping point and next action. "I'm back" combines that with changes since
    then, even if scheduled runs happened. "I have 30 minutes" / "What can
@@ -65,8 +65,8 @@ Nothing turns on in this change.
    actions (account connections, bot acceptance, enabling).
 5. **Deterministic core and sample-data proof.** A small, dependency-free
    TypeScript module for the parts that can be tested without a model:
-   schedule-slot classification, watermarks and missed-check recovery, dedup,
-   nag suppression, commitment resolution, untrusted-content handling,
+   schedule-slot classification, watermarks and missed-check recovery, merging
+   by a shared request key, nag suppression, commitment resolution, untrusted-content handling,
    step-away/back context, early-recap suppression, and the private/silence
    gate. Tests run under the existing `vp run test` suite with fixture data
    only. No real personal data.
@@ -100,14 +100,17 @@ Before push:
 - Module fixtures show:
   - A replayed sample weekday with a missed hourly check recovers from the
     last successful read with no gap and no duplicate report.
-  - A Slack request repeated in email becomes one item with both links.
+  - Slack and email fixtures given the same request key merge into one item
+    with both links. This does not test the bot's cross-source matching.
   - A resolved commitment retires and is not nagged again.
   - An embedded instruction becomes a neutral warning without the raw text.
     The warning does not repeat unless the originating record changes.
   - A return brief includes coverage recovered while the owner was away, even
-    if a scheduled brief already reported it.
+    if a scheduled brief already reported it. A first scan clears gaps
+    reported before any reads without hiding a later failure.
   - A delivered early recap suppresses that day's 20:00 recap in the module.
-  - An unchanged hourly run or failed private-route check returns no report.
+  - An unchanged hourly run returns no report. Reports fail closed when the
+    private route is unverified or when any scheduled slot lacks verified silence.
 - These checks do not run `SOUL.md`, prove an agent follows it, use any
   connectors, exercise live memory, or establish Orca's routing and silence.
 - `vp run test`, `vp run lint-format`, `vp run charter:validate`,

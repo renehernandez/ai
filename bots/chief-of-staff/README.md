@@ -4,9 +4,11 @@
 are paused. Nothing in this checkout creates a bot, connects an account, or
 installs an automation. `vp run test` compares the paused examples with the
 reference module's schedule rules, checks that `SOUL.md` includes the safety
-rules, and exercises the module with synthetic data. It does not run the prompt
-or prove an agent follows it, a connector works, or Orca delivers privately
-and stays silent. `briefing.ts` is not loaded by the live bot.
+rules, and exercises the module with synthetic data. The merge fixture gives
+Slack and email the same key and checks that both links survive. The bot
+matches requests across sources; the fixture does not test that judgment.
+The tests do not run the prompt or verify connector access, privacy, or
+silence. `briefing.ts` is not loaded by the live bot.
 
 ## Later, with separate authorization
 

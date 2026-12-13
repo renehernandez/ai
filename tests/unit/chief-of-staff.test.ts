@@ -145,7 +145,7 @@ test("SOUL.md states the safety rules; this check does not run the prompt", () =
   }
 });
 
-test("a missed scan recovers both copies of one request, then retires it", () => {
+test("a missed scan merges Slack and email by their shared key, then retires the request", () => {
   let state = baseline();
   state = confirmDelivery(
     state,
@@ -153,8 +153,11 @@ test("a missed scan recovers both copies of one request, then retires it", () =>
   );
   // 08:00 never runs. At 09:00 each source resumes from its 07:00 bound.
   for (const source of sources) assert.equal(watermark(state, source), time(7));
+  // The bot supplies a shared key for observations it has already matched.
   const email = {
-    ...request,
+    kind: "fact" as const,
+    key: request.key,
+    facts,
     at: local(8, 15).getTime(),
     link: "https://mail.example.test/thread/2",
   };
@@ -170,6 +173,7 @@ test("a missed scan recovers both copies of one request, then retires it", () =>
   assert.deepEqual(
     catchUp.items.map(({ key, links }) => ({ key, links })),
     [{ key: request.key, links: [request.link, email.link] }],
+    "one item for the supplied key, with both source links",
   );
   assert.equal(state.reported.size, 0, "reading isn't delivery");
   state = confirmDelivery(state, catchUp);
@@ -363,12 +367,32 @@ test("the return brief keeps coverage recovery already reported while away", () 
   );
 });
 
-test("a first successful read during an absence is not a recovery", () => {
-  let state = stepAway(emptyState(), "Sample stopping point", "Resume samples");
+test("a first scan clears gaps reported before reading and does not hide a later failure", () => {
+  let state = emptyState();
   const beforeScan = delivered(prepareBrief(state, "morning", day, route));
   assert.deepEqual(beforeScan.gaps, [...sources]);
   state = scan(confirmDelivery(state, beforeScan), time(8));
-  const returned = delivered(prepareBrief(state, "return", day, route));
+  const recovery = delivered(prepareBrief(state, "hourly", day, route));
+  assert.deepEqual(recovery.gaps, []);
+  assert.deepEqual(recovery.recovered, [...sources]);
+  state = scan(confirmDelivery(state, recovery), time(9), {
+    source: "slack",
+    from: time(8),
+    outcome: "gap",
+  });
+  const failure = delivered(prepareBrief(state, "hourly", day, route));
+  assert.deepEqual(failure.gaps, ["slack"]);
+  assert.deepEqual(failure.recovered, []);
+});
+
+test("a first successful read without a recorded or reported gap is not a recovery", () => {
+  const away = stepAway(
+    emptyState(),
+    "Sample stopping point",
+    "Resume samples",
+  );
+  const scanned = scan(away, time(8));
+  const returned = delivered(prepareBrief(scanned, "return", day, route));
   assert.deepEqual(returned.gaps, []);
   assert.deepEqual(returned.recovered, []);
 });
@@ -387,7 +411,7 @@ test("a delivered early recap suppresses only that local day's evening recap", (
   assert.ok("report" in prepareBrief(recapped, "evening", "2026-06-09", route));
 });
 
-test("reports fail closed on routing or hourly silence uncertainty", () => {
+test("reports fail closed on routing or scheduled silence uncertainty", () => {
   const state = baseline();
   assert.deepEqual(prepareBrief(state, "hourly", day, route), {
     reason: "unchanged",
@@ -411,10 +435,18 @@ test("reports fail closed on routing or hourly silence uncertainty", () => {
     time(8),
     read("slack", time(8), time(7), [request]),
   );
-  assert.deepEqual(
-    prepareBrief(changed, "hourly", day, { ...route, silentWhenEmpty: false }),
-    {
-      reason: "silence-unverified",
-    },
+  const unverifiedSilence = { ...route, silentWhenEmpty: false };
+  for (const slot of ["morning", "hourly", "evening"] as const) {
+    assert.deepEqual(
+      prepareBrief(changed, slot, day, unverifiedSilence),
+      {
+        reason: "silence-unverified",
+      },
+      slot,
+    );
+  }
+  assert.ok("report" in prepareBrief(changed, "early", day, unverifiedSilence));
+  assert.ok(
+    "report" in prepareBrief(changed, "return", day, unverifiedSilence),
   );
 });
