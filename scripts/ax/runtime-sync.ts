@@ -134,8 +134,7 @@ type RuntimeSelection = {
   installedProfiles: string[];
 };
 
-// Each profile's Pi role routes, relative to the hooks source; sync installs
-// the selected one as pi/routes.json.
+// Delivery modes and profile model maps, relative to the hooks source.
 const PI_PROFILE_ROUTES_DIR = "pi/routes";
 
 const REQUIRED_MODE_NAMES = [
@@ -924,8 +923,7 @@ function registerCopiedCandidate(
   return candidatePath;
 }
 
-// The installed hooks hold only the selected profile's route table, as
-// pi/routes.json; validateConfig has already required every profile's table.
+// Install all delivery modes resolved for the selected profile only.
 function installProfileRoutes(hooksCandidate: string, profile: string): void {
   const routesDir = join(hooksCandidate, PI_PROFILE_ROUTES_DIR);
   if (!existsSync(routesDir)) return;

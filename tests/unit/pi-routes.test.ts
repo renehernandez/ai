@@ -19,25 +19,42 @@ import {
 const config = JSON.parse(readFileSync("ax.config.json", "utf8"));
 const personal = config.profiles.personal.configs;
 const routes = resolvePiRoutes("personal");
+const routeSpecs = (table: ReturnType<typeof resolvePiRoutes>) =>
+  Object.values(table)
+    .flatMap(Object.values)
+    .flatMap(Object.values)
+    .map(({ route }) => route);
+const routeAliases = (table: ReturnType<typeof resolvePiRoutes>) =>
+  Object.fromEntries(
+    Object.entries(table).map(([mode, roles]) => [
+      mode,
+      Object.fromEntries(
+        Object.entries(roles).map(([role, slots]) => [
+          role,
+          Object.fromEntries(
+            Object.entries(slots).map(([slot, { alias }]) => [slot, alias]),
+          ),
+        ]),
+      ),
+    ]),
+  );
 
 test("work Claude roles use the gateway without the bridge", () => {
   const work = resolvePiRoutes("work");
   assert.deepEqual(packagesForRoutes(work), []);
   assert.equal(
-    work.coordinator.routes[0],
+    work.standard.coordinator.default.route,
     "fs-gateway/global.anthropic.claude-opus-5-5:medium",
   );
-  for (const [role, entry] of Object.entries(routes)) {
-    assert.deepEqual(
-      work[role].routes,
-      entry.routes.map((spec) =>
-        spec.replace("claude-bridge/", "fs-gateway/global.anthropic."),
-      ),
-    );
-  }
+  assert.deepEqual(
+    routeSpecs(work),
+    routeSpecs(routes).map((spec) =>
+      spec.replace("claude-bridge/", "fs-gateway/global.anthropic."),
+    ),
+  );
 });
 
-test("every profile has a route table with the same roles and labels", () => {
+test("every profile has the same mode, role, and slot assignments", () => {
   const tables = readdirSync("hooks/pi/routes")
     .filter((file) => file !== "roles.json")
     .sort();
@@ -47,12 +64,10 @@ test("every profile has a route table with the same roles and labels", () => {
       .sort()
       .map((name) => `${name}.json`),
   );
-  const roles = (table: ReturnType<typeof resolvePiRoutes>) =>
-    Object.entries(table).map(([role, entry]) => [role, entry.label]);
   for (const table of tables)
     assert.deepEqual(
-      roles(resolvePiRoutes(table.replace(/\.json$/, ""))),
-      roles(routes),
+      routeAliases(resolvePiRoutes(table.replace(/\.json$/, ""))),
+      routeAliases(routes),
       table,
     );
 });
@@ -90,20 +105,30 @@ test("both profiles replace the retired Pi side entry and preserve unrelated ext
 });
 
 test("delivery roles resolve only the requested families and effort", () => {
-  const roles: Record<string, { label: string; routes: string[] }> = JSON.parse(
-    readFileSync("hooks/pi/routes/roles.json", "utf8"),
-  );
-  assert.deepEqual(
-    Object.fromEntries(
-      Object.entries(roles).map(([role, entry]) => [role, entry.routes]),
-    ),
-    {
-      coordinator: ["opus:medium", "astra:medium"],
-      implementer: ["sol:high", "astra:high"],
-      reviewer: ["sol:medium", "opus:medium", "terra:high", "astra:medium"],
-      "second-opinion": ["fable:medium"],
+  assert.deepEqual(routeAliases(routes), {
+    standard: {
+      coordinator: { default: "opus:medium", alternate: "astra:medium" },
+      implementer: { default: "sol:high", requested: "astra:high" },
+      "plan-review": { anthropic: "astra:medium", openai: "opus:medium" },
+      "code-review": { correctness: "opus:medium", quality: "terra:high" },
+      "security-review": { default: "sonnet:high" },
     },
-  );
+    fast: {
+      coordinator: { default: "sonnet:high" },
+      implementer: { default: "sol:high" },
+      "code-review": { correctness: "opus:medium" },
+      "security-review": { default: "sonnet:high" },
+    },
+    toil: {
+      coordinator: { default: "sonnet:high" },
+      implementer: { default: "sol:high" },
+      "code-review": { diff: "sonnet:high" },
+    },
+    shared: {
+      reviewer: { requested: "sol:medium" },
+      "second-opinion": { default: "fable:medium" },
+    },
+  });
   for (const profile of ["work", "personal"]) {
     assert.deepEqual(resolvePiFamily(profile, "astra:high"), {
       provider: "openai-codex",
@@ -111,9 +136,10 @@ test("delivery roles resolve only the requested families and effort", () => {
       thinking: "high",
     });
   }
-  assert.deepEqual(routes["second-opinion"].routes, [
+  assert.equal(
+    routes.shared["second-opinion"].default.route,
     "claude-bridge/claude-fable-5-2:medium",
-  ]);
+  );
 });
 
 test("Opus is the default and Claude bridge settings disable Extra Usage", () => {
@@ -162,8 +188,8 @@ test("AX manages no Paseo config target or relay identity", () => {
 const gptRouteModels = [
   ...new Set(
     ["personal", "work"]
-      .flatMap((table) => Object.values(resolvePiRoutes(table)))
-      .flatMap((route) => route.routes.map(parseRoute))
+      .flatMap((profile) => routeSpecs(resolvePiRoutes(profile)))
+      .map(parseRoute)
       .filter((route) => route.provider === "openai-codex")
       .map((route) => route.model),
   ),

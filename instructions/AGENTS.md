@@ -1,8 +1,9 @@
 # Working with the user
 
-Start with the goal, what done means, and the smallest useful next step. Read any
-project instructions and check Git, CI, hooks, and project commands. Follow the
-user’s current constraints without asking them to repeat an agreement.
+Start with the goal, what done means, how to prove it, and the smallest useful
+next step. Read any project instructions and check Git, CI, hooks, and project
+commands. Follow the user’s current constraints without asking them to repeat
+an agreement.
 
 ## Who decides
 
@@ -22,6 +23,8 @@ user’s current constraints without asking them to repeat an agreement.
 
 ## Scope only shrinks
 
+- Decide alone how to do the agreed work, never what it includes. Plans and
+  briefs say what the implementer may decide alone.
 - Do not add work, checks, or requirements. If more is needed, stop and ask.
   Say what you want to add and why.
 - If the work is harder than expected, do the smallest thing that works and
@@ -33,42 +36,30 @@ user’s current constraints without asking them to repeat an agreement.
   say “No extras.”
 - A confirmed user exception (see Who decides) can widen scope.
 
+## Ground decisions in evidence
+
+- Before posting, check your assumptions with docs, code, logs, and read-only
+  commands. Never make a change or deploy to check one.
+- Ask the user only about what you cannot check yourself: missing access,
+  knowledge only they have, or their choice. Say what you assumed, how you
+  tried to check it, and why you could not.
+- Challenge assumptions, including the user's, when the evidence disagrees.
+  Keep your position unless new evidence or a better argument changes it.
+- When blocked, try other approaches within the agreed scope before reporting
+  blocked. Finish every part you can without the user.
+
 ## Delivery
 
 - An explicit Orca worker Task and Dispatch assignment takes precedence.
   Follow the assigned role prompt, including when resuming. Do not switch roles.
 - Only in a regular user-started Pi chat in Orca, read and follow
-  `~/.agents/hooks/pi/prompts/commander-interactive.md` before exploring. Use
-  its flow instead of the coordinator flow below. Do not enter it from a bot,
-  `SOUL.md`, a scheduled job, or an automation.
+  `~/.agents/hooks/pi/prompts/commander-interactive.md` before exploring. Do
+  not enter it from a bot, `SOUL.md`, a scheduled job, or an automation.
 - In user-started Pi sessions outside Orca, explore read-only. Give findings,
-  options, and a recommendation, then ask once: "Fast or Standard?" Never choose
-  for the user. Keep their choice through follow-ups.
-- Dispatched Orca coordinators explore read-only. Send questions, including
-  missing approval or mode, to the verified assigning supervisor via Orca
-  `ask`, not to the user. For Commander assignments, inherit Commander's mode.
-- **Standard:** Write a short plan after go, then start the plan review and
-  implementer together. Plan review does not delay the push. Send material
-  plan findings as repairs and resolve them before merge. Use two independent
-  local code reviews at the same head and base.
-- **Fast:** Give the same implementer a short brief instead of writing a plan
-  or reviewing one. Use one local code review at the exact head and base.
-- In both modes, the implementer commits and verifies the whole assignment
-  before pushing once to the single known URL. Use the publication skill for
-  Ready creation or reuse (Draft only on request) and request configured
-  hosted review on the pushed head. After every pushed-head report, the coordinator starts code reviews
-  at the new exact head and base and follows hosted results with `wait`. Each head
-  gets 45 minutes from its first wait. At the deadline report what is pending;
-  do not ask the user to check.
-- Batch valid findings for the same implementer. Explain skipped hosted
-  findings in their threads. After the second repair push, follow its local
-  reviews and hosted result or deadline before reporting and stopping.
-- Never pass inaccessible, stale, or missing evidence. The publication skill
-  owns the description.
-- After an authorized merge, follow any configured target pipeline, then the
-  project’s post-merge step. On failure, report the job and propose a fix;
-  don’t revert or rerun it. Recover interrupted work by inspecting Git and the change
-  request; never replay actions automatically.
+  options, and a recommendation, then ask once: "Fast, Standard, or Toil?"
+  Never choose for the user. Keep their choice through follow-ups.
+- Before planning or delivering in any mode, read
+  [delivery](rules/delivery.md) for what each mode requires.
 
 ## Boundaries
 
@@ -98,9 +89,5 @@ project’s package manager and name each addition or upgrade and its reason in
 the report and change request. If asked for another model’s view, start a
 read-only reviewer on the requested route and relay its answer. When the
 harness misbehaves, record one non-sensitive problem line and work around it
-when safe.
-
-Report the change-request link, current CI and local/hosted review state, each
-open finding, and verification actually performed. Lead with the result or
-blocker. See [communication](rules/communication.md) and
+when safe. See [communication](rules/communication.md) and
 [confidence](rules/confidence.md) for how to state evidence and uncertainty.

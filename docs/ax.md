@@ -213,38 +213,44 @@ AX no longer manages Herdr configuration.
 
 Open a regular Pi chat in Orca with the AX-synced Pi agent directory. Shared
 instructions route it to [Commander](../hooks/pi/prompts/commander-interactive.md), which
-keeps the design in your workspace and asks "Fast or Standard?" once. No bot
-or tracker is required. For each authorized PR or MR, Commander starts a
-supervised coordinator in a dedicated Orca worktree with the approved scope
-and mode. Explicitly dispatched workers keep their assigned roles. The old
+keeps the design in your workspace and asks you to confirm Fast, Standard, or
+Toil. No bot or tracker is required. Commander starts an opposing-model design
+review before starting delivery. For each authorized PR or MR, Commander
+starts a supervised coordinator in a dedicated Orca worktree with the approved
+scope and mode. Explicitly dispatched workers keep their assigned roles. The old
 [`SOUL.md` entry](../hooks/pi/prompts/commander.md) stops without starting
 Commander.
 
-The implementer publishes and requests hosted review. The coordinator follows
-the pushed head and sends repairs. Fast uses a brief instead of a plan, skips
-plan review, and gets one local code review instead of two. Commander
-reconciles dependencies after the coordinator reports an authorized merge
+Both profiles install the [delivery rule](../rules/delivery.md) at
+`~/.pi/agent/rules/delivery.md`, where the relative link in the synced
+`AGENTS.md` resolves. The rule defines what each mode requires, including when
+to stop Toil and ask to switch modes. The implementer publishes and requests
+hosted review. The coordinator follows the pushed head and sends repairs.
+Commander reconciles dependencies after the coordinator reports an authorized merge
 and its post-merge result. If you merge externally, resume Commander so it can
 verify the merge. Use Orca's workspace removal UI for authorized cleanup. AX
 does not provide a cleanup command.
 
 The [role assignments](../hooks/pi/routes/roles.json) name model families and
-effort. The profile table at `hooks/pi/routes/<profile>.json` resolves them to
-exact providers and model IDs. AX writes the resolved table to
-`~/.agents/hooks/pi/routes.json`. The coordinator passes its chosen
-`provider/id` and effort to Orca for each worker. The role prompt and brief
-are the worker's assignment, not a tool or model lock. See
-[managed Pi roles](../hooks/README.md#managed-pi-roles) for dispatch and recovery.
+effort for `standard`, `fast`, `toil`, and `shared` roles. AX resolves each slot
+through `hooks/pi/routes/<profile>.json` and writes `alias` (family and effort)
+and `route` (provider, model ID and effort) to `~/.agents/hooks/pi/routes.json`.
+For example, `standard.plan-review.anthropic` routes a plan by an Anthropic
+author to Astra. Dispatchers pass the resolved `provider/id` and effort to Orca
+and honor user overrides. See [managed Pi roles](../hooks/README.md#managed-pi-roles)
+for dispatch procedure.
 
-| Role | Routes in order |
-| --- | --- |
-| Coordinator | `opus:medium`, `astra:medium` |
-| Implementer | `sol:high` (default), `astra:high` (on request) |
-| Reviewer | `sol:medium`, `opus:medium`, `terra:high`, `astra:medium` |
+| Role | Standard | Fast | Toil |
+| --- | --- | --- | --- |
+| Coordinator | `opus:medium`, or `astra:medium` | `sonnet:high` | `sonnet:high` |
+| Implementer | `sol:high`, or `astra:high` on request | `sol:high` | `sol:high` |
+| Plan review | `astra:medium` for Anthropic authors; `opus:medium` for OpenAI authors | None | None |
+| Code review | `opus:medium` and `terra:high` | `opus:medium` | `sonnet:high` |
+| Security review for risky changes | `sonnet:high` | `sonnet:high` | Stop and ask to switch |
 
-Ask for a read-only second opinion. It uses `fable:medium`
-if you do not name a model. You can ask for Astra or another available route
-instead.
+Commander design review uses the Standard plan-review routes in every mode.
+The shared read-only second opinion defaults to `fable:medium`. The
+`sol:medium` reviewer route is used only on request.
 
 Authenticate `openai-codex` with your ChatGPT account. Personal Claude routes
 use the pinned `pi-claude-bridge@0.13.0`. On the managed Max plan, every

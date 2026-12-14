@@ -1,15 +1,24 @@
 {
-  "coordinator": {
-    "label": "Coordinator",
-    "routes": ["opus:medium", "astra:medium"]
+  "standard": {
+    "coordinator": { "default": "opus:medium", "alternate": "astra:medium" },
+    "implementer": { "default": "sol:high", "requested": "astra:high" },
+    "plan-review": { "anthropic": "astra:medium", "openai": "opus:medium" },
+    "code-review": { "correctness": "opus:medium", "quality": "terra:high" },
+    "security-review": { "default": "sonnet:high" }
   },
-  "implementer": {
-    "label": "Implementer",
-    "routes": ["sol:high", "astra:high"]
+  "fast": {
+    "coordinator": { "default": "sonnet:high" },
+    "implementer": { "default": "sol:high" },
+    "code-review": { "correctness": "opus:medium" },
+    "security-review": { "default": "sonnet:high" }
   },
-  "reviewer": {
-    "label": "Reviewer",
-    "routes": ["sol:medium", "opus:medium", "terra:high", "astra:medium"]
+  "toil": {
+    "coordinator": { "default": "sonnet:high" },
+    "implementer": { "default": "sol:high" },
+    "code-review": { "diff": "sonnet:high" }
   },
-  "second-opinion": { "label": "Second opinion", "routes": ["fable:medium"] }
+  "shared": {
+    "reviewer": { "requested": "sol:medium" },
+    "second-opinion": { "default": "fable:medium" }
+  }
 }
