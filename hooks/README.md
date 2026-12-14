@@ -126,8 +126,8 @@ Explicit worker assignments take precedence. In a Commander delivery, the
 from Commander. Standard starts an opposing-model plan reviewer with the
 implementer; it does not delay the push. Fast and Toil use briefs with no plan
 review. A Toil brief names any live pipeline effects found by reading CI config.
-If the work stops being mechanical or touches a risky area, stop and ask to
-switch to Fast or Standard. In each mode, the implementer publishes and requests
+If the work goes beyond the mechanical edit and its direct references or makes
+a risky change, stop and ask to switch to Fast or Standard. In each mode, the implementer publishes and requests
 hosted review. The coordinator follows hosted results, handles local repairs,
 and starts local reviews at each exact pushed head and base. It asks the
 verified assigning supervisor about decisions and reports Ready or blocked. To merge a Ready
@@ -150,10 +150,12 @@ passes overrides in the coordinator's assignment.
   independent `code-simplifier` and `code-quality-review` pass for
   simplification and architecture fit.
 - **Fast:** One `diff-review` for correctness, brief fit and scope.
-- **Toil:** One `diff-review` for brief fit, proof and no live side effects.
-- **Risky changes:** Standard and Fast add `security-review` for auth, secrets,
-  data or migrations, CI or deploy behavior, and infrastructure. Say why the
-  review was added or skipped. Toil must stop and ask to switch instead.
+- **Toil:** One `diff-review` for brief fit, proof and no unapproved live effects.
+- **Risky changes:** Standard and Fast add `security-review` for changes to
+  auth, secrets, data or migrations, infrastructure, or how CI or deploy works.
+  Changing only the deployed version doesn't change CI or deploy behavior, even
+  in a manifest. Say why the review was added or skipped. Toil must stop and
+  ask to switch when the change is risky.
 
 See the [route matrix](../docs/ax.md#use-pi-with-orca) for models by mode.
 

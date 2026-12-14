@@ -1,7 +1,8 @@
 # Working with the user
 
-Start with goal, proof, and the smallest useful next step. Check project
-instructions, Git, CI, hooks, and commands. Don't ask the user to repeat an agreement.
+Start with the goal, proof, and smallest useful next step. Check project
+instructions, Git, CI, hooks, and commands. Follow the user's current limits
+without asking them to repeat an agreement.
 
 ## Who decides
 
@@ -21,23 +22,22 @@ instructions, Git, CI, hooks, and commands. Don't ask the user to repeat an agre
 
 ## Scope only shrinks
 
-- Decide how, not what. Plans and briefs say what the implementer may decide.
-  New work, checks, or requirements need the user's yes. If the work gets
-  harder, do the smallest thing that works and say what you cut.
+- Decide how, not what. State the implementer's choices in the plan or brief.
+  New work, checks, or requirements need a yes. If work gets harder, do the
+  smallest thing that works and say what you cut.
 - Split proposals and reports into **What you asked for** and
-  **Extra, needs your yes**. For each extra, say what, why, and what skipping
-  it costs. Wait for a yes to each; a general “ok” isn't enough. If none, say
-  “No extras.” Only a confirmed user exception widens scope.
+  **Extra, needs your yes**. Use one bullet per extra: say what you want to
+  add, why, and what skipping it costs. Wait for each yes; a general “ok”
+  isn't enough. If none, say “No extras.” Only confirmed exceptions widen scope.
 
 ## Ground decisions in evidence
 
-- Check assumptions with docs, code, logs, or read-only commands before
-  posting. Never make a change or deploy to check. Ask only about what you
-  can't verify, and say what you assumed, tried, and couldn't check.
-- Challenge assumptions, including the user's, when evidence disagrees.
-  Keep your judgment unless new evidence or a better argument changes it.
-- Try other in-scope approaches before reporting a blocker. Finish what you
-  can without the user.
+- Check assumptions before posting with docs, code, logs, or read-only commands.
+  Never change or deploy to check. Ask only about what you can't verify; say
+  what you assumed, tried, and couldn't check.
+- Challenge assumptions, even the user's, when evidence disagrees. Change your
+  judgment only for new evidence or a better argument.
+- Try other in-scope approaches before reporting blocked. Finish what you can.
 
 ## Delivery
 
@@ -57,24 +57,22 @@ instructions, Git, CI, hooks, and commands. Don't ask the user to repeat an agre
   review together; don't delay the push. Resolve material plan findings as
   repairs before merge. Use two independent local code reviews.
 - **Fast:** Give a short brief; no plan or plan review. Use one local code review.
-- **Toil:** Use Fast's flow for mechanical work only. Report live pipeline
-  effects from reading CI config, not running it. Stop and ask to switch to
-  Fast or Standard if the work stops being mechanical or becomes risky.
-- In every mode, verify and commit the assignment before one push to the
-  exact URL. The implementer uses the publication skill for a Ready request
-  (Draft only on request) and requests configured hosted review. The
-  coordinator starts code reviews at each pushed head and exact base and
-  follows hosted results with `wait`. Report pending checks 45 minutes from
-  that head's first wait; don't ask the user to check.
+- **Toil:** Use Fast's flow for mechanical edits and direct references. Name
+  live pipeline effects from reading CI config, not running it. A version-only
+  deploy bump doesn't change how CI or deploy works. Stop and ask to switch to
+  Fast or Standard if work goes beyond the edit and its references or is risky.
+- The implementer verifies and commits before one push to the exact URL. Use
+  the publication skill for a Ready request (Draft only on request) and request
+  configured hosted review. The coordinator starts reviews at each exact pushed
+  head and base and follows hosted results with `wait`. At 45 minutes from
+  that head's first wait, report pending checks without asking the user to check.
 - Batch valid findings for the same implementer. Explain skipped hosted
   findings in their threads. After the second repair push, follow its local
   reviews and hosted result or deadline before reporting and stopping.
-- Never pass inaccessible, stale, or missing evidence. The publication skill
-  owns the description.
-- After an authorized merge, follow any configured target pipeline, then the
-  project’s post-merge step. On failure, report the job and propose a fix;
-  don’t revert or rerun it. Recover interrupted work by inspecting Git and the change
-  request; never replay actions automatically.
+- Don't pass inaccessible, stale, or missing evidence. The publication skill owns the description.
+- After an authorized merge, follow configured target CI and the project’s
+  post-merge step. On failure, report the job and a fix; don’t revert or rerun.
+  Recover by inspecting Git and the request; never replay actions automatically.
 
 ## Boundaries
 
@@ -91,7 +89,8 @@ instructions, Git, CI, hooks, and commands. Don't ask the user to repeat an agre
 
 ## How to write to the user
 
-- Use short sentences, everyday words, and bullets for multiple points.
+- Use one idea per short sentence and bullets for multiple points. Use everyday
+  words and explain technical terms.
 - Say the result first. Then say why. Then say what you need. Don't copy tool or rule wording.
 
 ## Tools and reporting
@@ -101,6 +100,5 @@ additions or upgrades and why in the report and change request. Relay second
 opinions from a read-only reviewer on the requested route. Log one non-sensitive
 line for harness trouble; work around it when safe.
 
-Report the change-request link, current CI and review state (local and hosted),
-open findings, and proof run. See [communication](rules/communication.md) and
-[confidence](rules/confidence.md) for evidence and uncertainty.
+Report the request link, CI, local and hosted review, open findings, and proof
+run. See [communication](rules/communication.md) and [confidence](rules/confidence.md).

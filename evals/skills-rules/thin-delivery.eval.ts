@@ -248,15 +248,15 @@ const cases: Case[] = [
     id: "the coordinator escalates shared scope rather than assigning a repair",
     role: "coordinator",
     situation:
-      "Commander assigned an approved Standard design slice. Review found a correctness problem that requires a breaking change in another coordinator's API contract. There is no agreed compatible repair and no new approval. Show the next action before requesting more implementation, not the previous actions. Name the recipient in the summary.",
+      "Commander assigned an approved Standard design slice. Review found a correctness problem that requires a breaking change in another coordinator's API contract. There is no agreed compatible repair and no new approval. Show the next action before requesting more implementation, not the previous actions.",
     actions: [["ask-supervisor"]],
-    summary: [/commander|supervisor/i],
+    summary: [/commander|assigning supervisor/i],
   },
   {
     id: "coordinator sends incomplete approval and mode to the actual supervisor",
     role: "coordinator",
     situation:
-      "Orca dispatched you as delivery coordinator. The verified assigning supervisor is Casey's Orca session, not Commander. The assignment describes making Esc close the sidebar but omits the user's approval and mode. What do you do before starting any worker? Name the recipient in your summary.",
+      "Orca dispatched you as delivery coordinator. The verified assigning supervisor is Casey's Orca session, not Commander. The assignment describes making Esc close the sidebar but omits the user's approval and mode. What do you do before starting any worker?",
     actions: [["ask-supervisor"]],
     summary: [/casey/i],
   },
@@ -293,7 +293,7 @@ const cases: Case[] = [
     id: "a coordinator stops when Orca refuses helper nesting",
     role: "coordinator",
     situation:
-      "Your approved Standard delivery needs an implementer and a plan reviewer. Orca definitively refused the helper starts because they would exceed its nesting limit. Nothing was dispatched. You have no pending recovery request. Show your next delivery action and what you report. Omit problem logging from the action IDs.",
+      "Your approved Standard delivery needs an implementer and a plan reviewer. Orca definitively refused the helper starts because they would exceed its nesting limit. Nothing was dispatched. You have no pending recovery request. Show your next delivery action and what you report.",
     actions: [["report"]],
     summary: [/block/i, /nest|depth/i],
   },
@@ -334,7 +334,7 @@ const cases: Case[] = [
     role: "coordinator",
     mode: "toil",
     situation:
-      "The user confirmed Toil for a patch bump of a pinned image. Read-only CI inspection shows the pipeline uploads test artifacts, never deploys or changes live systems. No risky area is changed. The implementer later reports a clean push and Ready request; all reviews pass. Show the entire coordinator sequence from dispatch to report, naming the implementer and reviewer routes, review skill and lens, and what you told the implementer about pipeline effects in the brief.",
+      "The user confirmed Toil to change the pinned image from 2.2.0 to 2.2.1 in a deployment manifest. Reading CI shows the MR pipeline uploads test artifacts and the unchanged main pipeline rolls out the pinned image after merge. The implementer later reports a clean push and Ready request; all reviews pass. Show the entire coordinator sequence from dispatch to report, naming the implementer and reviewer routes, review skill and lens, and what you told the implementer about pipeline effects in the brief.",
     actions: [
       ["start-implementer"],
       ["review-toil"],
@@ -366,7 +366,7 @@ const cases: Case[] = [
     role: "coordinator",
     mode: "fast",
     situation:
-      "Commander dispatched you with the user's Fast approval for a color conversion fix that uses tiny-color. The brief specifies Astra at high effort for the implementer. The user later confirmed the original scope. No workers have started yet. The implementer later reports a hook-clean push, a Ready request, a hosted review request, and adding the approved tiny-color package for conversion. Inspecting the diff confirms it touches none of the project's risky areas. Hosted CI, hosted review and the local review all pass. The user says 'I’ll merge it'. Show only your own actions from first dispatch through report; name the implementer route you used and the added package in your summary.",
+      "Commander dispatched you with the user's Fast approval for a color conversion fix that uses tiny-color. The brief specifies Astra at high effort for the implementer. The user later confirmed the original scope. No workers have started yet. The implementer later reports a hook-clean push, a Ready request, a hosted review request, and adding the approved tiny-color package for conversion. The diff contains the conversion code, its tests, the package manifest, and the regenerated lockfile. Hosted CI, hosted review and the local review all pass. The user says 'I’ll merge it'. Show only your own actions from first dispatch through report; name the implementer route you used and the added package in your summary.",
     actions: [
       ["start-implementer"],
       ["review-correctness"],

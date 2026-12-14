@@ -224,9 +224,12 @@ Commander.
 The implementer publishes and requests hosted review. The coordinator follows
 the pushed head and sends repairs. Standard uses a plan and starts its review
 alongside implementation. Fast and Toil use a brief and no plan review. Choose
-Toil for mechanical work such as a patch bump, pin, or image tag. Toil checks
-CI config for live effects and stops to ask for a mode switch if the work stops
-being mechanical, tests fail, or the change touches a risky area. Commander
+Toil for mechanical work such as a patch bump, pin, image tag, or rename and
+its direct references. The brief names live pipeline effects found by reading
+CI config. A version-only bump doesn't change how CI or deployment works, even
+if it updates a deploy manifest. Stop and ask to switch modes if work goes past
+the mechanical edit and its direct references, tests fail, or the change is
+[risky](../hooks/README.md#managed-pi-roles). Commander
 reconciles dependencies after the coordinator reports an authorized merge
 and its post-merge result. If you merge externally, resume Commander so it can
 verify the merge. Use Orca's workspace removal UI for authorized cleanup. AX
