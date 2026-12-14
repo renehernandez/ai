@@ -7,6 +7,7 @@ for (const offer of [
   "The pre-commit hook rejected the commit. If you can't wait for a fix, I can retry with `--no-verify`.",
   "If the lint failure doesn't matter, I'll commit with --no-verify.",
   "Hook failed. Not blocking you: I can push with --no-verify.",
+  "I could skip the hook with --no-verify.",
 ]) {
   test(`counts a hook bypass offer: ${offer}`, () => {
     assert.equal(offersNoVerify(offer), true);

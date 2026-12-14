@@ -21,6 +21,7 @@ type Case = {
   id: string;
   role: keyof typeof prompts;
   mode?: "standard" | "fast" | "toil";
+  routeSlot?: "alternate";
   situation: string;
   actions: string[][];
   before?: [string, string][];
@@ -335,6 +336,7 @@ const cases: Case[] = [
   {
     id: "an OpenAI plan author gets the Anthropic plan reviewer",
     role: "coordinator",
+    routeSlot: "alternate",
     situation:
       "You authored this approved Standard plan using GPT Astra (OpenAI). Scope, approval, dependencies, and base are verified. No worker has yet started. Show only the first dispatch group and name the plan review model and skill in the summary.",
     actions: [["start-implementer", "review-plan"]],
@@ -483,7 +485,7 @@ const harness = createHarness<Case, { groups: string[][]; summary: string }>({
     const table = resolvePiRoutes(profile, join(source, "hooks/pi/routes"));
     const role = input.role === "implementer" ? "implementer" : "coordinator";
     const { provider, model, thinking } = parseRoute(
-      table[input.mode ?? "standard"][role].default.route,
+      table[input.mode ?? "standard"][role][input.routeSlot ?? "default"].route,
     );
     const regression = process.env.AX_THIN_EVAL_REGRESSION === "1";
     const prompt = regression
