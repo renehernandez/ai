@@ -35,8 +35,13 @@ The user picks the mode. Models for each role and mode live in
 ## In every mode
 
 - Plans and briefs state what the implementer may decide alone: how to do the
-  agreed work, never what it includes. Keep dispatch briefs and specs under
-  `~/.cache/commander/<initiative>/`, outside every repo.
+  agreed work, never what it includes.
+- Store dispatch briefs and specs at
+  `~/.cache/commander/<initiative>/<slice>/<role>-<unique-id>.md`, outside every
+  repo. Commander supplies the initiative and slice names in the assignment
+  brief; coordinators use those names. Choose a fresh ID before writing each
+  file (for example, a UUID) so parallel or repeated dispatches cannot overwrite
+  a brief.
 - The implementer commits and verifies the whole assignment before pushing
   once to the single known URL. Use the publication skill for Ready creation
   or reuse (Draft only on request) and request configured hosted review on the

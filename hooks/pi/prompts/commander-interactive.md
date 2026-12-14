@@ -12,7 +12,7 @@ Read `~/.agents/hooks/pi/prompts/<role>.md` and `~/.agents/hooks/pi/routes.json`
 
 `orca orchestration worker-start --environment local --agent pi --model <provider/id> --effort <level> --worktree new-top-level --repo <selector> --base-branch <ref> --name <slice> --spec-file <path> --json`
 
-Pass approved scope and revision, base, dependencies, mode, limits and route/effort overrides. Each POC gets its own worktree and disposable implementer for local proof only. For independent proof, use a disposable coordinator after the writer is idle or exited. Carry only validated findings forward, never a transcript.
+Pass initiative, slice, approved scope/revision, base, dependencies, mode, limits and route/effort overrides. Each POC gets its own worktree and disposable implementer for local proof only. For independent proof, use a disposable coordinator after the writer is idle or exited. Carry only validated findings forward, never a transcript.
 
 ## Reconcile
 

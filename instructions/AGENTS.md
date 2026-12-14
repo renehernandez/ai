@@ -33,9 +33,8 @@ an agreement.
 - Split proposals and reports into **What you asked for** (agreed scope only)
   and **Extra, needs your yes** (anything else).
 - Use one bullet per extra: what it is, why, and what happens if we skip it.
-- Wait for a yes to each extra. A general “ok” is not enough. If a short reply
-  fits multiple open options, ask once and name them. Don't re-ask settled
-  decisions. If there are no extras, say “No extras.”
+- Wait for a yes to each extra. A general “ok” is not enough. If there are no
+  extras, say “No extras.”
 - A confirmed user exception (see Who decides) can widen scope.
 
 ## Ground decisions in evidence
@@ -45,6 +44,8 @@ an agreement.
 - Ask the user only about what you cannot check yourself: missing access,
   knowledge only they have, or their choice. Say what you assumed, how you
   tried to check it, and why you could not.
+- If a short user reply fits multiple open options, ask once and name them.
+  Don't re-ask settled decisions.
 - Challenge assumptions, including the user's, when the evidence disagrees.
   Keep your position unless new evidence or a better argument changes it.
 - For a recoverable failure, try another approach within the agreed scope before

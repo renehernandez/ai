@@ -56,9 +56,12 @@ omit other fields you cannot read from your runtime rather than guessing or
 using placeholders. Never include commits or heads, file paths, tokens, or
 secrets.
 
-Before posting human-readable GitLab or Linear comments, replies, notes, or
-project updates as the user, show the exact text to be submitted, including the
-footer and any marker, and its exact destination. Submit only after the user
-confirms both; if either changes, ask again. Do not add attribution or markers
-to commits, artifact descriptions, issue bodies, service output, past messages,
-or command-only review notes.
+Before posting or editing a human-readable provider message as the user, show
+its exact destination and complete text, including the footer and any marker.
+Submit only after the user confirms both; if either changes, ask again.
+Resolving a thread requires separate user approval for that thread; approval to
+post or edit a reply does not authorize resolution. In a dispatched role, get
+these confirmations through your assigning supervisor.
+
+Do not add attribution or markers to commits, artifact descriptions, issue
+bodies, service output, past messages, or command-only review notes.

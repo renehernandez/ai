@@ -151,11 +151,12 @@ Use `orca orchestration worker-start --environment local --agent pi` with the
 resolved `--model <provider/id>` and `--effort <level>`. For a new delivery,
 Commander matches one `orca repo list` entry by ID or path and uses
 `--worktree new-top-level --repo <selector> --base-branch <ref> --name <slice>`.
-The coordinator uses `--worktree current` for delivery workers.
-Read the role prompt, then write it and the brief to a spec at the
+Commander supplies the initiative and slice names in the assignment brief.
+The coordinator uses those names and `--worktree current` for delivery workers.
+Read the role prompt, then write it and the brief to a unique spec at the
 [delivery rule's path](../rules/delivery.md#in-every-mode) and pass
-`--spec-file <path>`. End the turn after starting
-workers. Orca wakes the dispatcher with `worker_done`. Send repairs to the implementer’s original
+`--spec-file <path>`. End the turn after starting workers. Orca wakes the
+dispatcher with `worker_done`. Send repairs to the implementer’s original
 `dispatch:<id>` using `orca orchestration send --type dispatch`. Check the
 writer is idle or exited first; unknown liveness blocks delivery. For a lost
 result, use only the exact replay command and request ID Orca prints.
