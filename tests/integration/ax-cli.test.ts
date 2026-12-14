@@ -340,11 +340,25 @@ test("top-level sync applies the selected profile's configs and Pi route table",
         report.changedPaths.includes(searchConfig),
         profile === "personal",
       );
+      const syncedRoutes = JSON.parse(
+        readFileSync(join(installedPi, "routes.json"), "utf-8"),
+      );
       assert.equal(
-        JSON.parse(readFileSync(join(installedPi, "routes.json"), "utf-8"))
-          .coordinator.routes[0],
+        syncedRoutes.standard.coordinator.default.route,
         expectedRoute[profile],
       );
+      assert.equal(
+        syncedRoutes.fast["code-review"].correctness.route,
+        expectedRoute[profile],
+      );
+      const sonnet = expectedRoute[profile].replace(
+        "opus-5-5:medium",
+        "sonnet-5-5:high",
+      );
+      assert.deepEqual(syncedRoutes.toil["code-review"], {
+        diff: { alias: "sonnet:high", route: sonnet },
+      });
+      assert.equal(syncedRoutes.toil["security-review"], undefined);
       assert.equal(existsSync(join(installedPi, "routes")), false);
       assert.equal(
         JSON.parse(readFileSync(join(home, ".pi/agent/models.json"), "utf-8"))

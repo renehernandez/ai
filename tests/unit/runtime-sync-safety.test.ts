@@ -270,11 +270,11 @@ test("hook sync installs only the selected profile's Pi route table as routes.js
     };
     const routes = join(input.sourceRoot, "hooks/pi/routes");
     mkdirSync(routes, { recursive: true });
-    writeFileSync(
-      join(routes, "roles.json"),
-      '{"coordinator":{"label":"Coordinator","routes":["opus:medium"]}}',
-    );
-    writeFileSync(join(routes, "personal.json"), '{"opus":"example/personal"}');
+    const roles = readFileSync("hooks/pi/routes/roles.json", "utf8");
+    const personal = readFileSync("hooks/pi/routes/personal.json", "utf8");
+    const work = readFileSync("hooks/pi/routes/work.json", "utf8");
+    writeFileSync(join(routes, "roles.json"), roles);
+    writeFileSync(join(routes, "personal.json"), personal);
     assert.throws(
       () => syncRuntime({ ...input, profile: "work" }),
       /pi_routes_missing: pi\/routes\/work.json/,
@@ -284,31 +284,64 @@ test("hook sync installs only the selected profile's Pi route table as routes.js
       () => syncRuntime({ ...input, profile: "work" }),
       /Invalid Pi model mapping: work\/opus/,
     );
-    writeFileSync(join(routes, "work.json"), '{"opus":"example/work"}');
-    writeFileSync(
-      join(routes, "roles.json"),
-      '{"coordinator":{"label":"Coordinator"}}',
-    );
-    assert.throws(
-      () => syncRuntime({ ...input, profile: "work" }),
-      /Invalid Pi family assignment: coordinator/,
-    );
-    writeFileSync(
-      join(routes, "roles.json"),
-      '{"coordinator":{"label":"Coordinator","routes":["opus:medium"]}}',
-    );
+    writeFileSync(join(routes, "work.json"), work);
+    const malformed = [
+      [roles.replace('"fast"', '"turbo"'), /unknown roles\.turbo/u],
+      [
+        roles.replace('"implementer"', '"builder"'),
+        /unknown standard\.builder/u,
+      ],
+      [
+        roles.replace(
+          '"default": "opus:medium", "alternate": "astra:medium"',
+          "",
+        ),
+        /missing standard\.coordinator\.default/u,
+      ],
+      [
+        roles.replace('"opus:medium"', '""'),
+        /Invalid Pi family assignment: standard\.coordinator\.default/u,
+      ],
+      [
+        roles.replace('"opus:medium"', '"opus:extreme"'),
+        /Invalid Pi family assignment: standard\.coordinator\.default/u,
+      ],
+      [
+        roles.replace(
+          '"alternate": "astra:medium"',
+          '"alternate": "opus:medium"',
+        ),
+        /Duplicate Pi route: standard\.coordinator\.alternate/u,
+      ],
+    ] as const;
+    for (const [table, error] of malformed) {
+      writeFileSync(join(routes, "roles.json"), table);
+      assert.throws(() => syncRuntime({ ...input, profile: "work" }), error);
+    }
+    writeFileSync(join(routes, "roles.json"), roles);
     const installed = join(input.installRoot, "agents/hooks/pi");
     mkdirSync(installed, { recursive: true });
     writeFileSync(
       join(installed, "provider-route.ts"),
       "// Old synced helper.\n",
     );
-    for (const profile of ["personal", "work"]) {
+    for (const [profile, models] of [
+      ["personal", personal],
+      ["work", work],
+    ]) {
       syncRuntime({ ...input, profile });
+      const table = JSON.parse(
+        readFileSync(join(installed, "routes.json"), "utf-8"),
+      );
+      assert.deepEqual(Object.keys(table).sort(), [
+        "fast",
+        "shared",
+        "standard",
+        "toil",
+      ]);
       assert.equal(
-        JSON.parse(readFileSync(join(installed, "routes.json"), "utf-8"))
-          .coordinator.routes[0],
-        `example/${profile}:medium`,
+        table.toil["code-review"].diff.route,
+        `${JSON.parse(models).sonnet}:high`,
       );
       assert.deepEqual(readdirSync(installed), ["routes.json"]);
     }
