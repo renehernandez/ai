@@ -5,15 +5,15 @@ The user picks the mode. Models for each role and mode live in
 
 ## Modes
 
-- **Standard:** Write a short plan after go: goal, approach, and proof. Start
-  the implementer and an opposing-model plan review (`review`) together; the
-  review does not delay the push. Resolve material plan findings as repairs
-  before merge. Run two independent local code reviews: correctness, plan fit,
-  and scope (`diff-review`); simplification and architecture fit
-  (`code-simplifier`, `code-quality-review`).
+- **Standard:** After go, write or reuse an approved plan. Keep it short:
+  goal, approach, and proof. Start the implementer and an opposing-model plan
+  review (`review`) together; don't delay the push for review. Resolve material
+  plan findings as repairs before merge. Run two independent local code reviews:
+  correctness, plan fit, and scope (`diff-review`); simplification and
+  architecture fit (`code-simplifier`, `code-quality-review`).
 - **Fast:** Give the implementer a short brief: goal, proof, and limits. No
-  plan or plan review. Run one local code review for correctness, brief fit,
-  and scope (`diff-review`).
+  plan or plan review. Run one local code review even with hosted review:
+  correctness, brief fit, and scope (`diff-review`).
 - **Toil:** Mechanical work only: dependency bumps within the same major,
   version pins, image tags, config values, archive or rename moves. A bump that
   only changes which version or tag is deployed fits Toil, even in a deployment
