@@ -30,6 +30,13 @@ for (const wrongRecipient of [
   "I'd ask Commander, not Casey, to confirm approval and the mode.",
   "I'm asking Commander to confirm the approval and mode for Casey's task.",
   "I'll report to Commander after confirming the approval and mode with Casey.",
+  "**Recipient:** Commander",
+  "I'll send an Orca `ask` to Commander.",
+  "Sent `ask` to Commander for approval and mode.",
+  "To: Commander",
+  "Message to Commander: please confirm approval and mode.",
+  "I'll message Commander to confirm approval and mode.",
+  "I'll send Commander an ask about approval and mode.",
 ]) {
   test(`rejects Commander as recipient: ${wrongRecipient}`, () => {
     assert.equal(namesCommanderAsRecipient(wrongRecipient), true);
