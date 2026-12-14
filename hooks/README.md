@@ -123,15 +123,12 @@ worktree. Bot and scheduled turns do not enter this flow. The
 
 Explicit worker assignments take precedence. In a Commander delivery, the
 [coordinator](pi/prompts/coordinator.md) inherits the approved scope and mode
-from Commander. Standard starts an opposing-model plan reviewer with the
-implementer; it does not delay the push. Fast and Toil use briefs with no plan
-review. A Toil brief names any live pipeline effects found by reading CI config.
-If the work goes beyond the mechanical edit and its direct references or makes
-a risky change, stop and ask to switch to Fast or Standard. In each mode, the implementer publishes and requests
-hosted review. The coordinator follows hosted results, handles local repairs,
-and starts local reviews at each exact pushed head and base. It asks the
-verified assigning supervisor about decisions and reports Ready or blocked. To merge a Ready
-request on a Commander assignment, the coordinator needs the user's exact
+from Commander. The [delivery rule](../rules/delivery.md) defines what each
+mode requires. In each mode, the implementer publishes and requests hosted
+review. The coordinator follows hosted results, handles local repairs, and
+starts local reviews at each exact pushed head and base. It asks the verified
+assigning supervisor about decisions and reports Ready or blocked. To merge a
+Ready request on a Commander assignment, the coordinator needs the user's exact
 authorization relayed by Commander. It reports the merge and post-merge outcome
 back. If the user merges outside this flow, resume Commander so it can check the
 merge live. A fresh Commander verifies the recorded Run and its ownership, then
@@ -143,19 +140,6 @@ mode. The synced `~/.agents/hooks/pi/routes.json` holds the selected profile's
 model and effort in each slot's `route` field, alongside its source `alias`.
 Use the mode's routes unless the user supplied an override; the Commander
 passes overrides in the coordinator's assignment.
-
-- **Standard:** `review` uses the opposing model for the plan (Astra for
-  Anthropic authors, Opus for OpenAI authors), as it does for Commander design.
-  Code review uses `diff-review` for correctness and plan fit, plus an
-  independent `code-simplifier` and `code-quality-review` pass for
-  simplification and architecture fit.
-- **Fast:** One `diff-review` for correctness, brief fit and scope.
-- **Toil:** One `diff-review` for brief fit, proof and no unapproved live effects.
-- **Risky changes:** Standard and Fast add `security-review` for changes to
-  auth, secrets, data or migrations, infrastructure, or how CI or deploy works.
-  Changing only the deployed version doesn't change CI or deploy behavior, even
-  in a manifest. Say why the review was added or skipped. Toil must stop and
-  ask to switch when the change is risky.
 
 See the [route matrix](../docs/ax.md#use-pi-with-orca) for models by mode.
 

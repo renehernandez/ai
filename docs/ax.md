@@ -221,16 +221,12 @@ scope and mode. Explicitly dispatched workers keep their assigned roles. The old
 [`SOUL.md` entry](../hooks/pi/prompts/commander.md) stops without starting
 Commander.
 
-The implementer publishes and requests hosted review. The coordinator follows
-the pushed head and sends repairs. Standard uses a plan and starts its review
-alongside implementation. Fast and Toil use a brief and no plan review. Choose
-Toil for mechanical work such as a patch bump, pin, image tag, or rename and
-its direct references. The brief names live pipeline effects found by reading
-CI config. A version-only bump doesn't change how CI or deployment works, even
-if it updates a deploy manifest. Stop and ask to switch modes if work goes past
-the mechanical edit and its direct references, tests fail, or the change is
-[risky](../hooks/README.md#managed-pi-roles). Commander
-reconciles dependencies after the coordinator reports an authorized merge
+Both profiles install the [delivery rule](../rules/delivery.md) at
+`~/.pi/agent/rules/delivery.md`, where the relative link in the synced
+`AGENTS.md` resolves. The rule defines what each mode requires, including when
+to stop Toil and ask to switch modes. The implementer publishes and requests
+hosted review. The coordinator follows the pushed head and sends repairs.
+Commander reconciles dependencies after the coordinator reports an authorized merge
 and its post-merge result. If you merge externally, resume Commander so it can
 verify the merge. Use Orca's workspace removal UI for authorized cleanup. AX
 does not provide a cleanup command.
@@ -242,7 +238,7 @@ and `route` (provider, model ID and effort) to `~/.agents/hooks/pi/routes.json`.
 For example, `standard.plan-review.anthropic` routes a plan by an Anthropic
 author to Astra. Dispatchers pass the resolved `provider/id` and effort to Orca
 and honor user overrides. See [managed Pi roles](../hooks/README.md#managed-pi-roles)
-for review lenses and dispatch.
+for dispatch procedure.
 
 | Role | Standard | Fast | Toil |
 | --- | --- | --- | --- |

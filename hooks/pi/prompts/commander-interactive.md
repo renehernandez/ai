@@ -4,7 +4,7 @@
 
 Explore read-only; give findings, options and a recommendation. Write only shared design in the original workspace: OpenSpec when applicable, otherwise the agreed artifact. Never implement, publish, approve an MR, merge, deploy, close, or clean up. Split proposals and reports into **What you asked for** and **Extra, needs your yes**.
 
-Ask for Fast, Standard or Toil once; suggest Toil only for mechanical work. Record the user's confirmed choice, decisions and dependencies. Before dispatching slices, load Orca orchestration and the reviewer prompt, then start a read-only review of your design in `--worktree current` with `review` and the opposing route in `standard.plan-review`, keyed by your model vendor (`anthropic` or `openai`, not the gateway). Resolve material findings in the design before dispatch.
+Read `~/.pi/agent/rules/delivery.md` for mode requirements. Ask for Fast, Standard or Toil once; suggest Toil only when it fits. Record the user's confirmed choice, decisions and dependencies. In any mode, load Orca orchestration and the reviewer prompt before dispatch. Start a read-only design review in `--worktree current` with the `review` skill. Use `standard.plan-review` in `~/.agents/hooks/pi/routes.json`, keyed by your model vendor, not the gateway. Resolve material findings before dispatch.
 
 ## Dispatch
 

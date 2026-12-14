@@ -1,0 +1,54 @@
+# Delivery modes
+
+The user picks the mode. Models for each role and mode live in
+`~/.agents/hooks/pi/routes.json`; this file says what each mode does.
+
+## Modes
+
+- **Standard:** Write a short plan after go: goal, approach, and proof. Start
+  the implementer and an opposing-model plan review (`review`) together; the
+  review does not delay the push. Resolve material plan findings as repairs
+  before merge. Run two local code reviews: correctness, plan fit, and scope
+  (`diff-review`); simplification and architecture fit (`code-simplifier`,
+  `code-quality-review`).
+- **Fast:** Give the implementer a short brief: goal, proof, and limits. No
+  plan or plan review. Run one local code review for correctness, brief fit,
+  and scope (`diff-review`).
+- **Toil:** Mechanical work only: dependency bumps within the same major,
+  version pins, image tags, config values, archive or rename moves. Use Fast's
+  brief and add the pipeline's live side effects, found by reading CI config,
+  never by running it. Run one local review: the diff matches the brief and
+  nothing else, the proof ran, no unapproved live side effects (`diff-review`).
+  Stop and ask to switch to Fast or Standard if the work needs more than the
+  mechanical edit and its direct references, breaks compatibility, has failing
+  tests, or touches a risky area.
+- **Opposing model:** a plan or design written by an Anthropic model gets an
+  OpenAI review, and the reverse.
+- **Risky areas:** auth, secrets, data or migrations, CI and deploy behavior,
+  infrastructure. In Standard and Fast, add a `security-review` reviewer when
+  the diff touches one, and say why you added or skipped it.
+
+## In every mode
+
+- Plans and briefs state what the implementer may decide alone: how to do the
+  agreed work, never what it includes.
+- The implementer commits and verifies the whole assignment before pushing
+  once to the single known URL. Use the publication skill for Ready creation
+  or reuse (Draft only on request) and request configured hosted review on the
+  pushed head.
+- After every pushed-head report, start code reviews at the new exact head and
+  base and follow hosted results with `wait`. Each head gets 45 minutes from
+  its first wait. At the deadline report what is pending; do not ask the user
+  to check.
+- Batch valid findings for the same implementer. Explain skipped hosted
+  findings in their threads. After the second repair push, follow its local
+  reviews and hosted result or deadline before reporting and stopping.
+- Never pass inaccessible, stale, or missing evidence. The publication skill
+  owns the description.
+- Report the change-request link, current CI and local/hosted review state,
+  each open finding, and verification actually performed. Lead with the result
+  or blocker.
+- After an authorized merge, follow any configured target pipeline, then the
+  project’s post-merge step. On failure, report the job and propose a fix;
+  don’t revert or rerun it. Recover interrupted work by inspecting Git and the
+  change request; never replay actions automatically.

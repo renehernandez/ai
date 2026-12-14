@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import test from "node:test";
-import { validateStructure } from "../../scripts/charter-validate.ts";
+import {
+  markdownTargets,
+  validateStructure,
+} from "../../scripts/charter-validate.ts";
 import { gitRepositoryEnv } from "../../scripts/charter-validator-git.ts";
 import { pushDestination } from "../../skills/change-request-create/scripts/push-destination.ts";
 
@@ -63,6 +66,29 @@ test("structural validation accepts installed-relative links and checks metadata
     validate({ "rules/details.md": "x".repeat(59501) }).join("\n"),
     /rules\/: .* exceeds 59500/,
   );
+});
+
+test("both AX profiles install the on-demand delivery rule next to the linked global instructions", () => {
+  const config = JSON.parse(readFileSync("ax.config.json", "utf8"));
+  const rule = "rules/delivery.md";
+  assert.ok(
+    markdownTargets(readFileSync("instructions/AGENTS.md", "utf8")).includes(
+      rule,
+    ),
+  );
+  assert.equal(config.runtime.instructionSymlinkTargets.pi, "~/.pi/agent");
+  for (const profile of ["work", "personal"]) {
+    const paths = config.profiles[profile].paths;
+    assert.ok(paths.includes(rule), profile);
+    assert.ok(
+      paths.some(
+        (path: { sourcePath?: string; targetPath?: string }) =>
+          path.sourcePath === "instructions/AGENTS.md" &&
+          path.targetPath === "AGENTS.md",
+      ),
+      profile,
+    );
+  }
 });
 
 test("publication reads an exact push URL even when the checkout has no instructions; multi-URL needs a selection", (t) => {
