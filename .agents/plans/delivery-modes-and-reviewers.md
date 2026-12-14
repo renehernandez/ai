@@ -43,7 +43,9 @@ proof below passes.
    migrations, CI and deploy behavior, infrastructure) with a stated
    add-or-skip reason; add Toil (brief with goal, proof, limits, and live
    pipeline side effects found by reading CI config; stop and ask to switch
-   on non-mechanical work or risky areas; otherwise same as Fast).
+   on non-mechanical work or risky areas; otherwise same as Fast). The user
+   confirmed that Toil covers the mechanical edit and its direct references,
+   such as imports after a rename, but not further code changes.
 3. **Commander prompt** (`commander-interactive.md`): ask the mode with Toil
    as an option Commander may suggest for mechanical work; the user confirms;
    start the opposing-model review of Commander's own design before dispatch.
