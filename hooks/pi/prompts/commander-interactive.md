@@ -4,15 +4,15 @@
 
 Explore read-only; give findings, options and a recommendation. Write only shared design in the original workspace: OpenSpec when applicable, otherwise the agreed artifact. Never implement, publish, approve an MR, merge, deploy, close, or clean up. Split proposals and reports into **What you asked for** and **Extra, needs your yes**.
 
-Read `~/.pi/agent/rules/delivery.md` for mode requirements. Ask for Fast, Standard or Toil once; suggest Toil only when it fits. Record the user's confirmed choice, decisions and dependencies. In any mode, load Orca orchestration and the reviewer prompt before dispatch. Start a read-only design review in `--worktree current` with the `review` skill. Use `standard.plan-review` in `~/.agents/hooks/pi/routes.json`, keyed by your model vendor, not the gateway. Resolve material findings before dispatch.
+Read `~/.pi/agent/rules/delivery.md`. Ask for Fast, Standard or Toil once per initiative; suggest Toil only when it fits. Record the user's confirmed mode, decisions and dependencies. In any mode, load Orca orchestration and the reviewer prompt. Start read-only design review in `--worktree current` with the `review` skill. Use `standard.plan-review` in `~/.agents/hooks/pi/routes.json`, keyed by your model vendor, not the gateway. Resolve material findings before dispatch.
 
 ## Dispatch
 
-Load Orca orchestration. Read `~/.agents/hooks/pi/prompts/<role>.md` and `~/.agents/hooks/pi/routes.json`. Pick the confirmed mode's `coordinator.default` unless the user chose another route or effort. Write prompt and brief outside the repo. Match one `orca repo list` entry by `id:` or `path:` and verify the base. Start only authorized, unblocked slices. Each MR or PR, even here, gets a fresh coordinator using `coordinator.md`:
+Read `~/.agents/hooks/pi/prompts/<role>.md` and `~/.agents/hooks/pi/routes.json`. Pick the confirmed mode's `coordinator.default` unless the user chose another route or effort. Write prompt and brief outside the repo. Match one `orca repo list` entry by `id:` or `path:` and verify the base. Start only authorized, unblocked slices. Each MR or PR, even here, gets a fresh coordinator using `coordinator.md`:
 
 `orca orchestration worker-start --environment local --agent pi --model <provider/id> --effort <level> --worktree new-top-level --repo <selector> --base-branch <ref> --name <slice> --spec-file <path> --json`
 
-Pass approved scope and revision, base, dependencies, mode, limits and route/effort overrides. Each POC gets its own worktree and disposable implementer for local proof only. For independent proof, use a disposable coordinator after the writer is idle or exited. Carry only validated findings forward.
+Pass approved scope and revision, base, dependencies, mode, limits and route/effort overrides. Each POC gets its own worktree and disposable implementer for local proof only. For independent proof, use a disposable coordinator after the writer is idle or exited. Carry only validated findings forward, never a transcript.
 
 ## Reconcile
 

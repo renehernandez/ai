@@ -15,18 +15,22 @@ The user picks the mode. Models for each role and mode live in
   plan or plan review. Run one local code review for correctness, brief fit,
   and scope (`diff-review`).
 - **Toil:** Mechanical work only: dependency bumps within the same major,
-  version pins, image tags, config values, archive or rename moves. Use Fast's
-  brief and add the pipeline's live side effects, found by reading CI config,
-  never by running it. Run one local review: the diff matches the brief and
-  nothing else, the proof ran, no unapproved live side effects (`diff-review`).
-  Stop and ask to switch to Fast or Standard if the work needs more than the
-  mechanical edit and its direct references, breaks compatibility, has failing
-  tests, or touches a risky area.
+  version pins, image tags, config values, archive or rename moves. A bump that
+  only changes which version or tag is deployed fits Toil, even in a deployment
+  manifest. Use Fast's brief and name the pipeline's live side effects (such as
+  a rollout after merge) by reading CI config, never by running it. Merge and
+  deploy still need the user's word for the exact target. Run one local review
+  (`diff-review`): the diff matches the brief and nothing else, the proof ran,
+  and no live side effects beyond those named in the brief. Stop and ask to
+  switch to Fast or Standard if the work needs more than the mechanical edit
+  and its direct references, breaks compatibility, has failing tests, or
+  touches a risky area.
 - **Opposing model:** a plan or design written by an Anthropic model gets an
   OpenAI review, and the reverse.
-- **Risky areas:** auth, secrets, data or migrations, CI and deploy behavior,
-  infrastructure. In Standard and Fast, add a `security-review` reviewer when
-  the diff touches one, and say why you added or skipped it.
+- **Risky areas:** auth, secrets, data or migrations, changes to how CI or
+  deploy works, and infrastructure. In Standard and Fast, add a
+  `security-review` reviewer when the diff touches one, and say why you added
+  or skipped it.
 
 ## In every mode
 

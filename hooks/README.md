@@ -114,8 +114,11 @@ Then run hook validation against isolated runtime roots before publication.
 Open a regular Pi chat in Orca to work with [Commander](pi/prompts/commander-interactive.md).
 Commander keeps shared design and delivery references in the original workspace
 and asks for Fast, Standard, or Toil once per initiative. Commander may suggest
-Toil for mechanical work; the user confirms the mode. Before dispatching
-slices, Commander starts an opposing-model review of the shared design. Each
+Toil for mechanical work; the user confirms the mode. A bump that only changes
+which version or tag is deployed fits Toil. Stop Toil and ask to switch if
+changing how CI or deploy works. Name live effects such as a rollout in the brief;
+merge and deploy still need the user's word. Before dispatching slices,
+Commander starts an opposing-model review of the shared design. Each
 authorized PR or MR gets a fresh supervised coordinator and a dedicated
 worktree, even in the same repository. A throwaway POC stays local in its own
 worktree. Bot and scheduled turns do not enter this flow. The
