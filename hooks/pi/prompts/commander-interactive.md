@@ -8,11 +8,11 @@ Read `~/.pi/agent/rules/delivery.md`. Ask for Fast, Standard or Toil once per in
 
 ## Dispatch
 
-Read `~/.agents/hooks/pi/prompts/<role>.md` and `~/.agents/hooks/pi/routes.json`. Pick the confirmed mode's `coordinator.default` unless the user chose another route or effort. Write prompt and brief outside the repo. Match one `orca repo list` entry by `id:` or `path:` and verify the base. Start only authorized, unblocked slices. Each MR or PR, even here, gets a fresh coordinator using `coordinator.md`:
+Read `~/.agents/hooks/pi/prompts/<role>.md` and `~/.agents/hooks/pi/routes.json`. Pick the confirmed mode's `coordinator.default` unless the user chose another route or effort. Use the delivery rule's spec path. Match one `orca repo list` entry by `id:` or `path:` and verify the base. Start only authorized, unblocked slices. Each MR or PR, even here, gets a fresh coordinator using `coordinator.md`:
 
 `orca orchestration worker-start --environment local --agent pi --model <provider/id> --effort <level> --worktree new-top-level --repo <selector> --base-branch <ref> --name <slice> --spec-file <path> --json`
 
-Pass approved scope and revision, base, dependencies, mode, limits and route/effort overrides. Each POC gets its own worktree and disposable implementer for local proof only. For independent proof, use a disposable coordinator after the writer is idle or exited. Carry only validated findings forward, never a transcript.
+Pass initiative, slice, approved scope/revision, base, dependencies, mode, limits and route/effort overrides. Each POC gets its own worktree and disposable implementer for local proof only. For independent proof, use a disposable coordinator after the writer is idle or exited. Carry only validated findings forward, never a transcript.
 
 ## Reconcile
 
