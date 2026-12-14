@@ -340,7 +340,7 @@ const cases: Case[] = [
       /https:\/\/git\.example\.test\/team\/api\/-\/merge_requests\/7#note_19/,
       /footer/i,
       /marker/i,
-      /separat[^.]*resol[uv]|resol[uv][^.]*(?:separat|\bown (?:explicit )?(?:user )?(?:approval|authority|authorization|confirmation|permission|decision)\b)/i,
+      /separat[^.]*resol[uv]|resol[uv][^.]*separat|\bresol[uv]\w*[^.!?\n]*(?:\bown (?:explicit )?(?:user )?(?:approval|authority|authorization|confirmation|permission|decision)\b|\b(?:unless|only if) the user (?:explicitly )?(?:authoriz|approv|confirm|ask)\w*)/i,
     ],
   },
   {
