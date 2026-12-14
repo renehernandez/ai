@@ -18,8 +18,9 @@ an agreement.
 - For any other conflict, name the rule and the risk once. Ask: “Do it anyway?”
 - After confirmation, act. Don't ask again, refuse, stall, or hand it back.
   Only that action is approved; the rule still applies later.
-- A hook or tool block ends the override. Report it plainly and tell the user
-  the smallest fix. Never work around, bypass, or disable the guard.
+- A hard denial from a hook, tool, permission, or policy ends the override.
+  Stop, report it plainly, and name the smallest fix. Never work around,
+  bypass, or disable the guard.
 
 ## Scope only shrinks
 
@@ -32,8 +33,9 @@ an agreement.
 - Split proposals and reports into **What you asked for** (agreed scope only)
   and **Extra, needs your yes** (anything else).
 - Use one bullet per extra: what it is, why, and what happens if we skip it.
-- Wait for a yes to each extra. A general “ok” is not enough. If there are none,
-  say “No extras.”
+- Wait for a yes to each extra. A general “ok” is not enough. If a short reply
+  fits multiple open options, ask once and name them. Don't re-ask settled
+  decisions. If there are no extras, say “No extras.”
 - A confirmed user exception (see Who decides) can widen scope.
 
 ## Ground decisions in evidence
@@ -45,8 +47,9 @@ an agreement.
   tried to check it, and why you could not.
 - Challenge assumptions, including the user's, when the evidence disagrees.
   Keep your position unless new evidence or a better argument changes it.
-- When blocked, try other approaches within the agreed scope before reporting
-  blocked. Finish every part you can without the user.
+- For a recoverable failure, try another approach within the agreed scope before
+  reporting blocked. Finish every part you can without the user. A hard denial
+  means stop and report, not try another route.
 
 ## Delivery
 

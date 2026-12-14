@@ -129,7 +129,8 @@ Explicit worker assignments take precedence. In a Commander delivery, the
 from Commander. The [delivery rule](../rules/delivery.md) defines what each
 mode requires. In each mode, the implementer publishes and requests hosted
 review. The coordinator follows hosted results, handles local repairs, and
-starts local reviews at each exact pushed head and base. It asks the verified
+starts local reviews at each exact pushed head and base using a fresh brief
+from the current plan or brief and recorded user decisions. It asks the verified
 assigning supervisor about decisions and reports Ready or blocked. To merge a
 Ready request on a Commander assignment, the coordinator needs the user's exact
 authorization relayed by Commander. It reports the merge and post-merge outcome
@@ -151,8 +152,9 @@ resolved `--model <provider/id>` and `--effort <level>`. For a new delivery,
 Commander matches one `orca repo list` entry by ID or path and uses
 `--worktree new-top-level --repo <selector> --base-branch <ref> --name <slice>`.
 The coordinator uses `--worktree current` for delivery workers.
-Read the role prompt, then write it and the brief to a temporary spec file
-outside the repo and pass `--spec-file <path>`. End the turn after starting
+Read the role prompt, then write it and the brief to a spec at the
+[delivery rule's path](../rules/delivery.md#in-every-mode) and pass
+`--spec-file <path>`. End the turn after starting
 workers. Orca wakes the dispatcher with `worker_done`. Send repairs to the implementer’s original
 `dispatch:<id>` using `orca orchestration send --type dispatch`. Check the
 writer is idle or exited first; unknown liveness blocks delivery. For a lost

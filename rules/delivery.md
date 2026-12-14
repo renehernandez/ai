@@ -35,15 +35,18 @@ The user picks the mode. Models for each role and mode live in
 ## In every mode
 
 - Plans and briefs state what the implementer may decide alone: how to do the
-  agreed work, never what it includes.
+  agreed work, never what it includes. Keep dispatch briefs and specs under
+  `~/.cache/commander/<initiative>/`, outside every repo.
 - The implementer commits and verifies the whole assignment before pushing
   once to the single known URL. Use the publication skill for Ready creation
   or reuse (Draft only on request) and request configured hosted review on the
   pushed head.
-- After every pushed-head report, start code reviews at the new exact head and
-  base and follow hosted results with `wait`. Each head gets 45 minutes from
-  its first wait. At the deadline report what is pending; do not ask the user
-  to check.
+- Build each review brief from the current Standard plan or Fast/Toil brief
+  and recorded user decisions, never from an earlier review brief. After
+  every pushed-head report, start code reviews at the new exact head and base
+  and follow hosted results with `wait`. Each head gets 45 minutes from its
+  first wait. At the deadline report what is pending; do not ask the user to
+  check.
 - Batch valid findings for the same implementer. Explain skipped hosted
   findings in their threads. After the second repair push, follow its local
   reviews and hosted result or deadline before reporting and stopping.
